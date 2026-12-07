@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { registrarGastos, removerGastoAvulso } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { ehFixo } from '../dominio/bolso'
@@ -15,25 +15,50 @@ import { Icone } from './Icone'
 export const gastosDoBolsoHoje = (expenses: Expense[], hoje: string) =>
   expenses.filter((e) => e.day === hoje && e.checkin_id === null && !ehFixo(e))
 
+/** Retrato dos gastos do mês: muda quando chega, de outro aparelho, um gasto que a folha aberta deveria considerar. */
+const retratoDosGastos = (expenses: Expense[], hoje: string) =>
+  expenses.filter((e) => e.day.startsWith(hoje.slice(0, 7))).map((e) => `${e.id}:${e.amount_cents}:${e.category}`).sort().join('|')
+
+interface Folha {
+  linhas: LinhaGasto[]
+  naoEntrou: NaoEntrou[]
+  /** Resposta da IA que abriu a folha: enquanto ninguém mexe, ela é relida com os gastos que chegarem. */
+  bruto: unknown
+  /** Gastos do mês quando a folha foi aberta ou mexida pela última vez. */
+  base: string
+  mexida: boolean
+}
+
 /** Falar no Bolso: a frase só aceita gastos e abre a folha "Conferir gastos"; nada grava antes de "Lançar" (RN99 a RN101). */
 export function FalarBolso({ ctx }: { ctx: Ctx }) {
   const { dados, hoje } = ctx
-  const [folha, setFolha] = useState<{ linhas: LinhaGasto[]; naoEntrou: NaoEntrou[] } | null>(null)
+  const [aberta, setFolha] = useState<Folha | null>(null)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const [rodada, setRodada] = useState(0) // trocar a chave remonta o cartão e limpa a frase depois de lançar
   const gravando = useRef(false)
 
+  // Chegou gasto de outro aparelho com a folha aberta (RN137): intocada, ela é refeita com o que chegou (os avisos de possível repetido
+  // passam a contar com ele); já mexida, fica como está e ganha a linha de aviso.
+  const retrato = retratoDosGastos(dados.expenses, hoje)
+  const folha = useMemo(() => {
+    if (!aberta || aberta.mexida || aberta.base === retrato) return aberta
+    const r = interpretarBolso(aberta.bruto, { bolso: dados.config.bolso, expenses: dados.expenses, hoje })
+    return r.aplicou ? { ...aberta, linhas: r.linhas, naoEntrou: r.naoEntrou } : aberta
+  }, [aberta, retrato, dados.config.bolso, dados.expenses, hoje])
+  const mudouFora = Boolean(aberta?.mexida && aberta.base !== retrato)
+  /** Primeira mexida: a folha passa a valer como está na tela, e o que chegar depois não a altera. */
+  const mexer = (f: (linhas: LinhaGasto[]) => LinhaGasto[]) => {
+    if (folha) setFolha({ ...folha, linhas: f(folha.linhas), base: folha.mexida ? folha.base : retrato, mexida: true })
+    setErro('')
+  }
   const linhas = folha?.linhas ?? []
   const incompletas = linhas.filter((l) => erroDaLinha(l)).length
   const total = linhas.reduce((s, l) => {
     const r = lerReais(l.valor)
     return s + (r.ok ? r.cents : 0)
   }, 0)
-  const mudar = (id: number, parte: Partial<LinhaGasto>) => {
-    setFolha((f) => (f ? { ...f, linhas: f.linhas.map((l) => (l.id === id ? { ...l, ...parte } : l)) } : f))
-    setErro('')
-  }
+  const mudar = (id: number, parte: Partial<LinhaGasto>) => mexer((ls) => ls.map((l) => (l.id === id ? { ...l, ...parte } : l)))
   // cancelar ou fechar descarta tudo; a frase continua no campo (RN99)
   const fechar = () => {
     setFolha(null)
@@ -68,11 +93,12 @@ export function FalarBolso({ ctx }: { ctx: Ctx }) {
       <Falar key={rodada} ctx={ctx} tela="bolso" contexto={{ hoje }} folha
         aoEntender={(bruto) => {
           const r = interpretarBolso(bruto, { bolso: dados.config.bolso, expenses: dados.expenses, hoje })
-          if (r.aplicou) setFolha({ linhas: r.linhas, naoEntrou: r.naoEntrou })
+          if (r.aplicou) setFolha({ linhas: r.linhas, naoEntrou: r.naoEntrou, bruto, base: retrato, mexida: false })
           return r
         }} />
 
       <Dialogo aberto={folha !== null} aoFechar={fechar} titulo="Conferir gastos">
+        {mudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
         {linhas.length === 0 && <p className="mut">Nenhum gasto para lançar.</p>}
         {linhas.map((l) => {
           const falta = erroDaLinha(l)
@@ -81,7 +107,7 @@ export function FalarBolso({ ctx }: { ctx: Ctx }) {
               <div className="row">
                 <b className="sp">{l.descricao}</b>
                 <button type="button" className="ghost" style={{ color: 'var(--mu2)' }} aria-label={`Remover ${l.descricao}`}
-                  onClick={() => { setFolha((f) => (f ? { ...f, linhas: f.linhas.filter((x) => x.id !== l.id) } : f)); setErro('') }}><Icone nome="x" /></button>
+                  onClick={() => mexer((ls) => ls.filter((x) => x.id !== l.id))}><Icone nome="x" /></button>
               </div>
               <div className="gin">
                 <input className="num" inputMode="decimal" placeholder="Valor (R$)" aria-label={`Valor de ${l.descricao} em reais`} value={l.valor}

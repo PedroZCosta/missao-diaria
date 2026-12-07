@@ -20,6 +20,12 @@ const CAMINHOS = {
   download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
   upload: '<path d="M12 15V3M7 8l5-5 5 5M4 20h16"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
+  // estados da sincronização: a forma muda em cada um, não só a cor (RN173)
+  nuvem_ok: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M9 13.4l2.2 2.2 4-4.2"/>',
+  nuvem_seta: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M12 16.6v-5M9.8 13.6l2.2-2.2 2.2 2.2"/>',
+  nuvem_off: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M4 4l16 17"/>',
+  nuvem_alerta: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M12 10.8v3.2M12 16.4h.01"/>',
+  nuvem_cadeado: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><rect x="9.2" y="13" width="5.6" height="4" rx="1"/><path d="M10.3 13v-1.1a1.7 1.7 0 013.4 0V13"/>',
 } as const
 export type NomeIcone = keyof typeof CAMINHOS
 

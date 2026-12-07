@@ -6,17 +6,17 @@ import type { Ctx } from '../dados/contexto'
 import { primeiroDiaComDados } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
 import { testarChave } from '../dados/ia'
+import { restaurarComConta } from '../dados/sync'
+import { ErroHttp } from '../dados/sync-http'
 import { backupAtrasado, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
 import { reais } from '../dominio/dinheiro'
 import { CONFIG } from '../dominio/config'
 import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
+import { TABELAS_SYNC } from '../dominio/sync'
+import { SecaoSync } from './SecaoSync'
+import { MENSAGEM_COTA, MENSAGEM_NAO_LIBERADA, milhar, quando, ROTULOS } from './sync-textos'
 
-const ROTULOS: Record<string, string> = {
-  checkins: 'check-ins', goals: 'metas do dia', weights: 'pesos', expenses: 'gastos', water_logs: 'registros de água', xp_events: 'eventos de XP', rest_days: 'folgas',
-  savings_deposits: 'valores guardados em metas', fixed_removals: 'fixos removidos do mês',
-}
-const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: CONFIG.timezone })
 
 export function Ajustes({ ctx }: { ctx: Ctx }) {
   const { dados, db, hoje } = ctx
@@ -27,6 +27,13 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   const [erro, setErro] = useState('')
   const [pendente, setPendente] = useState<Extract<ResultadoBackup, { ok: true }> | null>(null)
   const atrasado = backupAtrasado(dados.ultimoExport, primeiroDiaComDados(dados), hoje)
+  // conta conectada (mesmo com a sessão expirada): os textos deixam de dizer "só neste aparelho" (RN115)
+  const conta = ctx.sync.deps ? dados.sync.conta : null
+  // restaurar com conta troca também a conta: precisa de rede, sessão válida e a primeira sincronização concluída (RN165)
+  const podeRestaurarNaConta = ctx.sync.online && !dados.sync.expirada && dados.sync.vinculada
+  const [palavra, setPalavra] = useState('')
+  const [restaurando, setRestaurando] = useState(false)
+  const totalAtual = TABELAS_SYNC.reduce((n, t) => n + dados[t].length, 0)
 
   const [exportando, setExportando] = useState(false)
   async function exportar() {
@@ -54,7 +61,32 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
     }
     const r = validarBackup(bruto)
     if (!r.ok) return setErro(r.erro)
+    setPalavra('')
     setPendente(r)
+  }
+
+  /** Com conta conectada: a conta é trocada primeiro, numa chamada só, e depois o aparelho. Se a chamada falhar, nada mudou (RN166). */
+  async function confirmarNaConta() {
+    if (!pendente || !ctx.sync.deps || restaurando) return
+    setRestaurando(true)
+    try {
+      const r = await restaurarComConta(db, ctx.sync.deps, pendente, hoje)
+      setPendente(null)
+      await ctx.recarregar()
+      if (r === 'ok') ctx.avisar('Backup restaurado neste aparelho e na conta.')
+      else ctx.avisar('A conta foi restaurada, mas este aparelho não terminou de gravar. Toque em Sincronizar agora.', 'erro')
+    } catch (e) {
+      setPendente(null)
+      await ctx.recarregar()
+      const tipo = e instanceof ErroHttp ? e.tipo : null
+      ctx.avisar(tipo === 'login_recente' ? 'O servidor pede um login recente para restaurar. Saia da conta, entre de novo e restaure. Nada foi alterado.'
+        : tipo === 'nao_liberada' ? `${MENSAGEM_NAO_LIBERADA} Nada foi alterado.`
+          : tipo === 'cota' ? `${MENSAGEM_COTA} Nada foi alterado.`
+            : e instanceof ErroHttp && e.codigo === 'acima_do_limite' ? 'Este backup passa de 20.000 registros, o limite para restaurar na conta. Saia da conta para restaurar só neste aparelho.'
+              : 'Não consegui restaurar. Nada foi alterado.', 'erro')
+    } finally {
+      setRestaurando(false)
+    }
   }
 
   async function confirmarImport() {
@@ -107,9 +139,13 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 
   return (
     <>
-      <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">{dados.falar.estado === 'sem_chave'
-        ? 'Seus dados ficam só neste aparelho.'
-        : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA do Google.'}</p></div></header>
+      <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">{conta
+        ? `Seus dados ficam neste aparelho e na sua conta de sincronização.${dados.falar.estado === 'sem_chave' ? '' : ' Com o Falar ligado, a frase que você dita vai para a IA do Google.'}`
+        : dados.falar.estado === 'sem_chave'
+          ? 'Seus dados ficam só neste aparelho.'
+          : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA do Google.'}</p></div></header>
+
+      {ctx.sync.deps && <SecaoSync ctx={ctx} />}
 
       <h2>Backup</h2>
       <section className="card dest">
@@ -125,7 +161,9 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         <button type="button" className="cta" style={{ marginTop: 16 }} disabled={exportando} onClick={exportar}><Icone nome="download" />Exportar backup</button>
-        <p className="help">Salve o arquivo de backup pelo menos uma vez por semana. Restaurar troca tudo o que está no aparelho pelo conteúdo do arquivo.</p>
+        <p className="help">{conta
+          ? 'Salve o arquivo de backup pelo menos uma vez por semana: a sincronização não substitui o backup. Com a conta conectada, restaurar troca os dados deste aparelho e da conta.'
+          : 'Salve o arquivo de backup pelo menos uma vez por semana. Restaurar troca tudo o que está no aparelho pelo conteúdo do arquivo.'}</p>
         <button type="button" className="btn2" style={{ marginTop: 12, minHeight: 44 }} onClick={() => arquivo.current?.click()}><Icone nome="upload" />Restaurar de um backup</button>
         <input ref={arquivo} type="file" accept="application/json,.json" hidden onChange={escolher} aria-label="Arquivo de backup" />
         {erro && <p className="err" role="alert">{erro}</p>}
@@ -139,7 +177,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
-        <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. Fica só neste aparelho e vai junto no backup.</p>
+        <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. {conta ? 'Vai junto no backup e na sincronização.' : 'Fica só neste aparelho e vai junto no backup.'}</p>
       </section>
 
       <SecaoFalar ctx={ctx} />
@@ -157,7 +195,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 
       <h2>Sobre</h2>
       <section className="card">
-        <p className="mut" style={{ fontSize: 14 }}>Missão Diária, versão local sem servidor. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
+        <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
         <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1, da v2 e da v3 continuam valendo (a v1 mantém a configuração atual, e nem ela nem a v2 apagam metas e valores guardados). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
 
@@ -174,6 +212,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </ul>
             {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
+            {conta && <p className="mut">Vale para todos os aparelhos da conta.</p>}
             <div className="acoes">
               <button type="button" className="cta" onClick={confirmarConfig}>Importar configuração</button>
               <button type="button" className="btn2" onClick={() => setConfigPendente(null)}>Cancelar</button>
@@ -182,8 +221,40 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         )}
       </Dialogo>
 
-      <Dialogo aberto={pendente !== null} aoFechar={() => setPendente(null)} titulo="Restaurar este backup?">
-        {pendente && (
+      <Dialogo aberto={pendente !== null} aoFechar={() => { if (!restaurando) setPendente(null) }} titulo="Restaurar este backup?">
+        {pendente && conta && !podeRestaurarNaConta && (
+          <>
+            <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
+            <p style={{ marginTop: 8 }} role="status">Conecte para restaurar com a sincronização ligada, ou saia da conta para restaurar só neste aparelho.</p>
+            <div className="acoes"><button type="button" className="btn2" onClick={() => setPendente(null)}>Fechar</button></div>
+          </>
+        )}
+        {pendente && conta && podeRestaurarNaConta && (
+          <>
+            <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
+            <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
+              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+            </ul>
+            <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
+            {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados serão mantidos.</p>}
+            <p style={{ marginTop: 8 }}>Agora: <span className="num">{milhar(totalAtual)}</span> {totalAtual === 1 ? 'registro' : 'registros'} neste aparelho e na conta.</p>
+            <p style={{ marginTop: 8 }}><b>{pendente.backup.schema_version < 3
+              ? 'Isto vai apagar e substituir os registros listados acima.'
+              : 'Isto vai apagar e substituir tudo.'} Isto vale para a conta e para todos os aparelhos ligados a ela.</b></p>
+            <button type="button" className="btn2" style={{ marginTop: 12 }} disabled={exportando || restaurando} onClick={exportar}><Icone nome="download" />Exportar backup antes</button>
+            <label className="field" style={{ marginTop: 12, display: 'block' }}>
+              <span className="lb">Digite SUBSTITUIR para confirmar</span>
+              <input className="fld" autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false} value={palavra} onChange={(e) => setPalavra(e.target.value)} />
+            </label>
+            <div className="acoes">
+              <button type="button" className="btn2 danger" disabled={restaurando || palavra.trim().toUpperCase() !== 'SUBSTITUIR'} onClick={() => void confirmarNaConta()}>
+                {restaurando ? <><span className="gira" />Restaurando...</> : 'Substituir meus dados'}
+              </button>
+              <button type="button" className="btn2" disabled={restaurando} onClick={() => setPendente(null)}>Cancelar</button>
+            </div>
+          </>
+        )}
+        {pendente && !conta && (
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>

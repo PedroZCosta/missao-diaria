@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cronometro } from './componentes/cronometro-estado'
 import { Icone, type NomeIcone } from './componentes/Icone'
 import { abrirBanco, carregarTudo, gerarFixos, type Banco, type Dados } from './dados/banco'
+import { definirMeta } from './dados/banco-sync'
 import type { Ctx, Tela } from './dados/contexto'
+import { sincronizar, type Deps, type Progresso, type ResultadoSync } from './dados/sync'
+import { META_SYNC } from './dados/sync-estado'
+import { configDoBuild, criarCliente } from './dados/sync-http'
 import { diaLogico, horaLocal } from './dominio/datas'
 import { checkinPendente } from './dominio/sugestoes'
 import { Ajustes } from './telas/Ajustes'
@@ -11,6 +15,7 @@ import { CheckinManha } from './telas/CheckinManha'
 import { CheckinNoite } from './telas/CheckinNoite'
 import { Hoje } from './telas/Hoje'
 import { Semana } from './telas/Semana'
+import { avisoDeConflito, avisoDeRestauracao, MENSAGEM_CONTA_APAGADA } from './telas/sync-textos'
 
 const ABAS: { tela: Tela; nome: string; icone: NomeIcone }[] = [
   { tela: 'hoje', nome: 'Hoje', icone: 'home' },
@@ -21,6 +26,18 @@ const ABAS: { tela: Tela; nome: string; icone: NomeIcone }[] = [
 
 const ERRO_FIXOS = 'Não consegui lançar os fixos do mês. Tento de novo na próxima abertura.'
 
+// Sincronização: só existe quando o build traz o endereço do servidor e a chave pública. Sem isso o app é o de sempre.
+const SERVIDOR = configDoBuild()
+const CLIENTE = SERVIDOR ? criarCliente(SERVIDOR) : null
+/** Espera depois da última gravação local antes de enviar. */
+const ESPERA_APOS_GRAVAR_MS = 2000
+/** Com o app aberto e visível, busca mudanças neste intervalo (alvo da RN136: até 30 s entre aparelhos). */
+const INTERVALO_MS = 20_000
+/** Novas tentativas depois de falha, com espera crescente (RN169). */
+const ESPERAS_APOS_FALHA_MS = [5_000, 30_000, 120_000, 600_000]
+
+interface Aviso { texto: string; tipo: 'ok' | 'erro'; acao?: { rotulo: string; aoTocar: () => void } }
+
 export default function App() {
   const [db, setDb] = useState<Banco | null>(null)
   const [dados, setDados] = useState<Dados | null>(null)
@@ -28,16 +45,17 @@ export default function App() {
   const [tela, setTela] = useState<Tela>('hoje')
   const [agora, setAgora] = useState(() => new Date())
   const [persistente, setPersistente] = useState<boolean | null>(null)
-  const [aviso, setAviso] = useState<{ texto: string; tipo: 'ok' | 'erro' } | null>(null)
+  const [aviso, setAviso] = useState<Aviso | null>(null)
   const timer = useRef<number>(0)
   const telaRef = useRef<HTMLDivElement>(null)
   const diaDosFixos = useRef('') // último dia lógico em que os fixos do mês foram conferidos
   const hoje = diaLogico(agora)
-  const avisar = useCallback((texto: string, tipo: 'ok' | 'erro' = 'ok') => {
-    setAviso({ texto, tipo })
+  const mostrar = useCallback((a: Aviso) => {
+    setAviso(a)
     clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setAviso(null), 4200)
+    timer.current = window.setTimeout(() => setAviso(null), a.acao ? 8000 : 4200)
   }, [])
+  const avisar = useCallback((texto: string, tipo: 'ok' | 'erro' = 'ok') => mostrar({ texto, tipo }), [mostrar])
 
   useEffect(() => {
     abrirBanco().then(async (b) => {
@@ -57,24 +75,120 @@ export default function App() {
     return () => clearInterval(t)
   }, [avisar])
 
+  // ---------- sincronização em segundo plano (RN134 a RN136) ----------
+  const [online, setOnline] = useState(() => navigator.onLine)
+  const [ocupado, setOcupado] = useState(false)
+  const [progresso, setProgresso] = useState<Progresso | null>(null)
+  const [abrirVersoes, setAbrirVersoes] = useState(false)
+  const [chaveAjustes, setChaveAjustes] = useState(0)
+  const fecharVersoes = useCallback(() => setAbrirVersoes(false), [])
+  const [versaoForm, setVersaoForm] = useState(0) // muda quando um check-in aberto e intocado deve mostrar o que chegou
+  const [formMudouFora, setFormMudouFora] = useState(false)
+  const formMexido = useRef(false)
+  const telaAtual = useRef<Tela>('hoje')
+  const temConta = useRef(false)
+  const falhas = useRef(0)
+  const proxima = useRef(0)
+  const rodar = useRef<() => Promise<ResultadoSync | null>>(async () => null)
+  useEffect(() => {
+    telaAtual.current = tela
+    temConta.current = Boolean(dados?.sync.conta)
+  })
+
+  const deps = useMemo<Deps | null>(() => (CLIENTE
+    ? { cliente: CLIENTE, hoje: () => diaLogico(new Date()), online: () => navigator.onLine, aoProgresso: setProgresso }
+    : null), [])
+
+  const irPara = useCallback((t: Tela) => {
+    if (t === 'manha' || t === 'noite') cronometro.inicio = Date.now()
+    formMexido.current = false
+    setFormMudouFora(false)
+    setTela(t)
+    telaRef.current?.scrollTo(0, 0)
+  }, [])
+
+  // conflito resolvido: um aviso só, discreto, com o app visível; escondido, fica para o próximo ciclo depois de voltar (RN146)
+  // a conta restaurada de um backup em outro aparelho tem aviso próprio, que cobre as versões guardadas na mesma rodada (RN166)
+  const avisarConflitos = useCallback((d: Dados, b: Banco, restauracao: ResultadoSync['restauracao'] = null) => {
+    if ((d.sync.novosConflitos === 0 && !restauracao) || document.visibilityState !== 'visible') return
+    mostrar({
+      texto: restauracao ? avisoDeRestauracao(restauracao.em, restauracao.perdidas) : avisoDeConflito(d.sync.substituidas, d.sync.novosConflitos), tipo: 'ok',
+      acao: { rotulo: 'Ver', aoTocar: () => { setAviso(null); setAbrirVersoes(true); setChaveAjustes((n) => n + 1); irPara('ajustes') } },
+    })
+    void definirMeta(b, META_SYNC.novos, null)
+  }, [mostrar, irPara])
+
+  const agendar = useCallback((ms: number) => {
+    if (!deps) return
+    clearTimeout(proxima.current)
+    proxima.current = window.setTimeout(() => void rodar.current(), ms)
+  }, [deps])
+
+  const sincronizarAgora = useCallback(async (): Promise<ResultadoSync | null> => {
+    if (!db || !deps) return null
+    // "enviando" só aparece se durar mais de 1 segundo, para o ícone não piscar a cada toque (RN156)
+    const demora = window.setTimeout(() => setOcupado(true), 1000)
+    let r: ResultadoSync | null = null
+    try {
+      r = await sincronizar(db, deps)
+    } catch { /* falha inesperada: os registros já estão salvos no aparelho, e o próximo gatilho tenta de novo */ }
+    clearTimeout(demora)
+    setOcupado(false)
+    if (!r || r.estado === 'sem_conta') return r
+    const d = await carregarTudo(db)
+    setDados(d)
+    avisarConflitos(d, db, r.restauracao)
+    if (r.estado === 'conta_apagada') avisar(MENSAGEM_CONTA_APAGADA)
+    // check-in aberto: se já foi mexido, fica como está e ganha a linha de aviso; se não, mostra o que chegou (RN137)
+    const emCheckin = telaAtual.current === 'manha' || telaAtual.current === 'noite'
+    if (emCheckin && r.mudouLocal && r.dias.includes(diaLogico(new Date()))) {
+      if (formMexido.current) setFormMudouFora(true)
+      else setVersaoForm((v) => v + 1)
+    }
+    if (r.estado === 'erro' || r.estado === 'offline') {
+      agendar(ESPERAS_APOS_FALHA_MS[Math.min(falhas.current, ESPERAS_APOS_FALHA_MS.length - 1)])
+      falhas.current++
+    } else falhas.current = 0
+    return r
+  }, [db, deps, avisar, agendar, avisarConflitos])
+  useEffect(() => {
+    rodar.current = sincronizarAgora
+  }, [sincronizarAgora])
+
+  // gatilhos: abrir o app, voltar ao primeiro plano, a rede voltar e, com o app visível, de tempos em tempos
+  useEffect(() => {
+    if (!db || !deps) return
+    void rodar.current()
+    const aoVoltar = () => { if (document.visibilityState === 'visible') void rodar.current() }
+    const aoConectar = () => { setOnline(true); void rodar.current() }
+    const aoCair = () => setOnline(false)
+    document.addEventListener('visibilitychange', aoVoltar)
+    window.addEventListener('online', aoConectar)
+    window.addEventListener('offline', aoCair)
+    const t = window.setInterval(() => { if (temConta.current && document.visibilityState === 'visible') void rodar.current() }, INTERVALO_MS)
+    return () => {
+      document.removeEventListener('visibilitychange', aoVoltar)
+      window.removeEventListener('online', aoConectar)
+      window.removeEventListener('offline', aoCair)
+      clearInterval(t)
+      clearTimeout(proxima.current)
+    }
+  }, [db, deps])
+
   const recarregar = useCallback(async () => {
     const d = await carregarTudo(db!)
     setDados(d)
     if (navigator.storage?.persisted) navigator.storage.persisted().then(setPersistente)
+    // toda gravação das telas passa por aqui: o envio vem depois, sem a tela esperar
+    if (d.sync.conta) agendar(ESPERA_APOS_GRAVAR_MS)
     return d
-  }, [db])
+  }, [db, agendar])
   // a cada troca de dia lógico (app aberto na virada das 4h), confere de novo os fixos
   useEffect(() => {
     if (!db || !diaDosFixos.current || diaDosFixos.current === hoje) return
     diaDosFixos.current = hoje
     gerarFixos(db, hoje).then((n) => (n > 0 ? recarregar() : undefined)).catch(() => avisar(ERRO_FIXOS, 'erro'))
   }, [db, hoje, recarregar, avisar])
-
-  const irPara = useCallback((t: Tela) => {
-    if (t === 'manha' || t === 'noite') cronometro.inicio = Date.now()
-    setTela(t)
-    telaRef.current?.scrollTo(0, 0)
-  }, [])
 
   if (erroBanco) {
     return <div className="phone"><div className="screen"><div className="empty"><b>Não consegui abrir o armazenamento</b>Este navegador bloqueou o IndexedDB. Saia da aba privativa ou libere o armazenamento do site e recarregue.</div></div></div>
@@ -88,7 +202,10 @@ export default function App() {
     )
   }
 
-  const ctx: Ctx = { db, dados, hoje, agora, persistente, recarregar, avisar, irPara }
+  const ctx: Ctx = {
+    db, dados, hoje, agora, persistente, recarregar, avisar, irPara,
+    sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
+  }
   const checkin = tela === 'manha' || tela === 'noite'
   // M1: a ação mais frequente fica fixa acima da navegação, sem rolar
   const pendente = tela === 'hoje'
@@ -98,9 +215,13 @@ export default function App() {
   const selos = aviso?.texto.match(/\+\d+ XP/g) ?? []
   const textoSemXp = aviso ? aviso.texto.replace(/\.?\s*\+\d+ XP/g, '') : ''
   const corpo = {
-    hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes ctx={ctx} />,
-    manha: <CheckinManha ctx={ctx} />, noite: <CheckinNoite ctx={ctx} />,
+    hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
+    manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />,
   }[tela]
+  // um campo mexido no check-in: a partir daí, o que chegar de outro aparelho não troca o que está na tela (RN137)
+  const mexeu = (e: React.SyntheticEvent) => {
+    if (checkin && !(e.target as HTMLElement).closest?.('.back')) formMexido.current = true
+  }
 
   return (
     <div className="phone">
@@ -111,10 +232,14 @@ export default function App() {
             <span className="sr">{aviso.texto}</span>
             <span className="sp" aria-hidden="true">{textoSemXp}</span>
             {selos.map((x, i) => <span key={i} className="xpb" aria-hidden="true">{x}</span>)}
+            {aviso.acao && <button type="button" className="ghost" onClick={aviso.acao.aoTocar}>{aviso.acao.rotulo}</button>}
           </>
         )}
       </div>
-      <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}`} ref={telaRef} key={tela}>{corpo}</main>
+      <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu}>
+        {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
+        {corpo}
+      </main>
       {pendente && (
         <div className="acaobar">
           <button type="button" className="cta" onClick={() => irPara(pendente)}>

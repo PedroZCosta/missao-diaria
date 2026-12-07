@@ -48,6 +48,8 @@ const VALIDADORES: Record<keyof TabelasApp, (r: Reg) => boolean> = {
   fixed_removals: (r) => typeof r.mes === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.mes) && str(r.item_id) && str(r.removed_at),
 }
 export const NOMES_TABELAS = Object.keys(VALIDADORES) as (keyof TabelasApp)[]
+/** Mesma validação do backup, para um registro só (usada ao receber da sincronização). */
+export const registroValido = (nome: keyof TabelasApp, r: unknown): boolean => ehObj(r) && VALIDADORES[nome](r)
 /** Tabelas que cada versão do backup traz. v1 e v2 não conhecem aportes nem marcas de fixo removido (RN57). */
 // A v4 é a v3 com `updated_at` nos registros. Os validadores não exigem o campo: quem importa carimba tudo de novo.
 const TABELAS_V2: (keyof TabelasApp)[] = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days']
