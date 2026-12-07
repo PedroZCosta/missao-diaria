@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+dist/
+.env
+.env.*
+
+# configuração pessoal, fora do repositório público
+docs/privado/

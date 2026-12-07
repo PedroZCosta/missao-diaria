@@ -1,0 +1,33 @@
+{
+  "app": "missao-diaria",
+  "tipo": "configuracao",
+  "versao": 1,
+  "nome": "Ana",
+  "areas": { "trabalho": "Escritório", "projeto": "Horta", "estudo": "Inglês", "faculdade": "Faculdade" },
+  "metas_sugeridas": [
+    { "titulo": "Caminhar 30 minutos", "area": "treino" },
+    { "titulo": "Comer dentro do plano", "area": "dieta" },
+    { "titulo": "Dormir às 23h", "area": "sono" },
+    { "titulo": "Fechar o relatório da semana", "area": "trabalho" },
+    { "titulo": "Regar e podar a horta", "area": "projeto" },
+    { "titulo": "Estudar 20 minutos de inglês", "area": "estudo" }
+  ],
+  "agenda": {
+    "semana": {
+      "seg": [
+        { "inicio": "07:00", "titulo": "Acordar", "area": "sono" },
+        { "inicio": "08:00", "fim": "12:00", "titulo": "Trabalho", "area": "trabalho" },
+        { "inicio": "12:00", "fim": "13:00", "titulo": "Almoço", "area": "dieta" },
+        { "inicio": "13:00", "fim": "17:00", "titulo": "Trabalho", "area": "trabalho" },
+        { "inicio": "18:00", "fim": "19:00", "titulo": "Inglês", "area": "estudo" },
+        { "inicio": "19:30", "fim": "20:30", "titulo": "Horta", "area": "projeto" },
+        { "inicio": "23:00", "titulo": "Deitar", "area": "sono" }
+      ],
+      "ter": [{ "inicio": "08:00", "fim": "17:00", "titulo": "Trabalho", "area": "trabalho" }],
+      "qua": [{ "inicio": "08:00", "fim": "17:00", "titulo": "Trabalho", "area": "trabalho" }],
+      "qui": [{ "inicio": "08:00", "fim": "17:00", "titulo": "Trabalho", "area": "trabalho" }],
+      "sex": [{ "inicio": "08:00", "fim": "17:00", "titulo": "Trabalho", "area": "trabalho" }],
+      "sab": [{ "inicio": "09:00", "fim": "11:00", "titulo": "Horta", "area": "projeto" }]
+    }
+  }
+}

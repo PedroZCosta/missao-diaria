@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react'
+import { Cronometro, mmss } from '../componentes/Cronometro'
+import { segundosDecorridos } from '../componentes/cronometro-estado'
+import { Dialogo } from '../componentes/Dialogo'
+import { Icone } from '../componentes/Icone'
+import { salvarManha } from '../dados/banco'
+import type { Ctx } from '../dados/contexto'
+import { metasDoDia, pesosPorDia, xpDoDia } from '../dados/derivados'
+import { ehFimDeSemana } from '../dominio/datas'
+import { formatarHoras, metaSono, xpSono } from '../dominio/sono'
+import { formatarKg, lerPeso, precisaConfirmarPeso } from '../dominio/peso'
+import type { Sugestao } from '../dominio/personalizacao'
+import { AREAS, AREA_SLUGS, type AreaSlug } from '../dominio/tipos'
+
+const ENERGIA = ['Baixa', 'Fraca', 'Ok', 'Boa', 'Alta']
+
+export function CheckinManha({ ctx }: { ctx: Ctx }) {
+  const { dados, hoje, db } = ctx
+  const meta = metaSono(hoje)
+  const fimSemana = ehFimDeSemana(hoje)
+  const existente = dados.checkins.find((c) => c.id === `${hoje}:morning`)
+  const pesos = pesosPorDia(dados)
+  const pesoHoje = pesos.find((p) => p.dia === hoje)
+  const ultimo = [...pesos].reverse().find((p) => p.dia < hoje) ?? null
+  const titulo = useRef<HTMLHeadingElement>(null)
+
+  const [peso, setPeso] = useState(pesoHoje ? formatarKg(pesoHoje.kg) : '')
+  const [erroPeso, setErroPeso] = useState('')
+  const [sono, setSono] = useState<number | null>(existente ? existente.sleep_hours : meta)
+  const [energia, setEnergia] = useState<number | null>(existente?.energy ?? null)
+  const atuais = metasDoDia(dados, hoje)
+  const [metas, setMetas] = useState(() =>
+    [0, 1, 2].map((i) => ({ title: atuais.find((g) => g.position === i + 1)?.title ?? '', area_slug: atuais.find((g) => g.position === i + 1)?.area_slug ?? ('trabalho' as AreaSlug) })))
+  const [confirmar, setConfirmar] = useState<number | null>(null)
+  const [salvando, setSalvando] = useState(false)
+
+  useEffect(() => titulo.current?.focus(), [])
+
+  const base = (() => {
+    const l = lerPeso(peso)
+    return l.ok ? l.kg : ultimo?.kg ?? null
+  })()
+  function passo(delta: number) {
+    if (base === null) return
+    setPeso(formatarKg(Math.round((base + delta) * 10) / 10))
+    setErroPeso('')
+  }
+
+  async function gravar(pesoKg: number | null) {
+    if (salvando) return // clique duplo não grava duas vezes (CA2)
+    setSalvando(true)
+    const antes = xpDoDia(dados, hoje)
+    const seg = segundosDecorridos()
+    try {
+      await salvarManha(db, { day: hoje, pesoKg, sleepHours: sono, energy: energia, goals: metas })
+      const novo = await ctx.recarregar()
+      ctx.irPara('hoje')
+      const ganho = xpDoDia(novo, hoje) - antes
+      ctx.avisar(`Check-in salvo em ${mmss(seg)}${ganho > 0 ? `. +${ganho} XP` : ''}`)
+    } catch {
+      setSalvando(false)
+      ctx.avisar('Não consegui salvar. Tente de novo.', 'erro')
+    }
+  }
+  function salvar() {
+    if (peso.trim() === '') return void gravar(null)
+    const l = lerPeso(peso)
+    if (!l.ok) {
+      setErroPeso(l.erro)
+      document.getElementById('peso')?.focus()
+      return
+    }
+    if (precisaConfirmarPeso(l.kg, ultimo?.kg ?? null)) return setConfirmar(l.kg)
+    void gravar(l.kg)
+  }
+  function sugerir(s: Sugestao) {
+    const i = metas.findIndex((m) => !m.title.trim())
+    if (i >= 0) setMetas(metas.map((m, j) => (j === i ? { title: s.titulo, area_slug: s.area } : m)))
+  }
+  const mudarMeta = (i: number, parte: Partial<(typeof metas)[number]>) => setMetas(metas.map((m, j) => (j === i ? { ...m, ...parte } : m)))
+  const horas = [5, 6, 7, 8, 9]
+  const mudarSono = (h: number) => setSono(Math.min(12, Math.max(3, h)))
+
+  return (
+    <>
+      <div className="chead">
+        <button type="button" className="back" onClick={() => ctx.irPara('hoje')} aria-label="Voltar ao painel"><Icone nome="back" /></button>
+        <div className="sp"><h1 ref={titulo} tabIndex={-1} style={{ fontSize: 22 }}>Check-in da manhã</h1></div>
+        <Cronometro />
+      </div>
+
+      <div className="field">
+        <label htmlFor="peso">Peso de hoje</label>
+        <div className="step">
+          <button type="button" className="sbtn" disabled={base === null} onClick={() => passo(-0.1)} aria-label="Diminuir 0,1 kg"><Icone nome="minus" /></button>
+          <input id="peso" className="big" inputMode="decimal" autoComplete="off" placeholder="0,0" value={peso} aria-invalid={erroPeso ? true : undefined}
+            aria-describedby="peso-ajuda" onChange={(e) => { setPeso(e.target.value); setErroPeso('') }} />
+          <button type="button" className="sbtn" disabled={base === null} onClick={() => passo(0.1)} aria-label="Aumentar 0,1 kg"><Icone nome="plus" /></button>
+        </div>
+        <p className="unit" id="peso-ajuda">kg{ultimo ? ` · último registro ${formatarKg(ultimo.kg)} kg` : ' · opcional, vírgula ou ponto'}</p>
+        {erroPeso && <p className="err" role="alert">{erroPeso}</p>}
+      </div>
+
+      <div className="field">
+        <span className="lb" id="sono-rot">Quanto você dormiu?</span>
+        <div className="dtypes" role="group" aria-label="Meta de sono por tipo de dia">
+          <span className="dt" aria-current={!fimSemana ? 'true' : undefined}>{!fimSemana && <Icone nome="check" />}Dia útil · 8 h{!fimSemana && ' · hoje'}</span>
+          <span className="dt" aria-current={fimSemana ? 'true' : undefined}>{fimSemana && <Icone nome="check" />}Fim de semana · 9 h{fimSemana && ' · hoje'}</span>
+        </div>
+        <div className="chips" role="group" aria-labelledby="sono-rot">
+          {horas.map((h) => (
+            <button key={h} type="button" className="chip" aria-pressed={sono === h} style={{ minWidth: 56, justifyContent: 'center' }} onClick={() => setSono(sono === h ? null : h)}>{h} h</button>
+          ))}
+          <button type="button" className="chip" aria-label="Menos meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? meta) - 0.5)}><Icone nome="minus" /></button>
+          <button type="button" className="chip" aria-label="Mais meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? meta) + 0.5)}><Icone nome="plus" /></button>
+        </div>
+        <p className="sstat" role="status">
+          <Icone nome={sono !== null && sono >= meta ? 'check' : 'moon'} />
+          {sono === null ? <span>Sono não registrado. Sem problema, pode pular.</span> : (
+            <span>Selecionado: <b className="num">{formatarHoras(sono)}</b> · {sono >= meta ? 'meta de hoje batida' : sono >= meta - 1 ? 'quase na meta de hoje' : 'abaixo da meta de hoje'} ({meta} h) · <b>+{xpSono(sono, meta)} XP de sono</b></span>
+          )}
+        </p>
+        <p className="help">{fimSemana ? 'Fim de semana: a meta é 9 h.' : 'Dia útil: 8 h é o realista (deita 22h30, acorda 6h40) e já vale XP cheio.'}</p>
+      </div>
+
+      <div className="field">
+        <span className="lb" id="en-rot">Energia agora</span>
+        <div className="seg c5" role="radiogroup" aria-labelledby="en-rot">
+          {ENERGIA.map((nome, i) => (
+            <button key={nome} type="button" className="opt en" role="radio" aria-checked={energia === i + 1} aria-label={`Energia ${i + 1}, ${nome}`} onClick={() => setEnergia(i + 1)}>{i + 1}</button>
+          ))}
+        </div>
+        <p className="help">{energia ? `${ENERGIA[energia - 1]}.` : 'Toque um número, ou pule.'}</p>
+      </div>
+
+      <div className="field">
+        <span className="lb">3 metas do dia <span className="mut" style={{ fontWeight: 400 }}>(escreva ou use uma sugestão)</span></span>
+        {metas.map((m, i) => (
+          <div key={i} className="gin" style={{ ['--c' as string]: AREAS[m.area_slug].cor }}>
+            <select aria-label={`Área da meta ${i + 1}`} value={m.area_slug} onChange={(e) => mudarMeta(i, { area_slug: e.target.value as AreaSlug })}>
+              {AREA_SLUGS.map((a) => <option key={a} value={a}>{dados.config.areas[a]}</option>)}
+            </select>
+            <input aria-label={`Meta ${i + 1}`} placeholder={`Meta ${i + 1}`} maxLength={80} value={m.title} onChange={(e) => mudarMeta(i, { title: e.target.value })} />
+            <button type="button" className="tr" aria-label={`Limpar meta ${i + 1}`} onClick={() => mudarMeta(i, { title: '' })}><Icone nome="x" /></button>
+          </div>
+        ))}
+        <div className="chips" style={{ marginTop: 8 }} role="group" aria-label="Sugestões de meta">
+          {dados.config.metas_sugeridas.filter((s) => !metas.some((m) => m.title === s.titulo)).map((s) => (
+            <button key={s.titulo} type="button" className="chip" onClick={() => sugerir(s)}><Icone nome="plus" />{s.titulo}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}><Icone nome="check" />Salvar check-in da manhã</button></div>
+
+      <Dialogo aberto={confirmar !== null} aoFechar={() => setConfirmar(null)} titulo={confirmar !== null ? `Confirma ${formatarKg(confirmar)} kg?` : ''}>
+        <p className="mut">Peso fora do esperado, confere? A diferença para o último registro ({ultimo ? formatarKg(ultimo.kg) : '-'} kg) é de mais de 3 kg.</p>
+        <div className="acoes">
+          <button type="button" className="cta" onClick={() => { const k = confirmar; setConfirmar(null); if (k !== null) void gravar(k) }}>Confirmar peso</button>
+          <button type="button" className="btn2" onClick={() => { setConfirmar(null); document.getElementById('peso')?.focus() }}>Corrigir</button>
+        </div>
+      </Dialogo>
+    </>
+  )
+}

@@ -1,0 +1,64 @@
+import { CONFIG } from './config'
+import { metaSono, xpSono } from './sono'
+import { xpAgua } from './agua'
+import { AREA_SLUGS, type AreaSlug, type Checkin, type DayGoal, type WaterLog, type XpEvent } from './tipos'
+
+export interface EntradaXpDia {
+  day: string
+  morning: Checkin | null
+  night: Checkin | null
+  goals: DayGoal[]
+  hasWeight: boolean
+  water: WaterLog | null
+}
+
+/**
+ * Eventos de XP do dia, derivados do estado do dia (idempotente: regravar o mesmo dia não duplica).
+ * O teto diário corta o excedente na ordem dos eventos (RN9).
+ */
+export function eventosXpDoDia(e: EntradaXpDia): XpEvent[] {
+  const bruto: Omit<XpEvent, 'id'>[] = []
+  const add = (reason: string, area: AreaSlug | null, points: number, source_id = e.day) => {
+    if (points > 0) bruto.push({ day: e.day, area_slug: area, points, reason, source_id })
+  }
+  if (e.morning) add('checkin_morning', null, CONFIG.xp.morning)
+  if (e.night) add('checkin_night', null, CONFIG.xp.night)
+  if (e.morning) add('sleep', 'sono', xpSono(e.morning.sleep_hours, metaSono(e.day)))
+  if (e.hasWeight) add('weight', null, CONFIG.xp.weight)
+  for (const g of e.goals) if (g.done) add('goal_done', g.area_slug, CONFIG.xp.goalDone, g.id)
+  if (e.night?.workout_status === 'done') add('workout', 'treino', CONFIG.xp.workout)
+  if (e.night?.diet_score === 3) add('diet', 'dieta', CONFIG.xp.dietBest)
+  if (e.night?.diet_score === 2) add('diet', 'dieta', CONFIG.xp.dietMid)
+  add('water', 'dieta', xpAgua(e.water))
+
+  let restante: number = CONFIG.dailyCap
+  const saida: XpEvent[] = []
+  for (const ev of bruto) {
+    if (restante <= 0) break
+    const pontos = Math.min(ev.points, restante)
+    restante -= pontos
+    saida.push({ ...ev, points: pontos, id: `${ev.reason}:${ev.source_id}` })
+  }
+  return saida
+}
+
+export const somaXp = (eventos: XpEvent[]) => eventos.reduce((s, x) => s + x.points, 0)
+
+/** XP acumulado para o nível N: 100 x N^1,5, arredondado (RN10). */
+export const limiteNivel = (n: number) => Math.round(100 * Math.pow(n, 1.5))
+
+export interface Nivel { nivel: number; xpNoNivel: number; xpParaProximo: number }
+
+/** Nível sobe e nunca desce: depende só do XP acumulado. Nível 1 é o piso. */
+export function nivelDoXp(xp: number): Nivel {
+  let n = 1
+  while (xp >= limiteNivel(n + 1)) n++
+  const base = n === 1 ? 0 : limiteNivel(n)
+  return { nivel: n, xpNoNivel: xp - base, xpParaProximo: limiteNivel(n + 1) - base }
+}
+
+export function xpPorArea(eventos: XpEvent[]): Record<AreaSlug | 'geral', number> {
+  const r = Object.fromEntries([...AREA_SLUGS, 'geral'].map((a) => [a, 0])) as Record<AreaSlug | 'geral', number>
+  for (const ev of eventos) r[ev.area_slug ?? 'geral'] += ev.points
+  return r
+}
