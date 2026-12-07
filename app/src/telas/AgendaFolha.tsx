@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icone } from '../componentes/Icone'
 import {
-  AREAS_EVENTO, DIAS_DA_REPETICAO, duracaoEntre, erroDosCampos, fimDe, MAX_AGENDA, NOME_DIA_SEMANA, ORDEM_SEMANA, textoHorario, textoRepeticao, tipoRepeticao,
-  type CamposEvento, type Ocorrencia, type TipoRepeticao,
+  AREAS_EVENTO, DIAS_DA_REPETICAO, duracaoEntre, erroDosCampos, fimDe, MAX_AGENDA, MIN_DIA, NOME_DIA_SEMANA, nomeAcessivel, ORDEM_SEMANA, textoHorario, textoRepeticao,
+  tipoRepeticao, type CamposEvento, type Ocorrencia, type OcorrenciaMarcada, type TipoRepeticao,
 } from '../dominio/agenda'
 import { dataLonga, diaDaSemana, ehDiaValido } from '../dominio/datas'
 import { AREAS, type AgendaEvent, type AreaBloco, type AreaSlug } from '../dominio/tipos'
@@ -20,6 +20,31 @@ const REPETICOES: { tipo: TipoRepeticao; rotulo: string }[] = [
   { tipo: 'nao', rotulo: 'Não repete' }, { tipo: 'todo_dia', rotulo: 'Todo dia' }, { tipo: 'uteis', rotulo: 'Dias úteis' }, { tipo: 'dias', rotulo: 'Dias da semana' },
 ]
 const LETRA_DIA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
+
+/**
+ * Linha de uma ocorrência na lista do dia e na folha do dia do mês (RN200, RN249). O marcador "Agora" ou "Passou" fica embaixo
+ * da hora, à esquerda, para nunca cair sob o "+" do canto direito; o título ocupa uma linha só (RN255).
+ */
+export function LinhaOcorrencia({ o, areas, aoAbrir }: { o: OcorrenciaMarcada; areas: Record<AreaSlug, string>; aoAbrir: (o: OcorrenciaMarcada) => void }) {
+  const fim = fimDe(o.start, o.duration_min)
+  return (
+    <button type="button" className={`ag agb ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug) }}
+      aria-label={`${nomeAcessivel(o, nomeDaArea(o.area_slug, areas))}${o.agora ? ', agora' : o.passou ? ', passou' : ''}`} onClick={() => aoAbrir(o)}>
+      <span className="aghora">
+        <b className={o.ini < 0 ? 'ontem' : ''}>{o.ini < 0 ? 'desde ontem' : o.start}</b>
+        {o.passou ? <span className="st"><Icone nome="check" />Passou</span> : o.agora ? <span className="st">Agora</span> : null}
+      </span>
+      <span className="sp">
+        <span className="agtit">
+          {o.principal && <Icone nome="star" className="estrela" />}
+          <span className="tx">{o.title}</span>
+          {o.repete && <Icone nome="repeat" className="rep" />}
+        </span>
+        {o.duration_min > 0 && <small className="num">até {fim.hora}{o.fim > MIN_DIA ? ' de amanhã' : ''}</small>}
+      </span>
+    </button>
+  )
+}
 
 /**
  * Formulário de "Novo evento" e das três edições (seção 7.3 da spec da agenda). `aoSalvar` devolve a mensagem de erro,
@@ -42,6 +67,7 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
   const [ate, setAte] = useState(inicial.until ?? '')
   const [nota, setNota] = useState(inicial.note ?? '')
   const [notaAberta, setNotaAberta] = useState(Boolean(inicial.note))
+  const [principal, setPrincipal] = useState(inicial.featured === true)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
   const campoTitulo = useRef<HTMLInputElement>(null)
@@ -52,6 +78,8 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
   const weekdays = !comRepeticao ? [] : repete === 'dias' ? [...dias].sort((a, b) => a - b) : DIAS_DA_REPETICAO[repete]
   const campos: CamposEvento = {
     title: titulo, area_slug: area, day: dia, start: inicio, duration_min: duracao, note: nota, weekdays, until: weekdays.length && ate ? ate : null,
+    // "Editar só este dia" não tem o interruptor: a ocorrência segue a série (RN241)
+    ...(comRepeticao ? { featured: principal } : {}),
   }
   const problema = erroDosCampos(campos)
   const faltaDia = comRepeticao && repete === 'dias' && dias.length === 0
@@ -82,6 +110,15 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
         <input ref={campoTitulo} data-foco className="fld" type="text" value={titulo} maxLength={MAX_AGENDA.titulo} placeholder="Ex.: Treino"
           autoComplete="off" enterKeyHint="done" onChange={(e) => setTitulo(e.target.value)} />
       </label>
+
+      {comRepeticao && (
+        <div className="agcampo">
+          <button type="button" role="switch" className="agprin" aria-checked={principal} onClick={() => setPrincipal(!principal)}>
+            <Icone nome="star" className="estrela" /><span className="sp">Principal</span><i className="chave" aria-hidden="true" />
+          </button>
+          {modo === 'todos' && <p className="help">Vale para todos os dias da série.</p>}
+        </div>
+      )}
 
       <div className="agduo">
         <label className="agcampo">
@@ -172,14 +209,27 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
 }
 
 /** Folha "Detalhe" (seção 7.5): o que é a ocorrência e o que dá para fazer com ela. Série oferece "só este" e "todos" (RN193). */
-export function DetalheEvento({ oc, evento, areas, aoEditar, aoApagar }: {
+export function DetalheEvento({ oc, evento, areas, aoEditar, aoApagar, aoMarcar }: {
   oc: Ocorrencia
   evento: AgendaEvent | undefined
   areas: Record<AreaSlug, string>
   aoEditar: (modo: Exclude<ModoFolha, 'novo'>) => void
   aoApagar: () => void
+  /** Grava a marca de principal na hora. Devolve a mensagem de erro, ou nulo quando gravou (RN242). */
+  aoMarcar: (principal: boolean) => Promise<string | null>
 }) {
   const repeticao = evento ? textoRepeticao(evento.weekdays, evento.until) : ''
+  // a estrela muda no toque, antes de a gravação terminar; se falhar, volta ao que o registro diz
+  const [otimista, setOtimista] = useState<boolean | null>(null)
+  const [retorno, setRetorno] = useState<{ texto: string; erro: boolean } | null>(null)
+  const principal = otimista ?? (evento ? evento.featured : oc.principal)
+  async function alternar() {
+    const novo = !principal
+    setOtimista(novo)
+    const falha = await aoMarcar(novo)
+    if (falha !== null) setOtimista(null)
+    setRetorno(falha !== null ? { texto: falha, erro: true } : { texto: novo ? 'Marcado como principal.' : 'Não é mais principal.', erro: false })
+  }
   return (
     <>
       <p className="agquando num">{dataLonga(oc.day)} · {textoHorario(oc)}</p>
@@ -187,6 +237,11 @@ export function DetalheEvento({ oc, evento, areas, aoEditar, aoApagar }: {
       {repeticao && <p className="aglinha mut"><Icone nome="repeat" />{repeticao}</p>}
       {oc.alterada && <p className="aglinha mut">Este dia foi alterado.</p>}
       {oc.note && <p className="agtexto">{oc.note}</p>}
+      <button type="button" className="agprin" aria-pressed={principal} onClick={() => void alternar()}>
+        <Icone nome="star" className="estrela" /><span className="sp">{oc.repete ? 'Principal em todos os dias' : 'Principal'}</span>
+      </button>
+      {/* a mensagem fica dentro da folha: o aviso da tela ficaria atrás do diálogo */}
+      <p className={retorno?.erro ? 'err' : 'help'} role={retorno?.erro ? 'alert' : 'status'}>{retorno?.texto}</p>
       <div className="acoes">
         {oc.repete ? (
           <>

@@ -86,7 +86,7 @@ const CAMPOS: Record<TabelaSync, Record<string, Campo>> = {
   fixed_removals: { mes: txt, item_id: txt, removed_at: txt, updated_at: txt },
   events: {
     id: txt, title: txt, area_slug: txt, day: txt, start: txt, duration_min: numero, note: txtOuNulo, weekdays: lista, until: txtOuNulo, exceptions: objeto,
-    ics_uid: txtOuNulo, ics_edited: logico, created_at: txt, updated_at: txt,
+    featured: logico, ics_uid: txtOuNulo, ics_edited: logico, created_at: txt, updated_at: txt,
   },
 }
 

@@ -158,7 +158,9 @@ export async function carregarTudo(db: Banco): Promise<Dados> {
     db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'), lerResumoFalar(db), lerResumoSync(db),
   ])
   return {
-    checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, events,
+    checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals,
+    // registro gravado antes da marca de principal não tem `featured`: na leitura vale falso, sem migração (RN239)
+    events: events.map((e) => (e.featured === true ? e : { ...e, featured: false })),
     ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value), falar, sync,
   }
 }
@@ -597,6 +599,18 @@ export async function salvarEvento(db: Banco, id: string, campos: CamposEvento, 
   await tx.done
 }
 
+/**
+ * Estrela do detalhe (RN242): relê o registro na transação e troca só `featured`, sem mexer em `ics_edited` (RN240).
+ * Devolve falso, sem gravar, quando o registro não existe mais (apagado em outro aparelho).
+ */
+export async function marcarPrincipal(db: Banco, id: string, featured: boolean): Promise<boolean> {
+  const tx = abrirTx(db)
+  const atual = await tx.objectStore('events').get(id)
+  if (atual) await gravar(tx, 'events', { ...atual, featured })
+  await tx.done
+  return Boolean(atual)
+}
+
 /** Apaga o evento ou a série inteira. Devolve o registro como estava, para o "Desfazer" (RN186). */
 export async function apagarEvento(db: Banco, id: string): Promise<AgendaEvent | null> {
   const tx = abrirTx(db)
@@ -641,14 +655,14 @@ export async function apagarOcorrencia(db: Banco, id: string, chave: string): Pr
 
 /**
  * Grava os eventos novos e atualizados de uma importação de `.ics`, todos numa transação só: ou entra tudo ou não entra nada (RN221).
- * Quem já existia mantém o `created_at`; importar nunca apaga (RN223).
+ * Quem já existia mantém o `created_at` e a marca de principal (RN240); importar nunca apaga (RN223).
  */
 export async function importarEventos(db: Banco, registros: Omit<AgendaEvent, 'updated_at'>[]): Promise<void> {
   const tx = abrirTx(db)
   try {
     for (const r of registros) {
       const atual = await tx.objectStore('events').get(r.id)
-      await gravar(tx, 'events', { ...r, created_at: atual?.created_at ?? r.created_at })
+      await gravar(tx, 'events', { ...r, featured: atual?.featured === true, created_at: atual?.created_at ?? r.created_at })
     }
     await tx.done
   } catch (e) {

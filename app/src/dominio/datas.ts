@@ -48,6 +48,15 @@ export function diaDaSemana(dia: string): number {
   return new Date(`${dia}T00:00:00Z`).getUTCDay()
 }
 
+/** Mesmo número de dia `n` meses depois (ou antes); quando o número não existe no mês de destino, o último dia dele (RN246). */
+export function mudarMes(dia: string, n: number): string {
+  const total = +dia.slice(0, 4) * 12 + (+dia.slice(5, 7) - 1) + n
+  const ano = Math.floor(total / 12)
+  const mes = total - ano * 12
+  const ultimo = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate()
+  return `${String(ano).padStart(4, '0')}-${String(mes + 1).padStart(2, '0')}-${String(Math.min(+dia.slice(8, 10), ultimo)).padStart(2, '0')}`
+}
+
 export const ehFimDeSemana = (dia: string) => [0, 6].includes(diaDaSemana(dia))
 
 export function segundaDaSemana(dia: string): string {

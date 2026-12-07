@@ -108,6 +108,7 @@ export interface AgendaEvent {
   weekdays: number[] // 0 = domingo; vazia quando não repete
   until: string | null // último dia em que uma ocorrência pode começar
   exceptions: Record<string, ExcecaoEvento> // chave: dia original da ocorrência
+  featured: boolean // "principal": vale para o evento ou para a série inteira; registro antigo sem o campo vale falso (RN239)
   ics_uid: string | null
   ics_edited: boolean // evento importado que o usuário alterou no app
   created_at: string

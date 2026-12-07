@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { openDB } from 'idb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  abrirBanco, apagarEvento, apagarOcorrencia, carregarTudo, importarEventos, importarTabelas, lerUltimaAreaAgenda, restaurarEvento, salvarEvento, salvarExcecao,
+  abrirBanco, apagarEvento, apagarOcorrencia, carregarTudo, importarEventos, importarTabelas, lerUltimaAreaAgenda, marcarPrincipal, restaurarEvento, salvarEvento, salvarExcecao,
   salvarManha, tabelasDe, type Banco,
 } from './banco'
 import { lerArquivosIcs, MENSAGEM_MUITOS_ARQUIVOS, type ArquivoIcs } from './ics-arquivos'
@@ -202,6 +202,27 @@ describe('importar .ics', () => {
     expect((await importar(db, await s1(), { substituir: true })).conta.atualizado).toBe(1)
     expect(await eventos()).toMatchObject([{ id: original.id, start: '20:00', exceptions: {}, ics_edited: false, created_at: original.created_at }])
   })
+  it('reimportar nunca apaga a marca de principal, e marcar não liga `ics_edited` (CA250, RN240)', async () => {
+    await importar(db, await s1())
+    const [original] = await eventos()
+    expect(original.featured).toBe(false)
+    expect(await marcarPrincipal(db, original.id, true)).toBe(true)
+    expect(await eventos()).toMatchObject([{ featured: true, ics_edited: false }])
+    // arquivo igual: nada é gravado
+    const marcado = await eventos()
+    expect((await importar(db, await s1())).conta).toEqual({ novo: 0, igual: 1, atualizado: 0, mantido: 0 })
+    expect(await eventos()).toEqual(marcado)
+    // arquivo alterado: os dados vêm do arquivo e a estrela fica, também com "substituir os que eu editei"
+    const as19 = S1.replace('T200000', 'T190000').replace('T214500', 'T204500')
+    expect((await importar(db, await s1(as19))).conta.atualizado).toBe(1)
+    expect(await eventos()).toMatchObject([{ id: original.id, start: '19:00', featured: true, ics_edited: false }])
+    expect((await importar(db, await s1(), { substituir: true })).conta.atualizado).toBe(1)
+    expect(await eventos()).toMatchObject([{ start: '20:00', featured: true }])
+    // apagado no app e reimportado: volta como novo, sem estrela (M22)
+    await apagarEvento(db, original.id)
+    await importar(db, await s1())
+    expect((await eventos())[0].featured).toBe(false)
+  })
   it('o id é o mesmo em dois aparelhos (CA234)', async () => {
     const outro = await abrirBanco(`agenda-outro-${n++}`)
     await importar(db, await s1())
@@ -236,6 +257,59 @@ describe('importar .ics', () => {
     await expect(salvarEvento(db, undefined as unknown as string, campos({ title: 'Quebrado' }))).rejects.toThrow()
     expect(await eventos()).toEqual(antes)
     expect(await lerUltimaAreaAgenda(db)).toBe('trabalho')
+  })
+})
+
+describe('estrela do detalhe e registros antigos (RN239, RN242, RN244)', () => {
+  it('troca só `featured`, com carimbo novo e pendência; registro que sumiu não é gravado (CA252, CA253)', async () => {
+    await vincular(db)
+    await salvarEvento(db, 'e1', campos({ weekdays: [1, 3, 5] }))
+    await salvarExcecao(db, 'e1', '2026-12-09', { ...base('2026-12-09'), start: '18:00' })
+    const [antes] = await eventos()
+    await db.clear('sync_pendentes')
+    await espera()
+    expect(await marcarPrincipal(db, 'e1', true)).toBe(true)
+    const [depois] = await eventos()
+    expect(depois).toEqual({ ...antes, featured: true, updated_at: depois.updated_at })
+    expect(depois.updated_at > antes.updated_at).toBe(true)
+    expect(await pendentes()).toEqual(['e1|ok'])
+    expect(ocorrencias(await eventos(), '2026-12-07', '2026-12-13').every((o) => o.principal)).toBe(true)
+    await marcarPrincipal(db, 'e1', false)
+    expect((await eventos())[0].featured).toBe(false)
+    await db.clear('sync_pendentes')
+    expect(await marcarPrincipal(db, 'sumiu', true)).toBe(false)
+    expect(await eventos()).toHaveLength(1)
+    expect(await pendentes()).toEqual([])
+  })
+  it('registro gravado antes da marca aparece com falso, sem subir a versão do banco (CA249)', async () => {
+    const antigo = { id: 'velho', title: 'Reunião', area_slug: 'trabalho', day: '2026-12-07', start: '09:00', duration_min: 60, note: null, weekdays: [], until: null, exceptions: {}, ics_uid: null, ics_edited: false, created_at: '2026-12-01T12:00:00.000Z', updated_at: '2026-12-01T12:00:00.000Z' }
+    await db.put('events', antigo as unknown as AgendaEvent)
+    expect(db.version).toBe(5)
+    expect((await eventos())[0].featured).toBe(false)
+    expect(await marcarPrincipal(db, 'velho', true)).toBe(true)
+    expect((await eventos())[0]).toMatchObject({ ...antigo, featured: true, updated_at: expect.any(String) })
+  })
+  it('criar com o interruptor ligado, editar sem perder a marca e "Desfazer" devolvendo a estrela (CA247, CA255)', async () => {
+    await salvarEvento(db, 'p', campos({ title: 'Prova de Cálculo', featured: true }))
+    await salvarEvento(db, 'q', campos({ title: 'Almoço' }))
+    expect((await eventos()).map((e) => [e.id, e.featured]).sort()).toEqual([['p', true], ['q', false]])
+    await salvarEvento(db, 'p', campos({ title: 'Prova de Cálculo', start: '19:00' }))
+    expect((await eventos()).find((e) => e.id === 'p')).toMatchObject({ start: '19:00', featured: true })
+    const apagado = await apagarEvento(db, 'p')
+    await restaurarEvento(db, apagado as AgendaEvent)
+    expect((await eventos()).find((e) => e.id === 'p')?.featured).toBe(true)
+  })
+  it('backup: sem o campo restaura com falso; com valor que não é lógico o arquivo é recusado (CA249, M2, M4)', async () => {
+    await salvarEvento(db, 'p', campos({ featured: true }))
+    const dados = await carregarTudo(db)
+    const backup = JSON.parse(JSON.stringify(montarBackup(tabelasDe(dados), new Date('2026-12-07T15:00:00.000Z'), dados.config)))
+    const bom = validarBackup(backup)
+    expect(bom.ok && bom.tabelas.events?.[0].featured).toBe(true)
+    delete backup.tabelas.events[0].featured
+    const antigo = validarBackup(backup)
+    expect(antigo.ok && antigo.tabelas.events?.[0].featured).toBe(false)
+    backup.tabelas.events[0].featured = 'sim'
+    expect(validarBackup(backup)).toEqual({ ok: false, erro: 'Registro 1 da tabela "events" é inválido.' })
   })
 })
 

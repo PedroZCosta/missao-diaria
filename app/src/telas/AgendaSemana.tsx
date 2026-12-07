@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Icone } from '../componentes/Icone'
 import { fimDe, horaDe, MIN_DIA, nomeAcessivel, segmentosDoDia, type Ocorrencia } from '../dominio/agenda'
 import { dataLonga, nomeDiaCurto, somarDias } from '../dominio/datas'
 import type { AreaSlug } from '../dominio/tipos'
@@ -70,7 +71,7 @@ export function AgendaSemana({ segunda, lista, hojeCivil, minutosAgora, areas, a
                     style={{ top: topo, height: alt, left: `${(s.faixa / s.faixas) * 100}%`, width: `${100 / s.faixas}%`, ['--c' as string]: corDaArea(o.area_slug) }}
                     aria-label={nomeAcessivel(o, nomeDaArea(o.area_slug, areas))} title={o.title}
                     onClick={(e) => { e.stopPropagation(); aoAbrir(o) }}>
-                    <span>{o.title}</span>
+                    <span>{o.principal && <Icone nome="star" className="estrela" />}{o.title}</span>
                     {alt >= 40 && <small className="num">{o.start} a {fimDe(o.start, o.duration_min).hora}</small>}
                   </button>
                 )

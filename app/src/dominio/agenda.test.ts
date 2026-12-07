@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  blocosDeHoje, comOcorrenciaAlterada, comOcorrenciaApagada, duracaoEntre, editarEvento, erroDosCampos, fimDe, inicioPadrao, lerEvento, marcar,
-  mesmoEvento, nomeAcessivel, novoEvento, ocorrencias, primeiroDiaDaSerie, segmentosDoDia, textoDaSemana, textoHorario, textoRepeticao, tipoRepeticao,
-  type CamposEvento,
+  blocosDeHoje, comOcorrenciaAlterada, comOcorrenciaApagada, diasDaGradeDoMes, duracaoEntre, editarEvento, erroDosCampos, fimDe, inicioPadrao, lerEvento, marcar,
+  mesmoEvento, nomeAcessivel, nomeDaCelula, novoEvento, ocorrencias, primeiroDiaDaSerie, principaisDeHoje, principaisPorDia, segmentosDoDia, textoDaSemana, textoDoMes,
+  textoHorario, textoRepeticao, tipoRepeticao, type CamposEvento,
 } from './agenda'
 import { CONFIG } from './config'
-import { diaCivil, diaLogico, localDe, minutosDoDiaLogico, segundaDaSemana, somarDias } from './datas'
+import { diaCivil, diaLogico, localDe, minutosDoDiaLogico, mudarMes, segundaDaSemana, somarDias } from './datas'
 import type { AgendaEvent, ExcecaoEvento } from './tipos'
 
 // Tudo fictício: títulos genéricos e datas da spec.
@@ -129,7 +129,7 @@ describe('criar e editar', () => {
   it('evento novo: sem repetição, sem exceções e sem origem em arquivo (CA201)', () => {
     expect(novoEvento('id-1', campos({ title: '  Reunião  ', area_slug: 'trabalho', note: '   ' }), CRIADO)).toEqual({
       id: 'id-1', title: 'Reunião', area_slug: 'trabalho', day: '2026-12-07', start: '20:00', duration_min: 105, note: null,
-      weekdays: [], until: null, exceptions: {}, ics_uid: null, ics_edited: false, created_at: CRIADO,
+      weekdays: [], until: null, exceptions: {}, featured: false, ics_uid: null, ics_edited: false, created_at: CRIADO,
     })
   })
   it('fim antes do início vale como dia seguinte, igual é pontual, e mudar o início mantém a duração (CA203, CA204)', () => {
@@ -302,5 +302,142 @@ describe('grade semanal: segmentos e faixas (CA226, seção 6.5)', () => {
     expect(segmentosDoDia(noite, somarDias(dia, 2))).toEqual([])
     const pontuais = ocorrencias([evento({ title: 'A', start: '12:00', duration_min: 0 }, 'a'), evento({ title: 'B', start: '12:10', duration_min: 0 }, 'b')], dia, dia)
     expect(segmentosDoDia(pontuais, dia).map((s) => [s.ini, s.fim, s.faixa, s.faixas])).toEqual([[720, 720, 0, 2], [730, 730, 1, 2]])
+  })
+})
+
+describe('evento principal: campo `featured` (RN237 a RN244)', () => {
+  const sem = (e: AgendaEvent) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'featured'))
+  it('registro antigo, sem o campo, vale falso; presente e lógico é mantido (CA249)', () => {
+    expect(lerEvento(sem(evento()))?.featured).toBe(false)
+    expect(lerEvento({ ...evento(), featured: false })?.featured).toBe(false)
+    expect(lerEvento({ ...evento(), featured: true })?.featured).toBe(true)
+  })
+  it('recusa o campo presente que não é lógico (M4)', () => {
+    for (const ruim of ['sim', 'true', 1, 0, null, [], {}]) expect(lerEvento({ ...evento(), featured: ruim }), JSON.stringify(ruim)).toBeNull()
+  })
+  it('exceção não tem marca própria: o campo dentro dela é descartado e a ocorrência segue a série (CA248)', () => {
+    const x = { deleted: false as const, day: '2026-12-10', start: '09:00', duration_min: 60, title: 'Treino trocado', area_slug: 'treino' as const, note: null }
+    const lido = lerEvento({ ...serie(), featured: true, exceptions: { '2026-12-09': { ...x, featured: false } } })
+    expect(lido?.featured).toBe(true)
+    expect(JSON.stringify(lido?.exceptions)).not.toContain('featured')
+    const ocs = ocorrencias([lido as AgendaEvent], '2026-12-07', '2026-12-13')
+    expect(ocs.map((o) => [o.day, o.alterada, o.principal])).toEqual([['2026-12-07', false, true], ['2026-12-10', true, true], ['2026-12-11', false, true]])
+    expect(ocorrencias([serie()], '2026-12-07', '2026-12-13').every((o) => !o.principal)).toBe(true)
+  })
+  it('evento novo nasce sem a marca, salvo com o interruptor ligado; a edição mantém a marca quando a folha não a traz (CA247, CA251)', () => {
+    expect(novoEvento('n', campos(), CRIADO).featured).toBe(false)
+    expect(novoEvento('n', campos({ featured: true }), CRIADO).featured).toBe(true)
+    const marcado = { ...evento(), featured: true }
+    expect(editarEvento(marcado, campos({ title: 'Outro' })).featured).toBe(true)
+    expect(editarEvento(marcado, campos({ featured: false })).featured).toBe(false)
+    expect(editarEvento(evento(), campos({ featured: true })).featured).toBe(true)
+    // registro antigo, sem o campo: a primeira regravação já guarda falso
+    expect(editarEvento(sem(evento()) as unknown as AgendaEvent, campos()).featured).toBe(false)
+  })
+  it('"só este dia" não muda a marca da série nem a perde', () => {
+    const marcada = { ...serie(), featured: true }
+    const alt = comOcorrenciaAlterada(marcada, '2026-12-09', { day: '2026-12-09', start: '18:00', duration_min: 60, title: 'Treino', area_slug: 'treino', note: null })
+    expect(alt.ok && alt.evento?.featured).toBe(true)
+    const apg = comOcorrenciaApagada(marcada, '2026-12-09')
+    expect(apg.ok && apg.evento?.featured).toBe(true)
+  })
+  it('a marca fica fora da comparação da reimportação e entra no nome acessível (RN240, RN243)', () => {
+    expect(mesmoEvento(evento(), { ...evento(), featured: true })).toBe(true)
+    const [o] = ocorrencias([{ ...serie(), featured: true }], '2026-12-07', '2026-12-07')
+    expect(nomeAcessivel(o, 'Treino')).toMatch(/, repete, principal$/)
+    const [unico] = ocorrencias([{ ...evento(), featured: true }], '2026-12-07', '2026-12-07')
+    expect(nomeAcessivel(unico, 'Treino')).toMatch(/área Treino, principal$/)
+  })
+})
+
+describe('modo Mês (RN246 a RN252)', () => {
+  const principal = (c: Partial<CamposEvento>, id: string) => ({ ...evento(c, id), featured: true })
+  it('trocar de mês mantém o número do dia ou cai no último dia do mês de destino (CA257, M14)', () => {
+    expect(mudarMes('2027-01-31', 1)).toBe('2027-02-28')
+    expect(mudarMes('2027-02-28', -1)).toBe('2027-01-28')
+    expect(mudarMes('2028-01-31', 1)).toBe('2028-02-29')
+    expect(mudarMes('2026-12-09', 1)).toBe('2027-01-09')
+    expect(mudarMes('2027-01-09', -1)).toBe('2026-12-09')
+    expect(mudarMes('2099-12-31', 2)).toBe('2100-02-28')
+    expect(textoDoMes('2026-12-09')).toBe('dezembro de 2026')
+  })
+  it('a grade vai da segunda da primeira semana ao domingo da última, de 4 a 6 linhas (CA258)', () => {
+    const dez = diasDaGradeDoMes('2026-12-09')
+    expect([dez[0], dez[dez.length - 1], dez.length / 7]).toEqual(['2026-11-30', '2027-01-03', 5])
+    const fev = diasDaGradeDoMes('2027-02-15')
+    expect([fev[0], fev[fev.length - 1], fev.length / 7]).toEqual(['2027-02-01', '2027-02-28', 4])
+    const ago = diasDaGradeDoMes('2027-08-01')
+    expect([ago[0], ago[ago.length - 1], ago.length / 7]).toEqual(['2027-07-26', '2027-09-05', 6])
+  })
+  it('só os principais deixam marca, no dia em que começam, com as exceções aplicadas (CA259, M6, M7, M8)', () => {
+    const grade = diasDaGradeDoMes('2026-12-01')
+    const de = grade[0]
+    const ate = grade[grade.length - 1]
+    const rotina = evento({ title: 'Almoço', day: '2026-12-10', start: '12:00' }, 'rotina')
+    const mapa = principaisPorDia([{ ...serie(), featured: true }, rotina], de, ate)
+    expect([...mapa.keys()].sort()).toEqual([
+      '2026-12-07', '2026-12-09', '2026-12-11', '2026-12-14', '2026-12-16', '2026-12-18', '2026-12-21', '2026-12-23', '2026-12-25', '2026-12-28', '2026-12-30', '2027-01-01',
+    ])
+    expect(mapa.has('2026-12-10')).toBe(false)
+    // cruza a meia-noite: só na célula do dia em que começou, inclusive quando começou na véspera do primeiro dia da grade
+    const noite = principaisPorDia([principal({ title: 'Vigília', day: '2026-12-14', start: '22:30', duration_min: 490 }, 'n'), principal({ title: 'Antes', day: '2026-11-29', start: '23:00', duration_min: 120 }, 'a')], de, ate)
+    expect([...noite.keys()]).toEqual(['2026-12-14'])
+    // ocorrência movida para outro dia aparece no destino, com o título da exceção; a apagada some
+    const mexida = { ...serie({
+      '2026-12-09': { deleted: false, day: '2026-12-10', start: '07:00', duration_min: 60, title: 'Treino trocado', area_slug: 'treino', note: null },
+      '2026-12-11': { deleted: true },
+    }), featured: true }
+    const m = principaisPorDia([mexida], '2026-12-07', '2026-12-13')
+    expect([...m.keys()]).toEqual(['2026-12-07', '2026-12-10'])
+    expect(m.get('2026-12-10')?.[0].title).toBe('Treino trocado')
+  })
+  it('na célula, ordem de início e, no empate, de título; o nome acessível diz o dia e os principais (CA263, M10)', () => {
+    const lista = [
+      principal({ title: 'Simulado', day: '2026-12-18', start: '09:00' }, 's'), principal({ title: 'Apresentação', day: '2026-12-18', start: '14:00' }, 'a'),
+      principal({ title: 'Banca', day: '2026-12-18', start: '14:00' }, 'b'), principal({ title: 'Prova de Cálculo', day: '2026-12-09', start: '19:00' }, 'p'),
+    ]
+    const mapa = principaisPorDia(lista, '2026-11-30', '2027-01-03')
+    expect(mapa.get('2026-12-18')?.map((o) => o.title)).toEqual(['Simulado', 'Apresentação', 'Banca'])
+    expect(nomeDaCelula('2026-12-09', mapa.get('2026-12-09') ?? [])).toBe('quarta, 9 de dezembro, 1 principal: Prova de Cálculo às 19:00')
+    expect(nomeDaCelula('2026-12-18', (mapa.get('2026-12-18') ?? []).slice(0, 2))).toBe('sexta, 18 de dezembro, 2 principais: Simulado às 09:00, Apresentação às 14:00')
+    expect(nomeDaCelula('2026-12-08', [])).toBe('terça, 8 de dezembro, sem evento principal')
+  })
+  it('500 eventos, um deles com 400 exceções: os principais de um mês de 6 semanas saem em menos de 50 ms (CA263)', () => {
+    const excecoes = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [somarDias('2025-06-01', i), { deleted: true as const }]))
+    const muitos = Array.from({ length: 499 }, (_, i) => ({ ...evento({ title: `Evento ${i}`, weekdays: i % 2 ? [1, 3, 5] : [], day: somarDias('2027-07-01', i % 60) }, `e${i}`), featured: i % 5 === 0 }))
+    const todos = [...muitos, { ...evento({ weekdays: [0, 1, 2, 3, 4, 5, 6], day: '2025-06-01' }, 'cheio', excecoes), featured: true }]
+    const grade = diasDaGradeDoMes('2027-08-15')
+    const inicio = performance.now()
+    const mapa = principaisPorDia(todos, grade[0], grade[grade.length - 1])
+    expect(performance.now() - inicio).toBeLessThan(50)
+    expect(mapa.size).toBe(42)
+  })
+})
+
+describe('"Principal de hoje" (RN253)', () => {
+  const hoje = '2026-12-07'
+  const principal = (title: string, start: string, id: string, featured = true) => ({ ...evento({ title, start, duration_min: 60 }, id), featured })
+  it('sem principal na janela não há destaque; com um, ele entra com os marcadores do relógio (CA264)', () => {
+    const rotina = principal('Almoço', '12:00', 'r', false)
+    expect(principaisDeHoje(blocosDeHoje([rotina], hoje, 15 * 60, 4))).toEqual({ linhas: [], mais: 0 })
+    const prova = { ...evento({ title: 'Prova de Cálculo', start: '19:00', duration_min: 120 }, 'p'), featured: true }
+    const em = (min: number) => principaisDeHoje(blocosDeHoje([rotina, prova], hoje, min, 4)).linhas.map((o) => [o.title, o.agora, o.passou])
+    expect(em(15 * 60)).toEqual([['Prova de Cálculo', false, false]])
+    expect(em(20 * 60)).toEqual([['Prova de Cálculo', true, false]])
+    expect(em(21 * 60 + 30)).toEqual([['Prova de Cálculo', false, true]])
+  })
+  it('com mais de 3, entram as 3 que ainda não passaram e sobra a conta do "mais N" (M27)', () => {
+    const cinco = [principal('A', '08:00', 'a'), principal('B', '10:00', 'b'), principal('C', '14:00', 'c'), principal('D', '16:00', 'd'), principal('E', '18:00', 'e')]
+    const r = principaisDeHoje(blocosDeHoje(cinco, hoje, 12 * 60, 4))
+    expect(r.linhas.map((o) => o.title)).toEqual(['C', 'D', 'E'])
+    expect(r.mais).toBe(2)
+    // faltando quem não passou, completa com os que passaram, sempre em ordem de início
+    const tarde = principaisDeHoje(blocosDeHoje(cinco, hoje, 17 * 60 + 30, 4))
+    expect(tarde.linhas.map((o) => [o.title, o.passou])).toEqual([['A', true], ['B', true], ['E', false]])
+    expect(tarde.mais).toBe(2)
+  })
+  it('principal da madrugada (02:00 de amanhã) ainda é do dia lógico de hoje (M25)', () => {
+    const madrugada = { ...evento({ title: 'Voo', day: '2026-12-08', start: '02:00', duration_min: 60 }, 'v'), featured: true }
+    expect(principaisDeHoje(blocosDeHoje([madrugada], hoje, 25 * 60, 4)).linhas.map((o) => o.title)).toEqual(['Voo'])
   })
 })

@@ -1,6 +1,6 @@
 // Regras puras da agenda editável: validação do registro, expansão de séries e exceções, edição, textos e posição na grade.
 // Dia e hora são texto de relógio de parede (RN180): as contas usam `somarDias`, `diasEntre` e `diaDaSemana`, nunca `Date` no fuso do aparelho.
-import { dataCompleta, dataLonga, diaDaSemana, diasEntre, ehDiaValido, nomeMes, somarDias } from './datas'
+import { dataCompleta, dataLonga, diaDaSemana, diasEntre, ehDiaValido, mudarMes, nomeMes, segundaDaSemana, somarDias } from './datas'
 import { AREA_SLUGS, type AgendaEvent, type AreaBloco, type ExcecaoAlterada, type ExcecaoEvento } from './tipos'
 
 export const AREAS_EVENTO: AreaBloco[] = [...AREA_SLUGS, 'comunidade']
@@ -62,10 +62,12 @@ export function lerEvento(bruto: unknown): EventoLido | null {
   if (r.ics_uid !== null && (typeof r.ics_uid !== 'string' || r.ics_uid.length < 1 || r.ics_uid.length > MAX_AGENDA.uid)) return null
   if (typeof r.ics_edited !== 'boolean' || (r.ics_edited && r.ics_uid === null)) return null
   if (r.updated_at !== undefined && typeof r.updated_at !== 'string') return null
+  // registro gravado antes da marca de principal não tem o campo e vale falso; presente, precisa ser lógico (RN239)
+  if (r.featured !== undefined && typeof r.featured !== 'boolean') return null
   const criado = ehData(r.created_at) ? r.created_at : ehData(r.updated_at) ? r.updated_at : ''
   return {
     id: r.id, title: r.title, area_slug: r.area_slug, day: r.day, start: r.start, duration_min: r.duration_min, note: r.note,
-    weekdays: dias as number[], until: r.until, exceptions, ics_uid: r.ics_uid, ics_edited: r.ics_edited, created_at: criado,
+    weekdays: dias as number[], until: r.until, exceptions, featured: r.featured === true, ics_uid: r.ics_uid, ics_edited: r.ics_edited, created_at: criado,
     ...(typeof r.updated_at === 'string' ? { updated_at: r.updated_at } : {}),
   }
 }
@@ -84,9 +86,11 @@ export interface Ocorrencia {
   note: string | null
   repete: boolean
   alterada: boolean
+  /** A marca é da série: toda ocorrência dela, alterada ou não, é principal se e só se o registro for (RN238). */
+  principal: boolean
 }
 
-type EventoBase = Pick<AgendaEvent, 'id' | 'title' | 'area_slug' | 'day' | 'start' | 'duration_min' | 'note' | 'weekdays' | 'until' | 'exceptions'>
+type EventoBase = Pick<AgendaEvent, 'id' | 'title' | 'area_slug' | 'day' | 'start' | 'duration_min' | 'note' | 'weekdays' | 'until' | 'exceptions'> & { featured?: boolean }
 
 /** O dia `d` é um dia da série: dentro do período e num dia da semana marcado (RN189). */
 export const ehDiaDaSerie = (e: Pick<AgendaEvent, 'day' | 'weekdays' | 'until'>, d: string): boolean =>
@@ -95,7 +99,7 @@ export const ehDiaDaSerie = (e: Pick<AgendaEvent, 'day' | 'weekdays' | 'until'>,
 /** A ocorrência que a série daria no dia `d`, sem olhar as exceções. */
 export const ocorrenciaBase = (e: EventoBase, d: string): Ocorrencia => ({
   evento_id: e.id, chave: d, day: d, start: e.start, duration_min: e.duration_min, title: e.title, area_slug: e.area_slug, note: e.note,
-  repete: e.weekdays.length > 0, alterada: false,
+  repete: e.weekdays.length > 0, alterada: false, principal: e.featured === true,
 })
 
 /** Início e fim em minutos contados da meia-noite do dia `base`. */
@@ -133,7 +137,7 @@ export function ocorrencias(eventos: readonly EventoBase[], de: string, ate: str
       const x = e.exceptions[chave]
       if (x.deleted || !ehDiaDaSerie(e, chave)) continue
       const o: Ocorrencia = {
-        evento_id: e.id, chave, day: x.day, start: x.start, duration_min: x.duration_min, title: x.title, area_slug: x.area_slug, note: x.note, repete: true, alterada: true,
+        evento_id: e.id, chave, day: x.day, start: x.start, duration_min: x.duration_min, title: x.title, area_slug: x.area_slug, note: x.note, repete: true, alterada: true, principal: e.featured === true,
       }
       if (cruza(o, de, limite)) saida.push(o)
     }
@@ -154,6 +158,8 @@ export interface CamposEvento {
   note: string | null
   weekdays: number[]
   until: string | null
+  /** Interruptor "Principal" da folha. Ausente: evento novo nasce sem a marca e a edição mantém a que o registro tinha (RN237, RN241). */
+  featured?: boolean
 }
 
 /** Primeiro dia igual ou posterior a `day` que cai num dia da semana da série (RN190). */
@@ -189,7 +195,7 @@ type SemCarimbo = Omit<AgendaEvent, 'updated_at'>
 
 /** Registro de um evento criado no app (RN184). */
 export const novoEvento = (id: string, campos: CamposEvento, agoraIso: string): SemCarimbo =>
-  ({ id, ...camposLimpos(campos), exceptions: {}, ics_uid: null, ics_edited: false, created_at: agoraIso })
+  ({ id, ...camposLimpos(campos), exceptions: {}, featured: campos.featured === true, ics_uid: null, ics_edited: false, created_at: agoraIso })
 
 /**
  * "Editar" e "Editar todos" (RN185, RN195): vale o que está na folha, com o mesmo `id` e `created_at`. As exceções do registro atual
@@ -199,11 +205,11 @@ export function editarEvento(atual: SemCarimbo, campos: CamposEvento): SemCarimb
   const c = camposLimpos(campos)
   const exceptions: Record<string, ExcecaoEvento> = {}
   if (c.weekdays.length) for (const k in atual.exceptions) if (ehDiaDaSerie(c, k)) exceptions[k] = atual.exceptions[k]
-  return { id: atual.id, ...c, exceptions, ics_uid: atual.ics_uid, ics_edited: atual.ics_uid !== null, created_at: atual.created_at }
+  return { id: atual.id, ...c, exceptions, featured: campos.featured ?? atual.featured === true, ics_uid: atual.ics_uid, ics_edited: atual.ics_uid !== null, created_at: atual.created_at }
 }
 
 export type ResultadoExcecao = { ok: true; evento: SemCarimbo | null } | { ok: false; erro: 'teto' }
-const comExcecao = (e: SemCarimbo, exceptions: Record<string, ExcecaoEvento>): SemCarimbo => ({ ...e, exceptions, ics_edited: e.ics_uid !== null })
+const comExcecao = (e: SemCarimbo, exceptions: Record<string, ExcecaoEvento>): SemCarimbo => ({ ...e, exceptions, featured: e.featured === true, ics_edited: e.ics_uid !== null })
 
 /** "Editar só este" (RN194): grava a exceção alterada na chave do dia original, ou a remove se ficou igual ao que a série daria. */
 export function comOcorrenciaAlterada(e: SemCarimbo, chave: string, x: Omit<ExcecaoAlterada, 'deleted'>): ResultadoExcecao {
@@ -236,7 +242,7 @@ export function comOcorrenciaApagada(e: SemCarimbo, chave: string): ResultadoExc
   return { ok: true, evento: sobraOcorrencia(novo) ? novo : null }
 }
 
-/** Mesmo conteúdo para a reimportação (RN219): título, área, dia, início, duração, nota, repetição e exceções. */
+/** Mesmo conteúdo para a reimportação (RN219): título, área, dia, início, duração, nota, repetição e exceções. A marca de principal fica de fora (RN240). */
 export function mesmoEvento(a: CamposEvento & { exceptions: Record<string, ExcecaoEvento> }, b: CamposEvento & { exceptions: Record<string, ExcecaoEvento> }): boolean {
   const forma = (e: typeof a) => JSON.stringify([
     e.title, e.area_slug, e.day, e.start, e.duration_min, e.note, e.weekdays, e.until,
@@ -283,9 +289,9 @@ export function textoHorario(o: Pick<Ocorrencia, 'day' | 'start' | 'duration_min
   return `${o.start} a ${fim.hora}${fim.diaSeguinte ? ` de ${NOME_DIA_SEMANA[diaDaSemana(somarDias(o.day, 1))]}` : ''}`
 }
 
-/** Nome completo de um bloco para leitores de tela: título, dia, horário, área e "repete" (RN234). */
+/** Nome completo de um bloco para leitores de tela: título, dia, horário, área, "repete" e "principal" (RN234, RN243). */
 export const nomeAcessivel = (o: Ocorrencia, nomeArea: string): string =>
-  `${o.title}, ${dataLonga(o.day).toLowerCase()}, ${textoHorario(o)}, área ${nomeArea}${o.repete ? ', repete' : ''}`
+  `${o.title}, ${dataLonga(o.day).toLowerCase()}, ${textoHorario(o)}, área ${nomeArea}${o.repete ? ', repete' : ''}${o.principal ? ', principal' : ''}`
 
 /** "7 a 13 de dezembro de 2026"; com mês diferente, "28 de dezembro a 3 de janeiro de 2027" (RN202). */
 export function textoDaSemana(segunda: string): string {
@@ -325,6 +331,54 @@ export function blocosDeHoje(eventos: readonly EventoBase[], hoje: string, agora
   const ate = de + MIN_DIA
   return marcar(ocorrencias(eventos, hoje, somarDias(hoje, 1)), hoje, agoraMin)
     .filter((o) => (o.duration_min > 0 ? o.ini < ate && o.fim > de : o.ini >= de && o.ini < ate))
+}
+
+/**
+ * Destaque "Principal de hoje" (RN253): as ocorrências principais da janela do dia lógico, até 3 linhas em ordem de início.
+ * Com mais de 3, entram primeiro as que ainda não passaram, completando com as que passaram; `mais` é quantas ficaram de fora.
+ */
+export function principaisDeHoje(blocos: readonly OcorrenciaMarcada[], teto = 3): { linhas: OcorrenciaMarcada[]; mais: number } {
+  const todas = blocos.filter((o) => o.principal)
+  if (todas.length <= teto) return { linhas: todas, mais: 0 }
+  const escolhidas = new Set([...todas.filter((o) => !o.passou), ...todas.filter((o) => o.passou)].slice(0, teto))
+  return { linhas: todas.filter((o) => escolhidas.has(o)), mais: todas.length - teto }
+}
+
+// ---------- modo Mês: dias da grade e ocorrências principais (RN246 a RN248, RN252) ----------
+
+/** "dezembro de 2026". */
+export const textoDoMes = (dia: string): string => `${nomeMes(dia)} de ${+dia.slice(0, 4)}`
+
+/** Dias mostrados na grade do mês de `dia`: da segunda da primeira semana ao domingo da última, de 4 a 6 semanas, sem linha de sobra. */
+export function diasDaGradeDoMes(dia: string): string[] {
+  const primeiro = `${dia.slice(0, 8)}01`
+  const ultimo = somarDias(mudarMes(primeiro, 1), -1)
+  const fim = somarDias(segundaDaSemana(ultimo), 6)
+  const dias: string[] = []
+  for (let d = segundaDaSemana(primeiro); d <= fim; d = somarDias(d, 1)) dias.push(d)
+  return dias
+}
+
+/**
+ * Ocorrências principais que **começam** em cada dia do intervalo, com as exceções aplicadas, em ordem de início e de título.
+ * Quem cruza a meia-noite aparece só no dia em que começou; dia sem principal não entra no mapa.
+ */
+export function principaisPorDia(eventos: readonly EventoBase[], de: string, ate: string): Map<string, Ocorrencia[]> {
+  const mapa = new Map<string, Ocorrencia[]>()
+  for (const o of ocorrencias(eventos.filter((e) => e.featured === true), de, ate)) {
+    if (o.day < de || o.day > ate) continue
+    const lista = mapa.get(o.day)
+    if (lista) lista.push(o)
+    else mapa.set(o.day, [o])
+  }
+  return mapa
+}
+
+/** Nome acessível da célula do mês: "quarta, 9 de dezembro, 1 principal: Reunião às 19:00" ou "..., sem evento principal" (RN252). */
+export function nomeDaCelula(dia: string, principais: readonly Ocorrencia[]): string {
+  const data = dataLonga(dia).toLowerCase()
+  if (principais.length === 0) return `${data}, sem evento principal`
+  return `${data}, ${principais.length} ${principais.length === 1 ? 'principal' : 'principais'}: ${principais.map((o) => `${o.title} às ${o.start}`).join(', ')}`
 }
 
 // ---------- grade semanal: segmentos por dia e faixas de sobreposição (RN203, RN204, seção 6.5) ----------

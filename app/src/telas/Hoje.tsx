@@ -8,7 +8,7 @@ import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, primeiroDiaComDados, sequenciaDe, xpDoDia } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
 import { backupAtrasado } from '../dominio/backup'
-import { blocosDeHoje, fimDe } from '../dominio/agenda'
+import { blocosDeHoje, fimDe, principaisDeHoje } from '../dominio/agenda'
 import { CONFIG } from '../dominio/config'
 import { dataLonga, horaLocal, minutosDoDiaLogico } from '../dominio/datas'
 import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
@@ -16,6 +16,7 @@ import { ehFolga } from '../dominio/sequencia'
 import { checkinPendente } from '../dominio/sugestoes'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
 import { AREAS } from '../dominio/tipos'
+import { corDaArea, nomeDaArea } from './AgendaFolha'
 import { ERRO_LONGO_MS, ICONE_ESTADO, indicadorDe, NOME_ESTADO } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -59,16 +60,19 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   // Havendo eventos na aba Agenda, a seção lê só deles; sem nenhum, continua lendo a agenda do arquivo. Nunca mistura as duas (RN207).
   const temEventos = dados.events.length > 0
   // M10: só o bloco atual e os 2 seguintes, salvo se pedir o dia todo
+  const ocorrenciasDeHoje = temEventos ? blocosDeHoje(dados.events, hoje, agoraMin, CONFIG.rolloverHour) : []
+  // destaque do topo: só os principais da janela do dia lógico, até 3 linhas; sem principal, não existe (RN253)
+  const destaque = principaisDeHoje(ocorrenciasDeHoje)
   const blocos = temEventos
-    ? blocosDeHoje(dados.events, hoje, agoraMin, CONFIG.rolloverHour).map((o) => ({
+    ? ocorrenciasDeHoje.map((o) => ({
       chave: `${o.evento_id}|${o.chave}`, inicio: o.start, titulo: o.title, area: o.area_slug as string,
-      fim: o.duration_min > 0 ? fimDe(o.start, o.duration_min).hora : undefined, passou: o.passou, agora: o.agora,
+      fim: o.duration_min > 0 ? fimDe(o.start, o.duration_min).hora : undefined, passou: o.passou, agora: o.agora, principal: o.principal,
     }))
     : (agenda ?? []).map((a) => {
       const ini = minutos(a.inicio)
       const fim = a.fim ? minutos(a.fim) : ini + 30
       const passou = fim <= agoraMin
-      return { ...a, area: a.area as string, chave: a.inicio + a.titulo, passou, agora: !passou && ini <= agoraMin }
+      return { ...a, area: a.area as string, chave: a.inicio + a.titulo, passou, agora: !passou && ini <= agoraMin, principal: false }
     })
   const primeiro = blocos.findIndex((b) => !b.passou)
   const concluida = blocos.length > 0 && primeiro < 0
@@ -144,6 +148,29 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </div>
       )}
 
+      {destaque.linhas.length > 0 && (
+        <section className="prin" aria-labelledby="prin-titulo">
+          <h2 id="prin-titulo">{destaque.linhas.length + destaque.mais > 1 ? 'Principais de hoje' : 'Principal de hoje'}</h2>
+          {destaque.linhas.map((o) => {
+            const fim = fimDe(o.start, o.duration_min)
+            return (
+              <div key={`${o.evento_id}|${o.chave}`} className={`prinl ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug) }}>
+                <Icone nome="star" className="estrela" />
+                <span className="sp">
+                  <b>{o.title}</b>
+                  <small>
+                    <span className="num">{o.ini < 0 ? 'desde ontem, ' : ''}{o.duration_min === 0 ? o.start : `${o.ini < 0 ? 'até' : `${o.start} a`} ${fim.hora}${fim.diaSeguinte && o.ini >= 0 ? ' de amanhã' : ''}`}</span>
+                    <span className="parea"><i className="dot" aria-hidden="true" /><span className="sr">Área: </span>{nomeDaArea(o.area_slug, nomeArea)}</span>
+                  </small>
+                </span>
+                {o.passou ? <span className="st"><Icone nome="check" />Passou</span> : o.agora ? <span className="st">Agora</span> : null}
+              </div>
+            )
+          })}
+          {destaque.mais > 0 && <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>mais {destaque.mais} na agenda</button>}
+        </section>
+      )}
+
       <div className="grade">
       <div className="coluna">
       <h2>Água</h2>
@@ -182,7 +209,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
           {visiveis.map((a) => (
             <div key={a.chave} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
               <b>{a.inicio}</b>
-              <span className="sp">{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
+              <span className="sp">{a.principal && <><Icone nome="star" className="estrela" /><span className="sr">Principal: </span></>}{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
               {a.passou ? <span className="st"><Icone nome="check" />Passou</span> : a.agora ? <span className="st">Agora</span> : null}
             </div>
           ))}

@@ -194,4 +194,12 @@ describe('identificador, área sugerida e reimportação (RN219, RN220)', () => 
     expect(situacaoDe(as19, 'treino', editado, true)).toBe('atualizado')
     expect(registroDoIcs(gravado.id, as19, 'treino', gravado.created_at)).toMatchObject({ id: gravado.id, created_at: CRIADO, start: '19:00', exceptions: {}, ics_uid: 's1@teste', ics_edited: false })
   })
+  it('evento do arquivo entra sem a marca de principal, e a marca do usuário não muda a situação (RN240, CA250)', () => {
+    const [e] = ler(S1).eventos
+    expect(registro(e).featured).toBe(false)
+    const marcado = { ...registro(e), featured: true }
+    expect(situacaoDe(e, 'treino', marcado, false)).toBe('igual')
+    const [as19] = ler(S1.replace('T200000', 'T190000')).eventos
+    expect(situacaoDe(as19, 'treino', marcado, false)).toBe('atualizado')
+  })
 })

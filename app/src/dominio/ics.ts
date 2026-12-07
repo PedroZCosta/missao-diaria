@@ -302,7 +302,7 @@ export function situacaoDe(e: EventoIcs, area: AreaBloco, existente: AgendaEvent
   return existente.ics_edited && !substituirEditados ? 'mantido' : 'atualizado'
 }
 
-/** Registro pronto para gravar a partir de um evento do arquivo (o `created_at` de quem já existia fica). */
+/** Registro pronto para gravar a partir de um evento do arquivo (o `created_at` e a marca de principal de quem já existia ficam, RN240). */
 export const registroDoIcs = (id: string, e: EventoIcs, area: AreaBloco, criadoEm: string): Omit<AgendaEvent, 'updated_at'> => ({
-  id, ...e.campos, area_slug: area, exceptions: e.exceptions, ics_uid: cortar(e.uid, MAX_AGENDA.uid), ics_edited: false, created_at: criadoEm,
+  id, ...e.campos, area_slug: area, exceptions: e.exceptions, featured: false, ics_uid: cortar(e.uid, MAX_AGENDA.uid), ics_edited: false, created_at: criadoEm,
 })
