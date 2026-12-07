@@ -26,6 +26,7 @@ const cfg = (a: unknown = arquivo): Personalizacao => {
 }
 const noite = (day: string, expenses: { category: string; amount_cents: number }[] = []) =>
   ({ day, workout: null, diet: null, water: { bottle1: false, bottle2: false, half_cups: 0 }, goalsDone: {}, expenses })
+const semCarimbo = (t: object) => JSON.parse(JSON.stringify(t, (k, v) => (k === 'updated_at' ? undefined : v))) // restaurar carimba de novo
 const xpDe = async (db: Banco, dia: string) => (await carregarTudo(db)).xp_events.filter((e) => e.day === dia)
 
 let db: Banco
@@ -52,7 +53,7 @@ describe('fixos automáticos (RN41 a RN46)', () => {
     await Promise.all([gerarFixos(db, '2026-12-10'), gerarFixos(segunda, '2026-12-10'), gerarFixos(db, '2026-12-10')])
     for (let i = 0; i < 5; i++) await gerarFixos(db, '2026-12-10')
     const d = await carregarTudo(db)
-    expect(d.expenses).toEqual([{ id: 'fixo:2026-12:streaming', day: '2026-12-10', category: 'Assinaturas', amount_cents: 2990, note: 'Streaming', checkin_id: null }])
+    expect(d.expenses).toEqual([{ id: 'fixo:2026-12:streaming', day: '2026-12-10', category: 'Assinaturas', amount_cents: 2990, note: 'Streaming', checkin_id: null, updated_at: '2026-12-10T00:00:00.000Z' }])
     segunda.close()
   })
   it('removido não volta no mesmo mês e volta no seguinte (CA65)', async () => {
@@ -126,25 +127,25 @@ describe('aportes e XP (RN50 a RN55)', () => {
   })
 })
 
-describe('backup v3 e importação de v1 e v2 (RN56, RN57)', () => {
+describe('backup atual e importação de v1 e v2 (RN56, RN57)', () => {
   it('exportar e importar num banco vazio devolve aportes, marcas e bolso (CA81)', async () => {
     await importarConfiguracao(db, cfg(), '2026-12-10')
     await removerFixo(db, 'fixo:2026-12:streaming')
     await registrarAporte(db, { meta_id: 'viagem', amount_cents: 10000, day: '2026-12-10', registered_day: '2026-12-10' })
     const d = await carregarTudo(db)
     const bk = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-10T12:00:00Z'), d.config)))
-    expect(bk.schema_version).toBe(3)
+    expect(bk.schema_version).toBe(4)
     const r = validarBackup(bk)
     if (!r.ok) throw new Error(r.erro)
     const vazio = await abrirBanco('bolso-vazio')
     await importarTabelas(vazio, r.tabelas, r.configuracao, '2026-12-10')
     const depois = await carregarTudo(vazio)
-    expect(tabelasDe(depois)).toEqual(tabelasDe(d))
+    expect(semCarimbo(tabelasDe(depois))).toEqual(semCarimbo(tabelasDe(d)))
     expect(depois.config).toEqual(d.config)
   })
-  it('recusa backup v4 (CA82)', () => {
-    expect(validarBackup({ app: 'missao-diaria', schema_version: 4, exported_at: '2026-12-07T00:00:00Z', tabelas: {} }))
-      .toEqual({ ok: false, erro: 'O backup é de uma versão mais nova (4). Atualize o app antes de importar.' })
+  it('recusa backup v5 (CA82)', () => {
+    expect(validarBackup({ app: 'missao-diaria', schema_version: 5, exported_at: '2026-12-07T00:00:00Z', tabelas: {} }))
+      .toEqual({ ok: false, erro: 'O backup é de uma versão mais nova (5). Atualize o app antes de importar.' })
   })
   it('backup v2 mantém aportes e bolso do aparelho, recalcula XP e lança fixos (CA83)', async () => {
     await importarConfiguracao(db, cfg(), '2026-12-07')

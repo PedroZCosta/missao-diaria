@@ -32,6 +32,7 @@ export interface WeightEntry {
   weight_kg: number
   source: 'manual' | 'shortcuts'
   measured_at: string
+  updated_at: string // carimbo da última alteração, base da sincronização
 }
 
 export interface Expense {
@@ -41,6 +42,7 @@ export interface Expense {
   amount_cents: number
   note: string | null
   checkin_id: string | null
+  updated_at: string // carimbo da última alteração, base da sincronização
 }
 
 export interface WaterLog {
@@ -50,6 +52,7 @@ export interface WaterLog {
   half_cups: number
   total_ml: number // derivado, guardado para os gráficos
   xp_granted: boolean
+  updated_at: string // carimbo da última alteração, base da sincronização
 }
 
 export interface XpEvent {
@@ -63,6 +66,7 @@ export interface XpEvent {
 
 export interface RestDay {
   day: string
+  updated_at: string // carimbo da última alteração, base da sincronização
 }
 
 /** Aporte numa meta de poupança (RN50). `day` é a data do aporte; `registered_day`, o dia lógico em que foi registrado. */
@@ -73,6 +77,7 @@ export interface SavingsDeposit {
   day: string
   registered_day: string
   created_at: string
+  updated_at: string // carimbo da última alteração, base da sincronização
 }
 
 /** Marca de fixo automático removido do mês (RN44): o fixo não volta naquele mês. */
@@ -80,6 +85,7 @@ export interface FixedRemoval {
   mes: string // AAAA-MM
   item_id: string
   removed_at: string
+  updated_at: string // carimbo da última alteração, base da sincronização
 }
 
 export interface TabelasApp {

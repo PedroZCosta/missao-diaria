@@ -11,6 +11,7 @@ beforeEach(async () => {
   db = await abrirBanco(`teste-${n++}`)
 })
 const DIA = '2026-12-07'
+const semCarimbo = (t: object) => JSON.parse(JSON.stringify(t, (k, v) => (k === 'updated_at' ? undefined : v))) // restaurar carimba de novo
 const manha = { day: DIA, pesoKg: 84.2, sleepHours: 8, energy: 4, goals: [
   { title: 'Treino às 20h', area_slug: 'treino' as const }, { title: '', area_slug: 'trabalho' as const }, { title: 'Estudar', area_slug: 'estudo' as const },
 ] }
@@ -68,7 +69,7 @@ describe('gravação local', () => {
     const antes = tabelasDe(await carregarTudo(db))
     const outro = await abrirBanco('teste-outro')
     await importarTabelas(outro, antes)
-    expect(tabelasDe(await carregarTudo(outro))).toEqual(antes)
+    expect(semCarimbo(tabelasDe(await carregarTudo(outro)))).toEqual(semCarimbo(antes))
     await importarTabelas(outro, { ...antes, checkins: [], goals: [], weights: [], xp_events: [] })
     expect((await carregarTudo(outro)).checkins).toHaveLength(0)
   })

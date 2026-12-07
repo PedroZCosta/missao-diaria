@@ -49,6 +49,7 @@ const VALIDADORES: Record<keyof TabelasApp, (r: Reg) => boolean> = {
 }
 export const NOMES_TABELAS = Object.keys(VALIDADORES) as (keyof TabelasApp)[]
 /** Tabelas que cada versão do backup traz. v1 e v2 não conhecem aportes nem marcas de fixo removido (RN57). */
+// A v4 é a v3 com `updated_at` nos registros. Os validadores não exigem o campo: quem importa carimba tudo de novo.
 const TABELAS_V2: (keyof TabelasApp)[] = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days']
 export const tabelasDaVersao = (v: number): (keyof TabelasApp)[] => (v >= 3 ? NOMES_TABELAS : TABELAS_V2)
 

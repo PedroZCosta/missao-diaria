@@ -18,6 +18,8 @@ beforeEach(async () => {
 const DIA = '2026-12-07'
 const CHAVE = 'chave-ficticia-de-teste-9f2K' // fictícia: nenhuma chave real entra no repositório
 const aguaVazia = { bottle1: false, bottle2: false, half_cups: 0 }
+/** Restaurar carimba tudo de novo: a comparação de conteúdo ignora `updated_at`. */
+const semCarimbo = (t: object) => JSON.parse(JSON.stringify(t, (k, v) => (k === 'updated_at' ? undefined : v)))
 
 describe('chave do Falar (RN64 a RN68, RN72)', () => {
   it('sem chave, o Falar está desligado', async () => {
@@ -97,9 +99,9 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
     expect(await lerChaveIa(db)).toBe(CHAVE)
     expect(depois.config.nome).toBe('Fulano')
   })
-  it('o Falar não mudou a versão do banco nem a do arquivo de backup', () => {
-    expect(VERSAO_BANCO).toBe(3)
-    expect(CONFIG.schemaVersion).toBe(3)
+  it('versões atuais do banco e do arquivo de backup (a 4 veio com o formato da sincronização, não com o Falar)', () => {
+    expect(VERSAO_BANCO).toBe(4)
+    expect(CONFIG.schemaVersion).toBe(4)
   })
 })
 
@@ -131,7 +133,7 @@ describe('gastos lançados pelo Bolso (RN100 a RN103)', () => {
   it('remover tira só o gasto do Bolso; fixo automático e gasto de check-in não saem por aqui (CA143, RN102)', async () => {
     await registrarGastos(db, DIA, dois)
     await salvarNoite(db, { day: DIA, workout: null, diet: null, water: aguaVazia, goalsDone: {}, expenses: [{ category: 'Mercado', amount_cents: 2390 }] })
-    await db.put('expenses', { id: 'fixo:2026-12:nuvem', day: '2026-12-05', category: 'Assinaturas', amount_cents: 1500, note: 'Nuvem de fotos', checkin_id: null })
+    await db.put('expenses', { id: 'fixo:2026-12:nuvem', day: '2026-12-05', category: 'Assinaturas', amount_cents: 1500, note: 'Nuvem de fotos', checkin_id: null, updated_at: '2026-12-05T00:00:00.000Z' })
     const antes = await carregarTudo(db)
     const uber = antes.expenses.find((e) => e.note === 'Uber')!
     const daNoite = antes.expenses.find((e) => e.checkin_id === `${DIA}:night`)!
@@ -146,11 +148,11 @@ describe('gastos lançados pelo Bolso (RN100 a RN103)', () => {
     const d = await carregarTudo(db)
     const r = validarBackup(JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))))
     if (!r.ok) throw new Error(r.erro)
-    expect(r.backup.schema_version).toBe(3)
+    expect(r.backup.schema_version).toBe(4)
     const outro = await abrirBanco(`teste-falar-restaura-${n++}`)
     await importarTabelas(outro, r.tabelas, r.configuracao, DIA)
     const lido = await carregarTudo(outro)
-    expect(lido.expenses).toEqual(expect.arrayContaining(d.expenses))
+    expect(semCarimbo(lido.expenses)).toEqual(expect.arrayContaining(semCarimbo(d.expenses)))
     expect(lido.expenses).toHaveLength(2)
   })
 })

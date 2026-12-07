@@ -69,7 +69,7 @@ describe('água (RN26 a RN28, CA41 a CA45)', () => {
   it('XP de água vale 20 uma vez e some ao cair abaixo da meta', () => {
     const cheio = alternarGarrafa(alternarGarrafa(aguaVazia(), 1), 2)
     const base = { day: '2026-12-07', morning: null, night: null, goals: [], hasWeight: false }
-    const agua = (e: typeof cheio) => ({ day: base.day, ...e, total_ml: totalAgua(e), xp_granted: false })
+    const agua = (e: typeof cheio) => ({ day: base.day, ...e, total_ml: totalAgua(e), xp_granted: false, updated_at: `${base.day}T12:00:00.000Z` })
     expect(xpAgua(cheio)).toBe(20)
     expect(xpAgua(addMeioCopo(cheio))).toBe(20)
     expect(xpAgua(alternarGarrafa(cheio, 2))).toBe(0)
@@ -215,7 +215,7 @@ describe('sequência (RN11 a RN14, CA15 a CA19)', () => {
 describe('backup (validação e aviso)', () => {
   const agora = new Date('2026-12-07T12:00:00Z')
   it('aceita um backup gerado pelo app', () => {
-    const t: TabelasApp = { ...vazio, weights: [{ id: '2026-12-07:manual', day: '2026-12-07', weight_kg: 84.2, source: 'manual', measured_at: agora.toISOString() }] }
+    const t: TabelasApp = { ...vazio, weights: [{ id: '2026-12-07:manual', day: '2026-12-07', weight_kg: 84.2, source: 'manual', measured_at: agora.toISOString(), updated_at: agora.toISOString() }] }
     const r = validarBackup(JSON.parse(JSON.stringify(montarBackup(t, agora))))
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.contagem.weights).toBe(1)
@@ -227,10 +227,10 @@ describe('backup (validação e aviso)', () => {
     expect(validarBackup({ ...montarBackup(vazio, agora), schema_version: undefined }).ok).toBe(false)
     const semTabela = { ...montarBackup(vazio, agora), tabelas: { checkins: [] } }
     expect(validarBackup(semTabela).ok).toBe(false)
-    const ruim = montarBackup({ ...vazio, weights: [{ id: 'a', day: '2026-12-07', weight_kg: 5, source: 'manual', measured_at: '' }] }, agora)
+    const ruim = montarBackup({ ...vazio, weights: [{ id: 'a', day: '2026-12-07', weight_kg: 5, source: 'manual', measured_at: '', updated_at: '' }] }, agora)
     const r = validarBackup(ruim)
     expect(r.ok).toBe(false)
-    const diaRuim = montarBackup({ ...vazio, rest_days: [{ day: '2026-13-45' }] }, agora)
+    const diaRuim = montarBackup({ ...vazio, rest_days: [{ day: '2026-13-45', updated_at: '' }] }, agora)
     expect(validarBackup(diaRuim).ok).toBe(false)
   })
   it('avisa quando o último export passou de 7 dias', () => {
