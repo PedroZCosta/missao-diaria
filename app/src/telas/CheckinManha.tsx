@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Cronometro, mmss } from '../componentes/Cronometro'
 import { segundosDecorridos } from '../componentes/cronometro-estado'
 import { Dialogo } from '../componentes/Dialogo'
+import { Falar, SeloFala } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
 import { salvarManha } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { metasDoDia, pesosPorDia, xpDoDia } from '../dados/derivados'
+import { aplicarManha, type FormManha, type MarcasManha } from '../dominio/falar'
 import { formatarHoras, metaSono, xpSono } from '../dominio/sono'
 import { metasDeOntem, preencherVazias, sonoInicial } from '../dominio/sugestoes'
 import { formatarKg, lerPeso, precisaConfirmarPeso } from '../dominio/peso'
@@ -37,6 +39,28 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
   const [confirmar, setConfirmar] = useState<number | null>(null)
   const [salvando, setSalvando] = useState(false)
 
+  // Falar: marcas "pela fala" por campo e o estado de antes da última fala, para o Desfazer (RN81, RN82)
+  const [marcas, setMarcas] = useState<MarcasManha>({ metas: {} })
+  const aoTocar = useRef<(FormManha & { marcas: MarcasManha }) | null>(null)
+  const antesDaFala = useRef<(FormManha & { marcas: MarcasManha }) | null>(null)
+  const semMarca = (campo: 'peso' | 'sono' | 'energia') => setMarcas((m) => (m[campo] ? { ...m, [campo]: undefined } : m))
+  function restaurar(f: FormManha & { marcas: MarcasManha }) {
+    setPeso(f.peso)
+    setErroPeso('')
+    setSono(f.sono)
+    setEnergia(f.energia)
+    setMetas(f.metas)
+    setMarcas(f.marcas)
+  }
+  function aoEntender(bruto: unknown) {
+    const r = aplicarManha(bruto, { peso, sono, energia, metas }, { ultimoPeso: ultimo?.kg ?? null, sugestoes: dados.config.metas_sugeridas })
+    if (r.aplicou) {
+      antesDaFala.current = aoTocar.current
+      restaurar({ ...r.form, marcas: { ...marcas, ...r.marcas, metas: { ...marcas.metas, ...r.marcas.metas } } })
+    }
+    return r
+  }
+
   useEffect(() => titulo.current?.focus(), [])
 
   const base = (() => {
@@ -50,6 +74,7 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
     if (base === null) return
     setPeso(formatarKg(Math.round((base + delta) * 10) / 10))
     setErroPeso('')
+    semMarca('peso')
   }
 
   async function gravar(pesoKg: number | null) {
@@ -84,9 +109,16 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
   }
   const cheias = metas.every((m) => m.title.trim())
   const ontemNovas = ontem.filter((o) => !metas.some((m) => m.title.trim() === o.title.trim()))
-  const mudarMeta = (i: number, parte: Partial<(typeof metas)[number]>) => setMetas(metas.map((m, j) => (j === i ? { ...m, ...parte } : m)))
+  const mudarMeta = (i: number, parte: Partial<(typeof metas)[number]>) => {
+    setMetas(metas.map((m, j) => (j === i ? { ...m, ...parte } : m)))
+    setMarcas((m) => (m.metas[i] ? { ...m, metas: Object.fromEntries(Object.entries(m.metas).filter(([k]) => +k !== i)) } : m))
+  }
   const horas = [5, 6, 7, 8, 9]
-  const mudarSono = (h: number) => setSono(Math.min(12, Math.max(3, h)))
+  const escolherSono = (h: number | null) => {
+    setSono(h)
+    semMarca('sono')
+  }
+  const mudarSono = (h: number) => escolherSono(Math.min(12, Math.max(3, h)))
 
   return (
     <>
@@ -96,12 +128,16 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
         <Cronometro />
       </div>
 
-      <div className="field">
-        <label htmlFor="peso">Peso de hoje</label>
+      <Falar ctx={ctx} tela="manha" contexto={{ hoje, areas: dados.config.areas }} aoEntender={aoEntender}
+        aoIniciar={() => { aoTocar.current = { peso, sono, energia, metas, marcas } }}
+        aoDesfazer={() => { if (antesDaFala.current) restaurar(antesDaFala.current); antesDaFala.current = null }} />
+
+      <div className="field falar-prox">
+        <div className="lbrow"><label htmlFor="peso">Peso de hoje</label><SeloFala marca={marcas.peso} id="peso-fala" /></div>
         <div className="step">
           <button type="button" className="sbtn" disabled={base === null} onClick={() => passo(-0.1)} aria-label="Diminuir 0,1 kg"><Icone nome="minus" /></button>
-          <input id="peso" className="big" inputMode="decimal" autoComplete="off" placeholder={ultimo ? formatarKg(ultimo.kg) : '0,0'} value={peso} aria-invalid={erroPeso ? true : undefined}
-            aria-describedby="peso-ajuda" onChange={(e) => { setPeso(e.target.value); setErroPeso('') }} />
+          <input id="peso" className={`big ${marcas.peso ? 'falado' : ''}`} inputMode="decimal" autoComplete="off" placeholder={ultimo ? formatarKg(ultimo.kg) : '0,0'} value={peso} aria-invalid={erroPeso ? true : undefined}
+            aria-describedby={`peso-ajuda${marcas.peso ? ' peso-fala' : ''}`} onChange={(e) => { setPeso(e.target.value); setErroPeso(''); semMarca('peso') }} />
           <button type="button" className="sbtn" disabled={base === null} onClick={() => passo(0.1)} aria-label="Aumentar 0,1 kg"><Icone nome="plus" /></button>
         </div>
         <p className="unit" id="peso-ajuda">
@@ -109,7 +145,7 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
           {variacao && <span className="mini num">{variacao}</span>}
         </p>
         {ultimo && !peso.trim() && (
-          <button type="button" className="chip" style={{ marginTop: 8 }} onClick={() => { setPeso(formatarKg(ultimo.kg)); setErroPeso('') }}>
+          <button type="button" className="chip" style={{ marginTop: 8 }} onClick={() => { setPeso(formatarKg(ultimo.kg)); setErroPeso(''); semMarca('peso') }}>
             Igual a ontem ({formatarKg(ultimo.kg)} kg)
           </button>
         )}
@@ -117,10 +153,12 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
       </div>
 
       <div className="field">
-        <span className="lb" id="sono-rot">Quanto você dormiu? <span className="mut" style={{ fontWeight: 400 }}>(meta de hoje: {meta} h)</span></span>
-        <div className="chips" role="group" aria-labelledby="sono-rot">
+        <div className="lbrow" id="sono-rot">
+          <span className="lb">Quanto você dormiu? <span className="mut" style={{ fontWeight: 400 }}>(meta de hoje: {meta} h)</span></span><SeloFala marca={marcas.sono} />
+        </div>
+        <div className={`chips ${marcas.sono ? 'falado' : ''}`} role="group" aria-labelledby="sono-rot">
           {horas.map((h) => (
-            <button key={h} type="button" className="chip num" aria-pressed={sono === h} style={{ minWidth: 56, justifyContent: 'center' }} onClick={() => setSono(sono === h ? null : h)}>{h} h</button>
+            <button key={h} type="button" className="chip num" aria-pressed={sono === h} style={{ minWidth: 56, justifyContent: 'center' }} onClick={() => escolherSono(sono === h ? null : h)}>{h} h</button>
           ))}
           <button type="button" className="chip" aria-label="Menos meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? habitual) - 0.5)}><Icone nome="minus" /></button>
           <button type="button" className="chip" aria-label="Mais meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? habitual) + 0.5)}><Icone nome="plus" /></button>
@@ -134,10 +172,10 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
       </div>
 
       <div className="field">
-        <span className="lb" id="en-rot">Energia agora</span>
-        <div className="seg c5" role="radiogroup" aria-labelledby="en-rot">
+        <div className="lbrow" id="en-rot"><span className="lb">Energia agora</span><SeloFala marca={marcas.energia} /></div>
+        <div className={`seg c5 ${marcas.energia ? 'falado' : ''}`} role="radiogroup" aria-labelledby="en-rot">
           {ENERGIA.map((nome, i) => (
-            <button key={nome} type="button" className="opt en" role="radio" aria-checked={energia === i + 1} aria-label={`Energia ${i + 1}, ${nome}`} onClick={() => setEnergia(i + 1)}>{i + 1}<small>{nome}</small></button>
+            <button key={nome} type="button" className="opt en" role="radio" aria-checked={energia === i + 1} aria-label={`Energia ${i + 1}, ${nome}`} onClick={() => { setEnergia(i + 1); semMarca('energia') }}>{i + 1}<small>{nome}</small></button>
           ))}
         </div>
       </div>
@@ -155,12 +193,13 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         {metas.map((m, i) => (
-          <div key={i} className="gin" style={{ ['--c' as string]: AREAS[m.area_slug].cor }}>
+          <div key={i} className={`gin ${marcas.metas[i] ? 'falado' : ''}`} style={{ ['--c' as string]: AREAS[m.area_slug].cor }}>
             <select aria-label={`Área da meta ${i + 1}`} value={m.area_slug} onChange={(e) => mudarMeta(i, { area_slug: e.target.value as AreaSlug })}>
               {AREA_SLUGS.map((a) => <option key={a} value={a}>{dados.config.areas[a]}</option>)}
             </select>
-            <input aria-label={`Meta ${i + 1}`} placeholder={`Meta ${i + 1}`} maxLength={80} value={m.title} enterKeyHint="next" autoCapitalize="sentences"
+            <input aria-label={`Meta ${i + 1}${marcas.metas[i] ? ', pela fala' : ''}`} placeholder={`Meta ${i + 1}`} maxLength={80} value={m.title} enterKeyHint="next" autoCapitalize="sentences"
               onChange={(e) => mudarMeta(i, { title: e.target.value })} />
+            {marcas.metas[i] && <span className="selo fala" title="pela fala"><Icone nome="mic" /><span className="sr">pela fala</span></span>}
             <button type="button" className="tr" aria-label={`Limpar meta ${i + 1}`} onClick={() => mudarMeta(i, { title: '' })}><Icone nome="x" /></button>
           </div>
         ))}

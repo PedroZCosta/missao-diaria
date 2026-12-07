@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
+import { FalarBolso, LancadosHoje } from '../componentes/FalarBolso'
 import { Icone } from '../componentes/Icone'
 import { ajustarFixo, desfazerAporte, registrarAporte, removerFixo } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
@@ -21,6 +22,7 @@ export function Bolso({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <header className="top"><div className="sp"><h1>Bolso</h1><p className="sub" style={{ textTransform: 'capitalize' }}>{nomeMes(hoje)}</p></div></header>
+      <FalarBolso ctx={ctx} />
       {dados.config.bolso ? <ComOrcamento ctx={ctx} bolso={dados.config.bolso} /> : <SemOrcamento ctx={ctx} />}
       <button type="button" className="btn2" style={{ marginTop: 16 }} onClick={() => ctx.irPara('noite')}><Icone nome="moon" />Abrir check-in da noite</button>
     </>
@@ -65,6 +67,7 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
               ? `Mês anterior: ${reais(antes.total)} (${dif <= 0 ? `${reais(-dif)} a menos` : `${reais(dif)} a mais`}).`
               : 'Sem gastos no mês anterior para comparar.'}</p>
           </section>
+          <LancadosHoje ctx={ctx} />
           <h2>Por categoria</h2>
           <section className="card">
             <div className="row" style={{ gap: 16 }}>
@@ -169,6 +172,7 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           <p className="help">Sobra real é a renda menos o que já saiu. Sobra planejada segue só o plano.</p>
         </details>
       </section>
+      <LancadosHoje ctx={ctx} />
 
       {r.metasPedemAMais > 0 && (
         <div className="banner" role="status" style={{ marginTop: 12, marginBottom: 0 }}>

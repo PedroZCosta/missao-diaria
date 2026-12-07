@@ -55,9 +55,15 @@ export function abrirBanco(nome = 'missao-diaria'): Promise<Banco> {
   })
 }
 
+/** Estado da chave do Falar (RN65). */
+export type EstadoChave = 'ativa' | 'nao_testada' | 'recusada'
+/** O que as telas sabem do Falar: nunca a chave, só o estado e os 4 últimos caracteres para mostrar mascarada (RN66). */
+export interface ResumoFalar { estado: EstadoChave | 'sem_chave'; final: string; testadaEm: string | null; avisoAceito: string | null }
+
 export interface Dados extends TabelasApp {
   ultimoExport: string | null
   config: Personalizacao
+  falar: ResumoFalar
 }
 
 /** Configuração guardada (JSON em meta); inválida ou ausente volta ao padrão genérico. */
@@ -76,15 +82,69 @@ export async function salvarConfig(db: Banco, c: Personalizacao): Promise<void> 
 }
 
 export async function carregarTudo(db: Banco): Promise<Dados> {
-  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, ult, cfg] = await Promise.all([
+  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, ult, cfg, falar] = await Promise.all([
     db.getAll('checkins'), db.getAll('goals'), db.getAll('weights'), db.getAll('expenses'),
     db.getAll('water_logs'), db.getAll('xp_events'), db.getAll('rest_days'), db.getAll('savings_deposits'), db.getAll('fixed_removals'),
-    db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'),
+    db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'), lerResumoFalar(db),
   ])
   return {
     checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals,
-    ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value),
+    ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value), falar,
   }
+}
+
+// ---------- Falar: chave da IA (RN64 a RN68, RN72) ----------
+// Mora em registros próprios da store "meta", fora de "configuracao" e das TABELAS, que são o que o backup leva.
+// Por isso exportar não a inclui, e restaurar backup ou importar configuração não a apagam.
+
+const META_CHAVE = 'ia_chave_anthropic'
+const META_ESTADO = 'ia_estado'
+const META_AVISO = 'ia_aviso_aceito'
+const ESTADOS_CHAVE: readonly string[] = ['ativa', 'nao_testada', 'recusada']
+
+/** A chave é lida sob demanda, só na hora da chamada; não entra em `Dados` nem em estado de tela. */
+export async function lerChaveIa(db: Banco): Promise<string | null> {
+  return (await db.get('meta', META_CHAVE))?.value ?? null
+}
+
+async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
+  const [chave, estado, aviso] = await Promise.all([db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO)])
+  const avisoAceito = aviso?.value ?? null
+  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito }
+  let lido: { estado?: unknown; testada_em?: unknown } = {}
+  try {
+    lido = JSON.parse(estado?.value ?? '{}')
+  } catch { /* estado ilegível vale como não testada */ }
+  return {
+    estado: ESTADOS_CHAVE.includes(lido.estado as string) ? (lido.estado as EstadoChave) : 'nao_testada',
+    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito,
+  }
+}
+
+/** Guarda a chave (já validada) como "não testada" e registra o aceite do aviso na primeira vez (RN72). */
+export async function salvarChaveIa(db: Banco, chave: string): Promise<void> {
+  const tx = db.transaction('meta', 'readwrite')
+  await tx.store.put({ key: META_CHAVE, value: chave })
+  await tx.store.put({ key: META_ESTADO, value: JSON.stringify({ estado: 'nao_testada', testada_em: null }) })
+  if (!(await tx.store.get(META_AVISO))) await tx.store.put({ key: META_AVISO, value: agora() })
+  await tx.done
+}
+
+/** Resultado do teste ou recusa durante o uso (RN65, RN87). Sem chave guardada, não faz nada. */
+export async function marcarChaveIa(db: Banco, estado: EstadoChave): Promise<void> {
+  const tx = db.transaction('meta', 'readwrite')
+  if (await tx.store.get(META_CHAVE)) {
+    await tx.store.put({ key: META_ESTADO, value: JSON.stringify({ estado, testada_em: estado === 'nao_testada' ? null : agora() }) })
+  }
+  await tx.done
+}
+
+/** Apaga a chave e o estado dela; o aceite do aviso e todos os registros ficam (RN67). */
+export async function apagarChaveIa(db: Banco): Promise<void> {
+  const tx = db.transaction('meta', 'readwrite')
+  await tx.store.delete(META_CHAVE)
+  await tx.store.delete(META_ESTADO)
+  await tx.done
 }
 
 const agora = () => new Date().toISOString()
@@ -233,6 +293,27 @@ export async function alternarFolga(db: Banco, day: string): Promise<void> {
   const tx = abrirTx(db)
   if (await tx.objectStore('rest_days').get(day)) await tx.objectStore('rest_days').delete(day)
   else await tx.objectStore('rest_days').put({ day })
+  await tx.done
+}
+
+// ---------- gastos lançados pelo Bolso, sem check-in (RN100 a RN103) ----------
+
+export interface EntradaGasto { category: string; amount_cents: number; note: string | null }
+
+/** Grava todos de uma vez (tudo ou nada), com `checkin_id` nulo. Não cria check-in, não gera XP e não passa pelo `salvarNoite`. */
+export async function registrarGastos(db: Banco, day: string, lista: EntradaGasto[]): Promise<void> {
+  const tx = db.transaction('expenses', 'readwrite')
+  for (const g of lista) {
+    await tx.store.put({ id: crypto.randomUUID(), day, category: g.category, amount_cents: g.amount_cents, note: g.note, checkin_id: null })
+  }
+  await tx.done
+}
+
+/** Remove um gasto lançado pelo Bolso. Fixo automático e gasto de check-in não saem por aqui. */
+export async function removerGastoAvulso(db: Banco, id: string): Promise<void> {
+  const tx = db.transaction('expenses', 'readwrite')
+  const e = await tx.store.get(id)
+  if (e && e.checkin_id === null && !ehFixo(e)) await tx.store.delete(id)
   await tx.done
 }
 
