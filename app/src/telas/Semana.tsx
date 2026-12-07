@@ -23,16 +23,6 @@ function GraficoPeso({ pontos, hoje }: { pontos: PontoPeso[]; hoje: string }) {
   const mn = Math.min(...vals) - 0.3, mx = Math.max(...vals) + 0.3
   const x = (d: string) => pad + (diasEntre(ini, d) * (W - 2 * pad)) / (JANELA - 1)
   const y = (v: number) => H - 20 - ((v - mn) / (mx - mn)) * (H - 20 - pad)
-  // trechos contínuos: dia sem peso vira lacuna, sem interpolar (RN18)
-  const trechos = (l: PontoPeso[]) => {
-    const r: PontoPeso[][] = []
-    for (const p of l) {
-      const ult = r[r.length - 1]
-      if (ult && diasEntre(ult[ult.length - 1].dia, p.dia) === 1) ult.push(p)
-      else r.push([p])
-    }
-    return r
-  }
   const linha = (l: PontoPeso[]) => l.map((p) => `${x(p.dia).toFixed(1)},${y(p.kg).toFixed(1)}`).join(' ')
   const kgs = vis.map((p) => p.kg)
   const area = (t: PontoPeso[]) => `${linha(t)} ${x(t[t.length - 1].dia).toFixed(1)},${H - 20} ${x(t[0].dia).toFixed(1)},${H - 20}`
@@ -48,8 +38,12 @@ function GraficoPeso({ pontos, hoje }: { pontos: PontoPeso[]; hoje: string }) {
       {[0, 1, 2].map((k) => <line key={k} x1={pad + 24} x2={W - pad} y1={pad + (k * (H - 20 - pad)) / 2} y2={pad + (k * (H - 20 - pad)) / 2} stroke="var(--line)" />)}
       <text x={pad} y={pad + 4} fill="var(--mu2)" fontSize="11" fontFamily="var(--font-num)">{formatarKg(Math.max(...kgs))}</text>
       <text x={pad} y={H - 20} fill="var(--mu2)" fontSize="11" fontFamily="var(--font-num)">{formatarKg(Math.min(...kgs))}</text>
-      {trechos(medias).map((t, i) => t.length > 1 && <polygon key={`a${i}`} points={area(t)} fill="url(#peso-area)" />)}
-      {trechos(medias).map((t, i) => t.length > 1 && <polyline key={i} points={linha(t)} fill="none" stroke="var(--ac)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />)}
+      {medias.length > 1 && <polygon points={area(medias)} fill="url(#peso-area)" />}
+      {/* linha única da média; entre dias sem pesagem o trecho é tracejado, para não parecer dado medido */}
+      {medias.slice(1).map((p, i) => (
+        <line key={p.dia} x1={x(medias[i].dia)} y1={y(medias[i].kg)} x2={x(p.dia)} y2={y(p.kg)} stroke="var(--ac)" strokeWidth="2.5" strokeLinecap="round"
+          strokeDasharray={diasEntre(medias[i].dia, p.dia) > 1 ? '1 6' : undefined} opacity={diasEntre(medias[i].dia, p.dia) > 1 ? 0.7 : 1} />
+      ))}
       {vis.map((p) => p !== ult && <circle key={p.dia} cx={x(p.dia)} cy={y(p.kg)} r="3" fill="var(--mu)" />)}
       <circle cx={x(ult.dia)} cy={y(ult.kg)} r="5" fill="var(--tx)" stroke="var(--bg)" strokeWidth="2" />
       <text x={pad + 24} y={H - 3} fill="var(--mu)" fontSize="11">{diaCurto(ini)}</text>
@@ -77,8 +71,9 @@ export function Semana({ ctx }: { ctx: Ctx }) {
   const medias = mediaMovel7(pesos)
   const ultimo = pesos[pesos.length - 1]
   const mediaAtual = medias[medias.length - 1]
-  const sem14 = pesos.find((p) => p.dia >= somarDias(hoje, -13))
-  const variacao = ultimo && sem14 && sem14.dia !== ultimo.dia ? ultimo.kg - sem14.kg : null
+  // variação da média de 7 dias desde a primeira pesagem dos últimos 14 dias (o selo mostra a data real)
+  const base14 = medias[pesos.findIndex((p) => p.dia >= somarDias(hoje, -13))]
+  const variacao = mediaAtual && base14 && base14.dia !== mediaAtual.dia ? mediaAtual.kg - base14.kg : null
   const r = resumoDaSemana(dados, pesos, seg, hoje)
   const mesIni = nomeMes(seg), mesFim = nomeMes(dom)
   const periodo = mesIni === mesFim ? `${+seg.slice(8)} a ${+dom.slice(8)} de ${mesIni}` : `${+seg.slice(8)} de ${mesIni} a ${+dom.slice(8)} de ${mesFim}`
@@ -146,7 +141,7 @@ export function Semana({ ctx }: { ctx: Ctx }) {
           <div className="row">
             <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 16, fontWeight: 500, fontFamily: 'var(--font)' }}> kg</small></span>
             <span className="sp" />
-            {variacao !== null && <span className="pill good num" style={{ fontSize: 13 }}>{variacao <= 0 ? '▼' : '▲'} {formatarKg(Math.abs(variacao))} kg em 14 dias</span>}
+            {variacao !== null && base14 && <span className="pill num" style={{ fontSize: 13 }}>{Math.abs(variacao) < 0.05 ? 'Estável' : `${variacao < 0 ? '▼' : '▲'} ${formatarKg(Math.abs(variacao))} kg`} desde {diaCurto(base14.dia)}</span>}
           </div>
           <p className="help" style={{ marginTop: 2 }}>Média de 7 dias (linha). Último: {formatarKg(ultimo.kg)} kg em {diaCurto(ultimo.dia)} (pontos).</p>
           <GraficoPeso pontos={pesos} hoje={hoje} />
