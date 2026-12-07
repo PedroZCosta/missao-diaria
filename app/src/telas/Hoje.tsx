@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Agua } from '../componentes/Agua'
+import { MicHoje } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
 import { alternarFolga, alternarMeta, salvarAgua } from '../dados/banco'
 import { definirMeta } from '../dados/banco-sync'
@@ -127,6 +128,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
             <Icone nome={pendente === 'manha' ? 'sun' : 'moon'} />{pendente === 'manha' ? 'Fazer check-in da manhã' : 'Fazer check-in da noite'}
           </button>
         )}
+        <MicHoje ctx={ctx} pendente={pendente} className="so-pc" />
       </header>
 
       {faixaSync && (

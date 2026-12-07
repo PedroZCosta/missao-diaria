@@ -136,7 +136,13 @@ h2{font-size:var(--t-cap);font-weight:650;text-transform:uppercase;letter-spacin
 .sc .tag .ico{width:16px;height:16px;stroke-width:3}
 .sc.done .tag{color:var(--ok)}
 /* barra fixa do check-in pendente (M1) */
-.acaobar{position:absolute;left:0;right:0;bottom:calc(var(--nav-h) + 10px + var(--sab));padding:var(--sp3) var(--sp4) var(--sp2);background:linear-gradient(transparent,var(--bg) 30%);z-index:15}
+.acaobar{display:flex;align-items:center;gap:var(--sp2);position:absolute;left:0;right:0;bottom:calc(var(--nav-h) + 10px + var(--sab));padding:var(--sp3) var(--sp4) var(--sp2);background:linear-gradient(transparent,var(--bg) 30%);z-index:15}
+.acaobar .cta{flex:1;min-width:0;width:auto}
+/* microfone do Hoje, ao lado do check-in pendente (RN257): largura fixa, quem encolhe é o botão do check-in */
+.micbtn{flex:none;width:56px;height:56px;border-radius:var(--r-md);border:2px solid var(--ac);background:var(--bg);color:var(--ac);display:grid;place-items:center;transition:transform var(--dur-tap),background var(--dur-tap)}
+.micbtn .ico{width:24px;height:24px}
+.micbtn:active{background:var(--ac-soft);transform:scale(.96)}
+.micbtn.semrede{opacity:.5}
 /* navegação */
 .nav{position:absolute;left:0;right:0;bottom:0;display:flex;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);border-top:1px solid var(--line);padding:6px var(--sp2) calc(var(--sp1) + var(--sab));z-index:20}
 .nav button{flex:1;min-height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;font-weight:650;color:var(--mu);border-radius:var(--r-sm)}
@@ -558,6 +564,7 @@ textarea.fld{height:auto;min-height:88px;padding:10px var(--sp3);resize:vertical
   .xpdia .bar{max-width:220px}
   .acaobar{display:none}
   h2.so-pc{display:block}
+  .micbtn.so-pc{display:grid;width:48px;height:48px;margin-left:var(--sp2)}
   .cta.so-pc{display:flex;width:auto;min-height:48px;padding:0 20px;font-size:16px;flex:none;margin-left:var(--sp2)}
   .grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp5);align-items:start}
   .grade.tres{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
@@ -638,6 +645,7 @@ textarea.fld{height:auto;min-height:88px;padding:10px var(--sp3);resize:vertical
   .chip[aria-pressed=true]:hover,.chip[aria-checked=true]:hover,.opt[aria-checked=true]:hover{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 24%,var(--s1))}
   .btn2.danger:not([disabled]):hover{border-color:var(--er);background:color-mix(in srgb,var(--er) 12%,var(--s2))}
   .cta:not([disabled]):hover,.fbtn:not([disabled]):hover{background:var(--ac-press)}
+  .micbtn:hover{background:var(--ac-soft)}
   .ghost:not([disabled]):hover,.detalhes summary:hover{background:color-mix(in srgb,var(--ac) 10%,transparent)}
   .detalhes summary{border-radius:var(--r-sm)}
   .segctl button:not([aria-pressed=true]):hover{color:var(--tx);background:var(--s3)}

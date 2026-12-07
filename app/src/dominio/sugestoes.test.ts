@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categoriaProvavel, categoriasPorFrequencia, checkinPendente, gastosRepetidos, metasDeOntem, preencherVazias, sonoInicial } from './sugestoes'
+import { categoriaProvavel, categoriasPorFrequencia, checkinPendente, gastosRepetidos, microfoneDoHoje, metasDeOntem, preencherVazias, sonoInicial } from './sugestoes'
 import { eventosXpDoDia, somaXp } from './xp'
 import type { Checkin, DayGoal, Expense } from './tipos'
 
@@ -100,5 +100,34 @@ describe('barra do check-in pendente (M1)', () => {
     expect(checkinPendente(true, false, 2)).toBe('noite')
     expect(checkinPendente(false, true, 22)).toBe('manha')
     expect(checkinPendente(true, true, 22)).toBeNull()
+  })
+})
+
+describe('microfone do Hoje (RN257 a RN264)', () => {
+  it('segue o check-in pendente, com o nome acessível de cada um', () => {
+    expect(microfoneDoHoje('manha', 'ativa', true)).toEqual({ destino: 'manha', nome: 'Falar o check-in da manhã', semRede: false })
+    expect(microfoneDoHoje('noite', 'ativa', true)).toEqual({ destino: 'noite', nome: 'Falar o check-in da noite', semRede: false })
+  })
+  it('aponta para o mesmo destino do botão em qualquer hora (RN258, RN264)', () => {
+    const destino = (manhaFeita: boolean, noiteFeita: boolean, hora: number) =>
+      microfoneDoHoje(checkinPendente(manhaFeita, noiteFeita, hora), 'ativa', true)?.destino ?? null
+    expect(destino(false, false, 8)).toBe('manha')
+    expect(destino(false, false, 19)).toBe('noite')
+    expect(destino(false, true, 19)).toBe('manha')
+    expect(destino(false, false, 2)).toBe('noite')
+    expect(destino(true, false, 15)).toBeNull()
+    expect(destino(true, false, 17)).toBeNull()
+    expect(destino(true, false, 18)).toBe('noite')
+    expect(destino(true, true, 20)).toBeNull()
+  })
+  it('não aparece sem chave nem com a chave recusada; aparece com a não testada (RN261)', () => {
+    expect(microfoneDoHoje('manha', 'sem_chave', true)).toBeNull()
+    expect(microfoneDoHoje('noite', 'recusada', true)).toBeNull()
+    expect(microfoneDoHoje('manha', 'nao_testada', true)?.destino).toBe('manha')
+  })
+  it('sem internet continua lá, marcado e com o nome acrescido (RN262)', () => {
+    expect(microfoneDoHoje('manha', 'ativa', false)).toEqual({ destino: 'manha', nome: 'Falar o check-in da manhã, sem internet', semRede: true })
+    expect(microfoneDoHoje('noite', 'nao_testada', false)?.nome).toBe('Falar o check-in da noite, sem internet')
+    expect(microfoneDoHoje(null, 'ativa', false)).toBeNull()
   })
 })

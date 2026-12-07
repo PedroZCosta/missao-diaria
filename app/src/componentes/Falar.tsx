@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { lerChaveIa, marcarChaveIa } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { entender, type RespostaIa } from '../dados/ia'
 import { MENSAGEM_ERRO, NADA_ENTENDIDO, type Marca, type NaoEntrou, type Retorno } from '../dominio/falar'
 import { LIMITES, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
+import { microfoneDoHoje } from '../dominio/sugestoes'
 import { Icone } from './Icone'
 
 const EXEMPLO: Record<TelaFalar, string> = {
@@ -19,6 +20,21 @@ const assinarRede = (avisar: () => void) => {
     window.removeEventListener('online', avisar)
     window.removeEventListener('offline', avisar)
   }
+}
+
+/**
+ * Microfone do Hoje, ao lado do botão do check-in pendente (RN257): abre o mesmo check-in pronto para ditar.
+ * Não grava áudio nem pede permissão; some sem chave, e sem internet fica esmaecido e abre sem foco (RN261, RN262).
+ */
+export function MicHoje({ ctx, pendente, className = '' }: { ctx: Ctx; pendente: 'manha' | 'noite' | null; className?: string }) {
+  const online = useSyncExternalStore(assinarRede, () => navigator.onLine)
+  const mic = microfoneDoHoje(pendente, ctx.dados.falar.estado, online)
+  if (!mic) return null
+  return (
+    <button type="button" className={`micbtn ${mic.semRede ? 'semrede' : ''} ${className}`} aria-label={mic.nome} onClick={() => ctx.irPara(mic.destino, navigator.onLine)}>
+      <Icone nome="mic" />
+    </button>
+  )
 }
 
 /** Selo "pela fala" de um campo preenchido pela frase (RN81): ícone e texto, não só cor; "antes: X" e "confira" quando couber. */
@@ -84,6 +100,12 @@ export function Falar({ ctx, tela, contexto, aoIniciar, aoEntender, aoDesfazer, 
   useEffect(() => () => {
     emCurso.current?.abort()
     emCurso.current = null
+  }, [])
+  // aberto pelo microfone do Hoje: foco no campo na mesma passada do toque, senão o iPhone não abre o teclado (RN259).
+  // A marca é consumida uma vez; sem internet o campo está desativado e fica sem foco, mesmo se a rede voltar (RN262).
+  useLayoutEffect(() => {
+    if (ctx.consumirDitar() && navigator.onLine) campo.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só na abertura da tela
   }, [])
   // o campo cresce com o texto, até 4 linhas
   useEffect(() => {

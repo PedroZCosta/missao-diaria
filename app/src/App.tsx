@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cronometro } from './componentes/cronometro-estado'
+import { MicHoje } from './componentes/Falar'
 import { Icone, type NomeIcone } from './componentes/Icone'
 import { abrirBanco, carregarTudo, gerarFixos, type Banco, type Dados } from './dados/banco'
 import { definirMeta } from './dados/banco-sync'
@@ -103,8 +104,16 @@ export default function App() {
     ? { cliente: CLIENTE, hoje: () => diaLogico(new Date()), online: () => navigator.onLine, aoProgresso: setProgresso }
     : null), [])
 
-  const irPara = useCallback((t: Tela) => {
+  // marca "pronto para ditar": vive só na memória, do toque no microfone do Hoje até o Falar dar foco ao campo (RN259)
+  const ditar = useRef(false)
+  const consumirDitar = useCallback(() => {
+    const v = ditar.current
+    ditar.current = false
+    return v
+  }, [])
+  const irPara = useCallback((t: Tela, comDitar = false) => {
     if (t === 'manha' || t === 'noite') cronometro.inicio = Date.now()
+    ditar.current = comDitar && (t === 'manha' || t === 'noite')
     formMexido.current = false
     setFormMudouFora(false)
     setTela(t)
@@ -207,7 +216,7 @@ export default function App() {
   }
 
   const ctx: Ctx = {
-    db, dados, hoje, agora, persistente, recarregar, avisar, avisarComAcao, irPara,
+    db, dados, hoje, agora, persistente, recarregar, avisar, avisarComAcao, irPara, consumirDitar,
     sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
   }
   const checkin = tela === 'manha' || tela === 'noite'
@@ -249,6 +258,7 @@ export default function App() {
           <button type="button" className="cta" onClick={() => irPara(pendente)}>
             <Icone nome={pendente === 'manha' ? 'sun' : 'moon'} />{pendente === 'manha' ? 'Fazer check-in da manhã' : 'Fazer check-in da noite'}
           </button>
+          <MicHoje ctx={ctx} pendente={pendente} />
         </div>
       )}
       {!checkin && (
