@@ -5,7 +5,7 @@ import { nomeDia } from './datas'
 import { AREA_SLUGS, type AreaSlug } from './tipos'
 
 export const VERSAO_PROMPT = 1
-export const MODELO_IA = 'claude-haiku-5-5'
+export const MODELO_IA = 'gemini-3.5-flash-lite'
 export type TelaFalar = 'manha' | 'noite' | 'bolso'
 
 /** Limites da spec (RN75, RN77, RN96, RN100). */
@@ -30,7 +30,7 @@ const GASTOS = lista(objeto({
   quando: { type: 'string', enum: ['hoje', 'outro_dia'] },
 }))
 
-/** Um esquema por tela, constante: esquema que muda a cada chamada recompila a gramática e deixa a resposta lenta. */
+/** Um esquema por tela, constante, em JSON Schema: o Gemini aceita `null` na lista de tipos, `anyOf`, `enum` e objeto fechado. */
 export const ESQUEMAS: Record<TelaFalar, object> = {
   manha: objeto({
     peso_kg: { type: ['number', 'null'] },
@@ -172,21 +172,25 @@ export function montarMensagem(tela: TelaFalar, frase: string, c: ContextoFalar)
   return `<contexto>\n${linhas.join('\n')}\n</contexto>\n<frase>\n${limpa}\n</frase>`
 }
 
-/** Corpo do POST em /v1/messages: sem streaming, sem ferramentas, sem temperatura. A chave vai só no cabeçalho. */
+const parte = (text: string) => ({ parts: [{ text }] })
+/** Raciocínio no mínimo: os modelos Flash-Lite não desligam de todo, e "minimal" é o nível mais rápido. */
+const RACIOCINIO = { thinkingLevel: 'minimal' } as const
+
+/** Corpo do POST em generateContent: sem streaming, sem ferramentas, sem temperatura. O modelo vai na URL e a chave só no cabeçalho. */
 export function montarPedido(tela: TelaFalar, frase: string, c: ContextoFalar) {
   return {
-    model: MODELO_IA,
-    max_tokens: 2048,
-    system: PROMPTS[tela],
-    messages: [{ role: 'user', content: montarMensagem(tela, frase, c) }],
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: ESQUEMAS[tela] } },
+    systemInstruction: parte(PROMPTS[tela]),
+    contents: [{ role: 'user', ...parte(montarMensagem(tela, frase, c)) }],
+    generationConfig: {
+      maxOutputTokens: 2048,
+      thinkingConfig: RACIOCINIO,
+      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: ESQUEMAS[tela] } },
+    },
   }
 }
 
 /** Pedido de teste da chave (RN65): não leva nenhum dado do usuário. */
 export const PEDIDO_DE_TESTE = {
-  model: MODELO_IA,
-  max_tokens: 16,
-  messages: [{ role: 'user', content: 'teste' }],
-  output_config: { effort: 'low' },
+  contents: [{ role: 'user', ...parte('teste') }],
+  generationConfig: { maxOutputTokens: 16, thinkingConfig: RACIOCINIO },
 } as const

@@ -48,6 +48,13 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
     await marcarChaveIa(db, 'recusada')
     expect((await carregarTudo(db)).falar.estado).toBe('recusada')
   })
+  it('chave do provedor anterior guardada no aparelho aparece como recusada, sem quebrar a leitura e sem apagar nada', async () => {
+    const antiga = 'sk-ant-ficticia-0000000000000000'
+    await salvarChaveIa(db, antiga)
+    await marcarChaveIa(db, 'ativa')
+    expect((await carregarTudo(db)).falar).toMatchObject({ estado: 'recusada', final: '0000', testadaEm: null })
+    expect(await lerChaveIa(db)).toBe(antiga)
+  })
   it('marcar estado sem chave guardada não cria nada', async () => {
     await marcarChaveIa(db, 'ativa')
     expect((await carregarTudo(db)).falar.estado).toBe('sem_chave')

@@ -1,12 +1,12 @@
-// Falar: a única chamada de rede do app. POST direto do navegador para a API Messages, com a chave do próprio usuário.
+// Falar: a única chamada de rede do app. POST direto do navegador para a API do Gemini (generateContent), com a chave do próprio usuário.
 // Uma chamada por toque, sem reenvio automático (RN76), cortada aos 15 s (RN77). Nada daqui escreve no console:
 // frase, resposta e chave não podem aparecer em log, aviso ou texto de erro (RN69).
-import type { ErroIa } from '../dominio/falar'
-import { LIMITES, montarPedido, PEDIDO_DE_TESTE, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
+import { validarChave, type ErroIa } from '../dominio/falar'
+import { LIMITES, MODELO_IA, montarPedido, PEDIDO_DE_TESTE, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
 import type { EstadoChave } from './banco'
 
-const URL_IA = 'https://api.anthropic.com/v1/messages'
-const VERSAO_API = '2026-10-21'
+// A chave vai no cabeçalho x-goog-api-key, nunca na URL: endereço fica em histórico e em log de servidor.
+const URL_IA = `https://generativelanguage.googleapis.com/v1beta/models/${MODELO_IA}:generateContent`
 
 export type RespostaIa = { ok: true; dados: unknown } | { ok: false; erro: ErroIa }
 export interface OpcoesIa { fetch?: typeof fetch; sinal?: AbortSignal; tempoMs?: number }
@@ -14,32 +14,44 @@ export interface OpcoesIa { fetch?: typeof fetch; sinal?: AbortSignal; tempoMs?:
 type Reg = Record<string, unknown>
 const ehObj = (x: unknown): x is Reg => typeof x === 'object' && x !== null && !Array.isArray(x)
 
-/** Tipo do erro pelo status e pelo corpo do erro da API. O texto do serviço nunca é repassado à tela. */
+/**
+ * Tipo do erro pelo status HTTP e pelo corpo `{ error: { code, message, status, details } }`. O texto do serviço nunca é repassado à tela.
+ * Chave inválida chega como 400 (motivo API_KEY_INVALID), não como 401; 403 é chave bloqueada, vazada ou projeto restrito.
+ */
 export function classificarErro(status: number, corpo: unknown): ErroIa {
   const erro = ehObj(corpo) && ehObj(corpo.error) ? corpo.error : {}
   const mensagem = typeof erro.message === 'string' ? erro.message : ''
-  if (status === 401) return mensagem.startsWith('CORS requests are not allowed') ? 'navegador_bloqueado' : 'chave_recusada'
-  if (status === 403) return 'chave_recusada'
+  const detalhes = Array.isArray(erro.details) ? erro.details : []
+  const daChave = detalhes.some((d) => ehObj(d) && typeof d.reason === 'string' && d.reason.startsWith('API_KEY_')) || /^API key (not valid|expired)/i.test(mensagem)
+  if (status === 401 || status === 403 || (status === 400 && daChave)) return 'chave_recusada'
   if (status === 402 || status === 429) return 'limite'
-  if (status === 400 && mensagem.startsWith('You have reached your specified')) return 'limite'
+  // nível gratuito indisponível para o projeto ou a região: só segue com faturamento ativo
+  if (status === 400 && erro.status === 'FAILED_PRECONDITION') return 'limite'
   return 'indisponivel'
 }
 
-/** Extrai o JSON da resposta: só `end_turn` segue; o bloco é achado pelo tipo, porque pode haver blocos de raciocínio antes. */
+/**
+ * Extrai o JSON da resposta. Só `STOP` segue: resposta cortada (MAX_TOKENS), bloqueio de segurança (SAFETY e afins) e
+ * pedido bloqueado (sem candidato, só `promptFeedback`) viram erro. Partes de raciocínio (`thought`) ficam de fora.
+ */
 export function lerResposta(corpo: unknown): RespostaIa {
-  if (!ehObj(corpo) || corpo.stop_reason !== 'end_turn' || !Array.isArray(corpo.content)) return { ok: false, erro: 'indisponivel' }
-  const bloco = corpo.content.find((b) => ehObj(b) && b.type === 'text' && typeof b.text === 'string') as { text: string } | undefined
-  if (!bloco) return { ok: false, erro: 'indisponivel' }
+  const ruim: RespostaIa = { ok: false, erro: 'indisponivel' }
+  const candidato = ehObj(corpo) && Array.isArray(corpo.candidates) ? (corpo.candidates[0] as unknown) : null
+  if (!ehObj(candidato) || candidato.finishReason !== 'STOP' || !ehObj(candidato.content) || !Array.isArray(candidato.content.parts)) return ruim
+  const texto = candidato.content.parts.map((p) => (ehObj(p) && p.thought !== true && typeof p.text === 'string' ? p.text : '')).join('')
+  if (!texto.trim()) return ruim
   try {
-    const dados: unknown = JSON.parse(bloco.text)
-    return ehObj(dados) ? { ok: true, dados } : { ok: false, erro: 'indisponivel' }
+    const dados: unknown = JSON.parse(texto)
+    return ehObj(dados) ? { ok: true, dados } : ruim
   } catch {
-    return { ok: false, erro: 'indisponivel' }
+    return ruim
   }
 }
 
 async function enviar(corpo: object, chave: string, op: OpcoesIa = {}): Promise<{ ok: true; corpo: unknown } | { ok: false; erro: ErroIa }> {
   if (op.sinal?.aborted) return { ok: false, erro: 'cancelado' }
+  // chave fora do formato (a do provedor anterior, guardada no aparelho) nem sai daqui: não vai para outro serviço
+  if (!validarChave(chave).ok) return { ok: false, erro: 'chave_recusada' }
   const controle = new AbortController()
   let estourou = false
   const relogio = setTimeout(() => {
@@ -53,9 +65,7 @@ async function enviar(corpo: object, chave: string, op: OpcoesIa = {}): Promise<
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-api-key': chave,
-        'anthropic-version': VERSAO_API,
-        'anthropic-dangerous-direct-browser-access': 'true',
+        'x-goog-api-key': chave,
       },
       body: JSON.stringify(corpo),
       signal: controle.signal,
@@ -82,5 +92,5 @@ export async function entender(tela: TelaFalar, frase: string, contexto: Context
 export async function testarChave(chave: string, op?: OpcoesIa): Promise<{ estado: EstadoChave; erro?: ErroIa }> {
   const r = await enviar(PEDIDO_DE_TESTE, chave, op)
   if (r.ok) return { estado: 'ativa' }
-  return { estado: r.erro === 'chave_recusada' || r.erro === 'navegador_bloqueado' ? 'recusada' : 'nao_testada', erro: r.erro }
+  return { estado: r.erro === 'chave_recusada' ? 'recusada' : 'nao_testada', erro: r.erro }
 }
