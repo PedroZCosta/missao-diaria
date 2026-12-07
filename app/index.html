@@ -11,6 +11,27 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>Missão Diária</title>
+    <script>
+      // App instalado no iPhone: o WebKit calcula a altura da página menor que a tela
+      // (bugs 237961 e 254868) e sobra uma faixa vazia abaixo da barra de navegação.
+      // A altura real da tela vem de screen, que não sofre desse erro.
+      (function () {
+        var instalado = window.navigator.standalone === true
+        if (!instalado || !/iPhone|iPod/.test(navigator.userAgent)) return
+        var estilo = document.createElement('style')
+        document.head.appendChild(estilo)
+        function ajustar() {
+          var maior = Math.max(screen.width, screen.height)
+          var menor = Math.min(screen.width, screen.height)
+          var h = window.matchMedia('(orientation: portrait)').matches ? maior : menor
+          estilo.textContent =
+            'html,body,#root{height:' + h + 'px!important;min-height:0!important;overflow:hidden!important}' +
+            '.phone{height:' + h + 'px!important}'
+        }
+        ajustar()
+        window.addEventListener('orientationchange', function () { setTimeout(ajustar, 300) })
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
