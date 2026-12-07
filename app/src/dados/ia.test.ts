@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { classificarErro, entender, lerResposta, testarChave } from './ia'
+import { classificarErro, entender, lerResposta, lerTexto, perguntar, testarChave } from './ia'
 
 // Nenhuma chamada real: o fetch é sempre falso. A chave é fictícia.
 const CHAVE = 'chave-ficticia-de-teste-0001'
@@ -115,6 +115,65 @@ describe('teste da chave (RN65)', () => {
     const antiga = 'sk-ant-ficticia-0000000000000000'
     expect(await testarChave(antiga, { fetch: f })).toEqual({ estado: 'recusada', erro: 'chave_recusada' })
     expect(await entender('manha', 'pesei 79', { hoje: HOJE }, antiga, { fetch: f })).toEqual({ ok: false, erro: 'chave_recusada' })
+    expect(f).not.toHaveBeenCalled()
+  })
+})
+
+describe('Perguntar: chamada e leitura do texto (RN280, RN282, RN283)', () => {
+  const CONTEXTO = '{"v":1,"assunto":"semana","dados":{}}'
+  const pergunta = (f: typeof fetch, extra = {}) => perguntar(CONTEXTO, 'como foi meu sono?', [{ pergunta: 'oi', resposta: 'olá' }], CHAVE, { fetch: f, ...extra })
+  it('um POST só, no mesmo caminho do Falar, com a chave apenas no cabeçalho e sem ferramentas', async () => {
+    const f = falso(() => sucesso('A média foi de 7 h.'))
+    expect(await pergunta(f)).toEqual({ ok: true, texto: 'A média foi de 7 h.', cortada: false })
+    expect(f).toHaveBeenCalledTimes(1)
+    const [url, init] = f.mock.calls[0]
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent')
+    expect(init?.headers).toEqual({ 'content-type': 'application/json', 'x-goog-api-key': CHAVE })
+    expect(init?.cache).toBe('no-store')
+    const corpo = String(init?.body)
+    expect(corpo).not.toContain(CHAVE)
+    expect(corpo).not.toMatch(/tools|functionDeclarations/)
+    const lido = JSON.parse(corpo)
+    expect(lido.contents.map((c: { role: string }) => c.role)).toEqual(['user', 'model', 'user'])
+    expect(lido.contents[0].parts[0].text).toContain(`<dados>\n${CONTEXTO}\n</dados>`)
+    expect(lido.contents[2].parts[0].text).toBe('<pergunta>\ncomo foi meu sono?\n</pergunta>')
+  })
+  it('junta as partes de texto, ignora o raciocínio e devolve o texto como veio, sem interpretar marcação (CA292)', () => {
+    const partes = [{ text: 'pensando', thought: true }, { text: '<b>oi</b> <script>alert(1)</script> ' }, { text: 'https://exemplo.com' }]
+    expect(lerTexto({ candidates: [{ content: { parts: partes }, finishReason: 'STOP' }] })).toEqual({ ok: true, texto: '<b>oi</b> <script>alert(1)</script> [link]', cortada: false })
+  })
+  it('resposta interrompida por tamanho é mostrada e marcada como cortada; sem texto, é erro (CA289)', async () => {
+    expect(await pergunta(falso(() => sucesso('Nos últimos 14 dias', 'MAX_TOKENS')))).toEqual({ ok: true, texto: 'Nos últimos 14 dias', cortada: true })
+    expect(await pergunta(falso(() => sucesso('', 'MAX_TOKENS')))).toEqual({ ok: false, erro: 'indisponivel' })
+    const longa = await pergunta(falso(() => sucesso('a'.repeat(2000))))
+    expect(longa.ok && longa.cortada && longa.texto.length).toBe(1203)
+  })
+  it('bloqueio, resposta vazia ou ilegível viram "indisponível" (CA289)', async () => {
+    const ruim = { ok: false, erro: 'indisponivel' }
+    for (const fim of ['SAFETY', 'PROHIBITED_CONTENT', 'RECITATION', 'SPII', 'OTHER']) expect(await pergunta(falso(() => sucesso('texto', fim)))).toEqual(ruim)
+    expect(await pergunta(falso(() => sucesso('   ')))).toEqual(ruim)
+    expect(await pergunta(falso(() => resposta(200, { promptFeedback: { blockReason: 'SAFETY' } })))).toEqual(ruim)
+    expect(await pergunta(falso(() => resposta(200, { candidates: [{ content: { parts: [{ text: 'só raciocínio', thought: true }] }, finishReason: 'STOP' }] })))).toEqual(ruim)
+    expect(await pergunta(falso(() => new Response('<html>', { status: 200 })))).toEqual(ruim)
+  })
+  it('erros da chamada usam os mesmos tipos do Falar, sem nova tentativa sozinha', async () => {
+    const limite = falso(() => erroApi(429, 'RESOURCE_EXHAUSTED'))
+    expect(await pergunta(limite)).toEqual({ ok: false, erro: 'limite' })
+    expect(limite).toHaveBeenCalledTimes(1)
+    expect(await pergunta(falso(() => erroApi(400, ...CHAVE_INVALIDA)))).toEqual({ ok: false, erro: 'chave_recusada' })
+    expect(await pergunta(vi.fn<typeof fetch>(async () => { throw new TypeError('Failed to fetch') }))).toEqual({ ok: false, erro: 'sem_rede' })
+  })
+  it('corta no tempo limite e cancela pelo sinal, sem chamar com o sinal já abortado (CA291)', async () => {
+    const pendurado = () => vi.fn<typeof fetch>((_url, init) => new Promise((_ok, falha) => {
+      init?.signal?.addEventListener('abort', () => falha(new DOMException('abortado', 'AbortError')))
+    }))
+    expect(await pergunta(pendurado(), { tempoMs: 20 })).toEqual({ ok: false, erro: 'tempo' })
+    const controle = new AbortController()
+    const pedido = pergunta(pendurado(), { sinal: controle.signal })
+    controle.abort()
+    expect(await pedido).toEqual({ ok: false, erro: 'cancelado' })
+    const f = falso(() => sucesso('oi'))
+    expect(await pergunta(f, { sinal: controle.signal })).toEqual({ ok: false, erro: 'cancelado' })
     expect(f).not.toHaveBeenCalled()
   })
 })

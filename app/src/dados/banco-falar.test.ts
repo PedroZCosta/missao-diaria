@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  abrirBanco, apagarChaveIa, carregarTudo, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, registrarGastos, removerGastoAvulso,
+  abrirBanco, aceitarPerguntar, apagarChaveIa, carregarTudo, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, registrarGastos, removerGastoAvulso,
   salvarChaveIa, salvarManha, salvarNoite, tabelasDe, VERSAO_BANCO, type Banco,
 } from './banco'
 import { montarBackup, validarBackup } from '../dominio/backup'
@@ -23,7 +23,7 @@ const semCarimbo = (t: object) => JSON.parse(JSON.stringify(t, (k, v) => (k === 
 
 describe('chave do Falar (RN64 a RN68, RN72)', () => {
   it('sem chave, o Falar está desligado', async () => {
-    expect((await carregarTudo(db)).falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: null })
+    expect((await carregarTudo(db)).falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: null, perguntarAceito: null })
     expect(await lerChaveIa(db)).toBeNull()
   })
   it('guardar deixa a chave como não testada e registra o aceite do aviso uma vez só (CA104, CA105)', async () => {
@@ -68,11 +68,25 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
     const antes = await carregarTudo(db)
     await apagarChaveIa(db)
     const depois = await carregarTudo(db)
-    expect(depois.falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: antes.falar.avisoAceito })
+    expect(depois.falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: antes.falar.avisoAceito, perguntarAceito: null })
     expect(await lerChaveIa(db)).toBeNull()
     expect(tabelasDe(depois)).toEqual(tabelasDe(antes))
   })
 
+  it('aceite do aviso do Perguntar: guardado com a data, só no aparelho, e apagado junto com a chave (CA281, RN271)', async () => {
+    await salvarChaveIa(db, CHAVE)
+    expect((await carregarTudo(db)).falar.perguntarAceito).toBeNull()
+    await aceitarPerguntar(db)
+    const d = await carregarTudo(db)
+    expect(Number.isNaN(Date.parse(d.falar.perguntarAceito ?? ''))).toBe(false)
+    // fora do backup e da fila de sincronização
+    expect(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))).not.toMatch(/perguntar/i)
+    expect(await db.count('sync_pendentes')).toBe(0)
+    // chave removida: com uma chave nova, o aviso volta
+    await apagarChaveIa(db)
+    await salvarChaveIa(db, CHAVE)
+    expect((await carregarTudo(db)).falar.perguntarAceito).toBeNull()
+  })
   it('TRAVA: a chave não aparece em lugar nenhum do backup exportado (CA99, RN68)', async () => {
     await salvarManha(db, { day: DIA, pesoKg: 80, sleepHours: 8, energy: 4, goals: [] })
     await salvarChaveIa(db, CHAVE)

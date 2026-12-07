@@ -13,7 +13,7 @@ const EXEMPLO: Record<TelaFalar, string> = {
   bolso: 'gastei 32 no almoço e 15 de uber',
 }
 
-const assinarRede = (avisar: () => void) => {
+export const assinarRede = (avisar: () => void) => {
   window.addEventListener('online', avisar)
   window.addEventListener('offline', avisar)
   return () => {

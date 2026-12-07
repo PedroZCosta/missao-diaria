@@ -150,7 +150,7 @@ describe('migração para a versão 4 do IndexedDB', () => {
       const d = await carregarTudo(db)
       expect(d.config).toEqual(cfgAna())
       expect(d.ultimoExport).toBe('2026-12-01T12:00:00.000Z')
-      expect(d.falar).toEqual({ estado: 'ativa', final: '7Qx1', testadaEm: '2026-12-03T12:00:00.000Z', avisoAceito: '2026-12-03T11:00:00.000Z' })
+      expect(d.falar).toEqual({ estado: 'ativa', final: '7Qx1', testadaEm: '2026-12-03T12:00:00.000Z', avisoAceito: '2026-12-03T11:00:00.000Z', perguntarAceito: null })
       expect(somaXp(d.xp_events)).toBe(45)
       db.close()
       // reabrir na versão nova não refaz a migração nem mexe em nada

@@ -123,7 +123,14 @@ export function abrirBanco(nome = 'missao-diaria'): Promise<Banco> {
 /** Estado da chave do Falar (RN65). */
 export type EstadoChave = 'ativa' | 'nao_testada' | 'recusada'
 /** O que as telas sabem do Falar: nunca a chave, só o estado e os 4 últimos caracteres para mostrar mascarada (RN66). */
-export interface ResumoFalar { estado: EstadoChave | 'sem_chave'; final: string; testadaEm: string | null; avisoAceito: string | null }
+export interface ResumoFalar {
+  estado: EstadoChave | 'sem_chave'
+  final: string
+  testadaEm: string | null
+  avisoAceito: string | null
+  /** Data do aceite do aviso do Perguntar neste aparelho, ou nulo (RN271). */
+  perguntarAceito: string | null
+}
 
 export interface Dados extends TabelasApp {
   ultimoExport: string | null
@@ -173,6 +180,7 @@ export async function carregarTudo(db: Banco): Promise<Dados> {
 const META_CHAVE = 'ia_chave_anthropic'
 const META_ESTADO = 'ia_estado'
 const META_AVISO = 'ia_aviso_aceito'
+const META_PERGUNTAR = 'ia_perguntar_aceito'
 const ESTADOS_CHAVE: readonly string[] = ['ativa', 'nao_testada', 'recusada']
 
 /** A chave é lida sob demanda, só na hora da chamada; não entra em `Dados` nem em estado de tela. */
@@ -181,9 +189,10 @@ export async function lerChaveIa(db: Banco): Promise<string | null> {
 }
 
 async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
-  const [chave, estado, aviso] = await Promise.all([db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO)])
+  const [chave, estado, aviso, perguntar] = await Promise.all([db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO), db.get('meta', META_PERGUNTAR)])
   const avisoAceito = aviso?.value ?? null
-  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito }
+  const perguntarAceito = perguntar?.value ?? null
+  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito, perguntarAceito }
   let lido: { estado?: unknown; testada_em?: unknown } = {}
   try {
     lido = JSON.parse(estado?.value ?? '{}')
@@ -192,7 +201,7 @@ async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
   if (!validarChave(chave.value).ok) lido = { estado: 'recusada' }
   return {
     estado: ESTADOS_CHAVE.includes(lido.estado as string) ? (lido.estado as EstadoChave) : 'nao_testada',
-    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito,
+    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito, perguntarAceito,
   }
 }
 
@@ -214,12 +223,18 @@ export async function marcarChaveIa(db: Banco, estado: EstadoChave): Promise<voi
   await tx.done
 }
 
-/** Apaga a chave e o estado dela; o aceite do aviso e todos os registros ficam (RN67). */
+/** Apaga a chave, o estado dela e o aceite do Perguntar (com chave nova, o aviso dele volta, RN271); o aceite do Falar e todos os registros ficam (RN67). */
 export async function apagarChaveIa(db: Banco): Promise<void> {
   const tx = db.transaction('meta', 'readwrite')
   await tx.store.delete(META_CHAVE)
   await tx.store.delete(META_ESTADO)
+  await tx.store.delete(META_PERGUNTAR)
   await tx.done
+}
+
+/** Aceite do aviso "O que vai para a IA" do Perguntar (RN271): só neste aparelho, fora de `configuracao`, das tabelas, do backup e da sincronização. */
+export async function aceitarPerguntar(db: Banco): Promise<void> {
+  await db.put('meta', { key: META_PERGUNTAR, value: agora() })
 }
 
 const agora = () => new Date().toISOString()

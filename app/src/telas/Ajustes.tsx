@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { AvisoPerguntar } from '../componentes/Conversar'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import { apagarChaveIa, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, salvarChaveIa } from '../dados/banco'
@@ -140,10 +141,10 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">{conta
-        ? `Seus dados ficam neste aparelho e na sua conta de sincronização.${dados.falar.estado === 'sem_chave' ? '' : ' Com o Falar ligado, a frase que você dita vai para a IA do Google.'}`
+        ? `Seus dados ficam neste aparelho e na sua conta de sincronização.${dados.falar.estado === 'sem_chave' ? '' : ` ${SAI_PARA_A_IA}`}`
         : dados.falar.estado === 'sem_chave'
           ? 'Seus dados ficam só neste aparelho.'
-          : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA do Google.'}</p></div></header>
+          : `Seus dados ficam neste aparelho. ${SAI_PARA_A_IA}`}</p></div></header>
 
       <div className="grade tres">
       <div className="coluna">
@@ -287,23 +288,29 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   )
 }
 
+/** Com a chave da IA guardada, o que sai do aparelho: a frase do Falar e, no Perguntar, a pergunta com o resumo do assunto. */
+const SAI_PARA_A_IA = 'Com a chave da IA guardada, vão para a IA do Google a frase que você dita no Falar e, quando você usa o Perguntar, a pergunta com um resumo dos dados do assunto.'
+
 /** Linha dos eventos no diálogo de restauração: só o backup v5 os traz; os mais antigos não mexem neles (RN227). */
 const eventosDoBackup = (b: Extract<ResultadoBackup, { ok: true }>) =>
   (b.backup.schema_version >= 5 ? `Eventos da agenda: ${b.contagem.events ?? 0}` : 'Eventos da agenda: não fazem parte deste backup e ficam como estão.')
 
-/** Texto do aviso "O que sai do aparelho" (RN72), o mesmo na primeira vez e na consulta em Ajustes. */
+/** Texto do aviso "O que sai do aparelho" (RN72), o mesmo na primeira vez e na consulta em Ajustes. O trecho do Perguntar é o do aviso dele (RN287). */
 function OQueSai() {
   return (
     <>
-      <p style={{ marginTop: 8 }}>Para entender a frase, o app envia para a IA do Google (Gemini), pela internet:</p>
+      <h4 className="saih">Falar</h4>
+      <p>Para entender a frase, o app envia para a IA do Google (Gemini), pela internet:</p>
       <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
         <li>a frase que você ditar ou digitar (ela pode ter seu peso, sono e gastos de hoje);</li>
         <li>a data de hoje e os nomes das categorias, das áreas e das metas de hoje.</li>
       </ul>
-      <p>Não envia: seu histórico, pesos anteriores, orçamento, renda, metas de poupança nem o backup.</p>
+      <p>No Falar, não envia: seu histórico, pesos anteriores, orçamento, renda, metas de poupança nem o backup.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a frase e a resposta para melhorar os produtos dele.</b> Revisores humanos podem ler esse conteúdo, sem ligação com sua conta nem com a chave. O próprio Google pede para não enviar dado sensível ou pessoal no nível gratuito.</p>
       <p style={{ marginTop: 8 }}>Se isso incomoda, ative o faturamento no projeto da chave (no nível pago o Google diz que não usa o conteúdo para melhorar produtos) ou preencha à mão.</p>
       <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O nível gratuito tem limite de uso por minuto e por dia. Prefira uma chave só para este app, restrita à API do Gemini.</p>
+      <h4 className="saih">Perguntar</h4>
+      <AvisoPerguntar />
     </>
   )
 }
@@ -436,6 +443,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
             {formulario}
           </>
         )}
+        <p className="help">Perguntar usa esta mesma chave.</p>
         <button type="button" className="ghost" style={{ marginTop: 8, paddingLeft: 0 }} onClick={() => setDlg({ tipo: 'texto' })}>O que sai do aparelho</button>
       </section>
 
@@ -451,7 +459,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
         </div>
       </Dialogo>
       <Dialogo aberto={dlg?.tipo === 'remover'} aoFechar={() => setDlg(null)} titulo="Remover a chave?">
-        <p className="mut">O Falar será desligado. Seus registros não mudam.</p>
+        <p className="mut">O Falar e o Perguntar serão desligados. Seus registros não mudam.</p>
         <div className="acoes">
           <button type="button" className="btn2 danger" onClick={() => void remover()}>Remover chave</button>
           <button type="button" className="btn2" onClick={() => setDlg(null)}>Cancelar</button>

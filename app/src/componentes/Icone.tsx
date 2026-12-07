@@ -22,6 +22,7 @@ const CAMINHOS = {
   alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
   upload: '<path d="M12 15V3M7 8l5-5 5 5M4 20h16"/>',
+  chat: '<path d="M20 4H4a1 1 0 00-1 1v11a1 1 0 001 1h3v4l5-4h8a1 1 0 001-1V5a1 1 0 00-1-1z"/><path d="M8 9h8M8 12.5h5"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
   // estados da sincronização: a forma muda em cada um, não só a cor (RN173)
   nuvem_ok: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M9 13.4l2.2 2.2 4-4.2"/>',

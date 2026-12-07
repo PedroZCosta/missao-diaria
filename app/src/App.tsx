@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Conversar } from './componentes/Conversar'
 import { cronometro } from './componentes/cronometro-estado'
 import { MicHoje } from './componentes/Falar'
 import { Icone, type NomeIcone } from './componentes/Icone'
@@ -8,6 +9,7 @@ import type { Ctx, Tela } from './dados/contexto'
 import { sincronizar, type Deps, type Progresso, type ResultadoSync } from './dados/sync'
 import { META_SYNC } from './dados/sync-estado'
 import { configDoBuild, criarCliente } from './dados/sync-http'
+import type { Assunto } from './dominio/conversar'
 import { diaLogico, horaLocal } from './dominio/datas'
 import { checkinPendente } from './dominio/sugestoes'
 import { Agenda } from './telas/Agenda'
@@ -26,6 +28,9 @@ const ABAS: { tela: Tela; nome: string; icone: NomeIcone }[] = [
   { tela: 'gastos', nome: 'Bolso', icone: 'wallet' },
   { tela: 'ajustes', nome: 'Ajustes', icone: 'gear' },
 ]
+
+/** Assunto em que o Perguntar abre a partir de cada aba (RN267). Nos check-ins o botão não existe. */
+const ASSUNTO_DA_TELA: Partial<Record<Tela, Assunto>> = { hoje: 'hoje', semana: 'semana', agenda: 'agenda', gastos: 'bolso', ajustes: 'hoje' }
 
 const ERRO_FIXOS = 'Não consegui lançar os fixos do mês. Tento de novo na próxima abertura.'
 
@@ -49,6 +54,9 @@ export default function App() {
   const [agora, setAgora] = useState(() => new Date())
   const [persistente, setPersistente] = useState<boolean | null>(null)
   const [aviso, setAviso] = useState<Aviso | null>(null)
+  // folha "Perguntar": o assunto em que abriu, ou nulo com ela fechada. A conversa vive só dentro da folha (RN285).
+  const [perguntando, setPerguntando] = useState<Assunto | null>(null)
+  const fecharPerguntar = useCallback(() => setPerguntando(null), [])
   const timer = useRef<number>(0)
   const telaRef = useRef<HTMLDivElement>(null)
   const diaDosFixos = useRef('') // último dia lógico em que os fixos do mês foram conferidos
@@ -220,6 +228,7 @@ export default function App() {
     sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
   }
   const checkin = tela === 'manha' || tela === 'noite'
+  const abrirPerguntar = () => setPerguntando(ASSUNTO_DA_TELA[tela] ?? 'hoje')
   // M1: a ação mais frequente fica fixa acima da navegação, sem rolar
   const pendente = tela === 'hoje'
     ? checkinPendente(dados.checkins.some((c) => c.id === `${hoje}:morning`), dados.checkins.some((c) => c.id === `${hoje}:night`), horaLocal(agora))
@@ -251,6 +260,10 @@ export default function App() {
       </div>
       <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu}>
         {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
+        {/* celular: o botão fica no fim do cabeçalho de cada aba e rola junto com ele (RN266); no computador ele é um item do menu */}
+        {!checkin && (
+          <div className="pergtopo"><button type="button" className="pergbtn" aria-label="Perguntar" onClick={abrirPerguntar}><Icone nome="chat" /></button></div>
+        )}
         {corpo}
       </main>
       {pendente && (
@@ -269,8 +282,10 @@ export default function App() {
               <span className="ni"><Icone nome={a.icone} /></span>{a.nome}
             </button>
           ))}
+          <button type="button" className="navperg" onClick={abrirPerguntar}><span className="ni"><Icone nome="chat" /></span>Perguntar</button>
         </nav>
       )}
+      {!checkin && <Conversar ctx={ctx} assunto={perguntando} aoFechar={fecharPerguntar} />}
     </div>
   )
 }
