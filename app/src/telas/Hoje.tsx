@@ -1,12 +1,13 @@
+import { useState } from 'react'
 import { Agua } from '../componentes/Agua'
-import { Anel } from '../componentes/Anel'
 import { Icone } from '../componentes/Icone'
 import { alternarFolga, alternarMeta, salvarAgua } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, primeiroDiaComDados, sequenciaDe, xpDoDia } from '../dados/derivados'
+import { exportarBackup } from '../dados/exportar'
 import { backupAtrasado } from '../dominio/backup'
 import { CONFIG } from '../dominio/config'
-import { dataLonga, ehFimDeSemana, horaLocal, minutosDoDiaLogico } from '../dominio/datas'
+import { dataLonga, horaLocal, minutosDoDiaLogico } from '../dominio/datas'
 import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
 import { ehFolga } from '../dominio/sequencia'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
@@ -18,8 +19,8 @@ const cor = (a: string) => (a === 'comunidade' ? 'var(--comunidade)' : AREAS[a a
 
 export function Hoje({ ctx }: { ctx: Ctx }) {
   const { dados, hoje, agora, db } = ctx
+  const [diaTodo, setDiaTodo] = useState(false)
   const metas = metasDoDia(dados, hoje)
-  const feitas = metas.filter((g) => g.done).length
   const xp = xpDoDia(dados, hoje)
   const seq = sequenciaDe(dados, hoje)
   const hora = horaLocal(agora)
@@ -34,6 +35,18 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   const periodo = dados.config.agenda.periodo
   const agoraMin = minutosDoDiaLogico(agora) + CONFIG.rolloverHour * 60
   const atrasado = backupAtrasado(dados.ultimoExport, primeiroDiaComDados(dados), hoje)
+  const [exportando, setExportando] = useState(false)
+
+  // M10: só o bloco atual e os 2 seguintes, salvo se pedir o dia todo
+  const blocos = (agenda ?? []).map((a) => {
+    const ini = minutos(a.inicio)
+    const fim = a.fim ? minutos(a.fim) : ini + 30
+    const passou = fim <= agoraMin
+    return { ...a, passou, agora: !passou && ini <= agoraMin }
+  })
+  const primeiro = blocos.findIndex((b) => !b.passou)
+  const concluida = blocos.length > 0 && primeiro < 0
+  const visiveis = diaTodo ? blocos : concluida ? [] : blocos.slice(primeiro, primeiro + 3)
 
   async function mudarAgua(novo: EstadoAgua) {
     const jaTinha = dados.water_logs.find((w) => w.day === hoje)?.xp_granted ?? false
@@ -50,87 +63,96 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
     await ctx.recarregar()
     if (!folgaDeclarada) ctx.avisar('Sem problema, dia de folga conta.')
   }
+  async function exportar() {
+    if (exportando) return
+    setExportando(true)
+    try {
+      await exportarBackup(ctx)
+    } catch {
+      ctx.avisar('Não consegui exportar. Tente de novo.', 'erro')
+    } finally {
+      setExportando(false)
+    }
+  }
 
   return (
     <>
       <header className="top">
         <div className="sp">
           <h1>{dados.config.nome ? `${saudacao}, ${dados.config.nome}` : saudacao}</h1>
-          <p className="sub">{dataLonga(hoje)} · {ehFimDeSemana(hoje) ? 'fim de semana' : 'dia útil'}</p>
+          <p className="sub">{dataLonga(hoje)}</p>
+          <div className="xpdia">
+            <span><b className="num">{xp}</b> de <span className="num">{CONFIG.dayRingTarget}</span> XP hoje</span>
+            <div className="bar fina" aria-hidden="true"><i style={{ width: `${Math.min(100, (xp / CONFIG.dayRingTarget) * 100)}%` }} /></div>
+          </div>
         </div>
-        <span className="pill fire" aria-label={`Sequência de ${seq.atual} dias`}><Icone nome="flame" /><span className="num">{seq.atual}</span> {seq.atual === 1 ? 'dia' : 'dias'}</span>
+        <span className="pill fire"><Icone nome="flame" /><span className="sr">Sequência:</span><span className="num">{seq.atual}</span> {seq.atual === 1 ? 'dia' : 'dias'}</span>
       </header>
 
       {atrasado && (
         <div className="banner" role="status">
           <Icone nome="alert" />
           <span className="sp">Faz mais de {CONFIG.backupWarnDays} dias sem backup. Seus dados ficam só neste aparelho.</span>
-          <button type="button" className="ghost" onClick={() => ctx.irPara('ajustes')}>Exportar</button>
+          <button type="button" className="ghost" disabled={exportando} onClick={exportar}>Exportar</button>
         </div>
       )}
 
-      <section className="card hero" aria-label="XP do dia">
-        <Anel valor={xp} max={CONFIG.dayRingTarget} />
-        <div className="sp">
-          <b style={{ fontSize: 18 }}>{xp >= CONFIG.dayRingTarget ? 'Dia completo' : xp === 0 ? 'Bora começar o dia' : `Faltam ${CONFIG.dayRingTarget - xp} XP`}</b>
-          <p className="sub">{metas.length ? `${feitas} de ${metas.length} metas cumpridas` : 'Nenhuma meta definida'}</p>
-          <div className="bar" style={{ marginTop: 12 }}><i style={{ width: `${metas.length ? (feitas / metas.length) * 100 : 0}%` }} /></div>
-        </div>
-      </section>
-
-      <h2>Hidratação</h2>
+      <h2>Água</h2>
       <Agua estado={aguaDe(dados, hoje)} aoMudar={mudarAgua} />
 
       <h2>Metas de hoje</h2>
       {metas.length ? metas.map((g) => (
         <button key={g.id} type="button" className="goal" role="checkbox" aria-checked={g.done} onClick={() => marcar(g.id)} style={{ ['--c' as string]: AREAS[g.area_slug].cor }}>
           <span className="box"><Icone nome="check" /></span>
-          <span className="gt">{g.title}<br /><small className="mut" style={{ fontSize: 12 }}>{nomeArea[g.area_slug]}</small></span>
+          <span className="gt"><span>{g.title}</span><small>{nomeArea[g.area_slug]}</small></span>
           <span className="xp">+{CONFIG.xp.goalDone} XP</span>
         </button>
       )) : (
         <div className="empty">
+          <Icone nome="sun" />
           <b>Sem metas para hoje</b>Faça o check-in da manhã e escolha 3 metas em menos de 1 minuto.<br />
           <button type="button" className="ghost" onClick={() => ctx.irPara('manha')}>Escolher metas</button>
         </div>
       )}
 
       <h2>Agenda de hoje</h2>
-      {agenda ? agenda.map((a) => {
-        const ini = minutos(a.inicio)
-        const fim = a.fim ? minutos(a.fim) : ini + 30
-        const passou = fim <= agoraMin
-        const agoraAqui = !passou && ini <= agoraMin
-        return (
-          <div key={a.inicio + a.titulo} className={`ag ${passou ? 'past' : agoraAqui ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
-            <b>{a.inicio}</b>
-            <span className="sp">{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
-            {passou ? <span className="st"><Icone nome="check" />Passou</span> : agoraAqui ? <span className="st">Agora</span> : null}
-          </div>
-        )
-      }) : agendaEstaVazia(dados.config.agenda) ? (
+      {agenda ? (
+        <>
+          {concluida && !diaTodo && <p className="mut" style={{ padding: '4px 0' }}>Agenda de hoje concluída.</p>}
+          {visiveis.map((a) => (
+            <div key={a.inicio + a.titulo} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
+              <b>{a.inicio}</b>
+              <span className="sp">{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
+              {a.passou ? <span className="st"><Icone nome="check" />Passou</span> : a.agora ? <span className="st">Agora</span> : null}
+            </div>
+          ))}
+          {visiveis.length < blocos.length || diaTodo ? (
+            <button type="button" className="ghost" aria-expanded={diaTodo} onClick={() => setDiaTodo(!diaTodo)}>{diaTodo ? 'Mostrar só os próximos' : 'Ver o dia todo'}</button>
+          ) : null}
+        </>
+      ) : agendaEstaVazia(dados.config.agenda) ? (
         <div className="empty">
+          <Icone nome="week" />
           <b>Importe sua agenda em Ajustes</b>Carregue um arquivo de configuração para ver seus blocos do dia aqui.<br />
           <button type="button" className="ghost" onClick={() => ctx.irPara('ajustes')}>Abrir Ajustes</button>
         </div>
       ) : (
-        <div className="empty"><b>Sem agenda hoje</b>{periodo ? `Sua agenda vai de ${dataCurta(periodo.inicio)} a ${dataCurta(periodo.fim)}.` : 'Não há blocos para este dia.'}</div>
+        <div className="empty"><Icone nome="week" /><b>Sem agenda hoje</b>{periodo ? `Sua agenda vai de ${dataCurta(periodo.inicio)} a ${dataCurta(periodo.fim)}.` : 'Não há blocos para este dia.'}</div>
       )}
 
       <h2>Check-ins</h2>
       <div className="short">
-        <button type="button" className={`sc ${manha ? 'done' : hora < 12 ? 'main' : ''}`} onClick={() => ctx.irPara('manha')}>
+        <button type="button" className={`sc ${manha ? 'done' : ''}`} onClick={() => ctx.irPara('manha')}>
           <Icone nome="sun" /><b>Manhã</b><small>Peso, sono, energia e metas</small>
-          <span className="tag">{manha ? `Feito às ${horaDe(manha.updated_at)}` : 'Fazer agora · ~40 s'}</span>
+          <span className="tag">{manha ? <><Icone nome="check" />Feito às {horaDe(manha.updated_at)}</> : 'Fazer agora'}</span>
         </button>
-        <button type="button" className={`sc ${noite ? 'done' : hora >= 18 ? 'main' : ''}`} onClick={() => ctx.irPara('noite')}>
+        <button type="button" className={`sc ${noite ? 'done' : ''}`} onClick={() => ctx.irPara('noite')}>
           <Icone nome="moon" /><b>Noite</b><small>Metas, treino, dieta e gastos</small>
-          <span className="tag">{noite ? `Feito às ${horaDe(noite.updated_at)}` : 'Fazer · ~50 s'}</span>
+          <span className="tag">{noite ? <><Icone nome="check" />Feito às {horaDe(noite.updated_at)}</> : 'Fazer agora'}</span>
         </button>
       </div>
       <button type="button" className="chip" style={{ marginTop: 12 }} aria-pressed={folga} disabled={folga && !folgaDeclarada} onClick={folgar}>
-        {folga ? <Icone nome="check" /> : null}
-        {folgaDeclarada ? 'Hoje é folga (toque para desfazer)' : folga ? 'Domingo é folga padrão' : 'Declarar folga hoje'}
+        {folgaDeclarada ? 'Hoje é folga' : folga ? 'Domingo é folga padrão' : 'Declarar folga hoje'}
       </button>
       <p className="help">Folga não quebra nem soma sequência.</p>
     </>

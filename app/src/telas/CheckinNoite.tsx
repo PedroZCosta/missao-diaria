@@ -7,15 +7,16 @@ import { salvarNoite } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, xpDoDia } from '../dados/derivados'
 import { ehFixo } from '../dominio/bolso'
-import { CATEGORIAS_GASTO, CONFIG } from '../dominio/config'
+import { CONFIG } from '../dominio/config'
 import { lerReais, reais } from '../dominio/dinheiro'
+import { categoriaProvavel, categoriasPorFrequencia, gastosRepetidos } from '../dominio/sugestoes'
 import { AREAS, type WorkoutStatus } from '../dominio/tipos'
 
 interface Gasto { category: string; amount_cents: number }
 
 const TREINO: { v: WorkoutStatus; nome: string; nota: string }[] = [
   { v: 'done', nome: 'Treinei', nota: `+${CONFIG.xp.workout} XP` },
-  { v: 'rest', nome: 'Folga', nota: 'Descanso conta' },
+  { v: 'rest', nome: 'Descanso', nota: 'Faz parte do treino' },
   { v: 'skipped', nome: 'Pulei', nota: 'Sem problema' },
 ]
 const DIETA: { v: 1 | 2 | 3; nome: string; nota: string }[] = [
@@ -37,13 +38,17 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
   const [agua, setAgua] = useState(() => aguaDe(dados, hoje)) // já vem com o total do painel (RN29)
   const [gastos, setGastos] = useState<Gasto[]>(() =>
     dados.expenses.filter((e) => e.checkin_id === `${hoje}:night`).map((e) => ({ category: e.category, amount_cents: e.amount_cents })))
-  const [cat, setCat] = useState<string>('Mercado')
+  // M3: categoria e valores derivados dos gastos dos últimos 30 dias (nada novo é gravado)
+  const [ordem] = useState(() => categoriasPorFrequencia(dados.expenses, hoje))
+  const [repetidos] = useState(() => gastosRepetidos(dados.expenses, hoje))
+  const [cat, setCat] = useState(() => categoriaProvavel(dados.expenses, hoje))
+  const [todasCats, setTodasCats] = useState(false)
   const [outro, setOutro] = useState('')
   const [erroValor, setErroValor] = useState('')
   const [salvando, setSalvando] = useState(false)
 
-  function addValor(cents: number) {
-    setGastos((g) => [...g, { category: cat, amount_cents: cents }])
+  function addValor(cents: number, category = cat) {
+    setGastos((g) => [...g, { category, amount_cents: cents }])
   }
   function addOutro() {
     const r = lerReais(outro)
@@ -83,8 +88,8 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <div className="chead">
-        <button type="button" className="back" onClick={() => ctx.irPara('hoje')} aria-label="Voltar ao painel"><Icone nome="back" /></button>
-        <div className="sp"><h1 ref={titulo} tabIndex={-1} style={{ fontSize: 22 }}>Check-in da noite</h1></div>
+        <button type="button" className="back" onClick={() => ctx.irPara('hoje')} aria-label="Voltar para Hoje"><Icone nome="back" /></button>
+        <div className="sp"><h1 ref={titulo} tabIndex={-1} className="t2">Check-in da noite</h1></div>
         <Cronometro />
       </div>
 
@@ -94,7 +99,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
           <button key={g.id} type="button" className="goal" role="checkbox" aria-checked={feitas[g.id] ?? false}
             onClick={() => setFeitas({ ...feitas, [g.id]: !feitas[g.id] })} style={{ ['--c' as string]: AREAS[g.area_slug].cor }}>
             <span className="box"><Icone nome="check" /></span>
-            <span className="gt">{g.title}<br /><small className="mut" style={{ fontSize: 12 }}>{dados.config.areas[g.area_slug]}</small></span>
+            <span className="gt"><span>{g.title}</span><small>{dados.config.areas[g.area_slug]}</small></span>
             <span className="xp">+{CONFIG.xp.goalDone} XP</span>
           </button>
         )) : <div className="empty"><b>Nenhuma meta hoje</b>Sem problema, siga para o treino.</div>}
@@ -119,25 +124,40 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
       </div>
 
       <div className="field">
-        <span className="lb">Água do dia <span className="mut" style={{ fontWeight: 400 }}>(já preenchida, edite se precisar)</span></span>
-        <Agua estado={agua} aoMudar={setAgua} />
+        <Agua estado={agua} aoMudar={setAgua} compacto />
       </div>
 
       <div className="field">
         <span className="lb">Gastos do dia</span>
+        {repetidos.length > 0 ? (
+          <>
+            <p className="help" style={{ marginTop: 0, marginBottom: 8 }} id="rep-rot">Repetidos: um toque lança</p>
+            <div className="chips num" role="group" aria-labelledby="rep-rot" style={{ marginBottom: 12 }}>
+              {repetidos.map((r) => (
+                <button key={`${r.category}|${r.amount_cents}`} type="button" className="chip" onClick={() => addValor(r.amount_cents, r.category)}>
+                  <Icone nome="plus" />{r.category} {reais(r.amount_cents)}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
         <div className="chips" role="group" aria-label="Categoria do gasto">
-          {CATEGORIAS_GASTO.map((c) => (
-            <button key={c} type="button" className="chip cat" style={{ ['--c' as string]: 'var(--ac)' }} aria-pressed={cat === c} onClick={() => setCat(c)}>{c}</button>
+          {(todasCats ? ordem : ordem.slice(0, 5)).map((c) => (
+            <button key={c} type="button" className="chip" aria-pressed={cat === c} onPointerDown={(e) => e.preventDefault()} onClick={() => setCat(c)}>{c}</button>
           ))}
+          {!todasCats && <button type="button" className="chip" aria-expanded={false} onClick={() => setTodasCats(true)}>Mais categorias</button>}
         </div>
-        <p className="help" style={{ marginTop: 12 }}>Toque um valor para lançar em <b>{cat}</b>:</p>
-        <div className="chips" style={{ marginTop: 8 }}>
-          {[10, 20, 50, 100].map((v) => <button key={v} type="button" className="chip" onClick={() => addValor(v * 100)}>+ {reais(v * 100)}</button>)}
-        </div>
-        <div className="gin" style={{ marginTop: 12 }}>
-          <input inputMode="decimal" placeholder="Outro valor (R$)" aria-label="Outro valor em reais" value={outro} aria-invalid={erroValor ? true : undefined}
+        {repetidos.length === 0 && (
+          <div className="chips num" style={{ marginTop: 8 }}>
+            {[10, 20, 50, 100].map((v) => <button key={v} type="button" className="chip" aria-label={`Lançar ${reais(v * 100)} em ${cat}`} onClick={() => addValor(v * 100)}>+ {reais(v * 100)}</button>)}
+          </div>
+        )}
+        <p className="help" style={{ marginTop: 12 }}>Escolha a categoria e digite o valor.</p>
+        <div className="gin" style={{ marginTop: 8 }}>
+          <input inputMode="decimal" enterKeyHint="done" placeholder={`Valor em ${cat} (R$)`} aria-label={`Valor em reais, categoria ${cat}`} value={outro} aria-invalid={erroValor ? true : undefined}
             onChange={(e) => { setOutro(e.target.value); setErroValor('') }} onKeyDown={(e) => e.key === 'Enter' && addOutro()} />
-          <button type="button" className="chip" style={{ background: 'var(--s3)' }} onClick={addOutro}>Adicionar</button>
+          {/* não rouba o foco: o teclado continua aberto para o próximo valor */}
+          <button type="button" className="chip" style={{ background: 'var(--s3)' }} onPointerDown={(e) => e.preventDefault()} onClick={addOutro}>Adicionar</button>
         </div>
         {erroValor && <p className="err" role="alert">{erroValor}</p>}
         {gastos.length ? (
@@ -145,7 +165,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
             {gastos.map((g, i) => (
               <div key={i} className="exp">
                 <span className="sp">{g.category}</span><b className="num">{reais(g.amount_cents)}</b>
-                <button type="button" className="tr" style={{ width: 44, height: 44, color: 'var(--mu)' }} aria-label={`Remover gasto de ${reais(g.amount_cents)} em ${g.category}`}
+                <button type="button" className="ghost" style={{ color: 'var(--mu2)' }} aria-label={`Remover gasto de ${reais(g.amount_cents)} em ${g.category}`}
                   onClick={() => setGastos(gastos.filter((_, j) => j !== i))}><Icone nome="x" /></button>
               </div>
             ))}
@@ -155,7 +175,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
         {fixosDoMes > 0 && <p className="help">Fixos já lançados este mês: <b className="num">{reais(fixosDoMes)}</b></p>}
       </div>
 
-      <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}><Icone nome="check" />Salvar check-in da noite</button></div>
+      <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}>{salvando ? <><span className="gira" />Salvando...</> : <><Icone nome="check" />Salvar check-in da noite</>}</button></div>
     </>
   )
 }

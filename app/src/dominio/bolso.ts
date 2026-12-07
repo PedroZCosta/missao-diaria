@@ -316,3 +316,12 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
     totalEstimado, morandoSozinho: totalEstimado + moradiaInativa,
   }
 }
+
+/**
+ * Sobra prevista no fim do mês (M5): o que já passou do plano conta pelo real, o resto pelo planejado.
+ * renda − soma por categoria de max(planejado, real) − max(aportes planejados, aportes do mês).
+ */
+export function sobraPrevista(r: ResumoBolso): number {
+  const gastos = CHAVES.reduce((s, k) => s + Math.max(r.planejadoPorChave[k], r.realPorChave[k]), 0)
+  return r.renda - gastos - Math.max(r.aportesPlanejados, r.aportesNoMes)
+}
