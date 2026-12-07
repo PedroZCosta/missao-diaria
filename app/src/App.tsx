@@ -9,6 +9,7 @@ import { META_SYNC } from './dados/sync-estado'
 import { configDoBuild, criarCliente } from './dados/sync-http'
 import { diaLogico, horaLocal } from './dominio/datas'
 import { checkinPendente } from './dominio/sugestoes'
+import { Agenda } from './telas/Agenda'
 import { Ajustes } from './telas/Ajustes'
 import { Bolso } from './telas/Bolso'
 import { CheckinManha } from './telas/CheckinManha'
@@ -20,6 +21,7 @@ import { avisoDeConflito, avisoDeRestauracao, MENSAGEM_CONTA_APAGADA } from './t
 const ABAS: { tela: Tela; nome: string; icone: NomeIcone }[] = [
   { tela: 'hoje', nome: 'Hoje', icone: 'home' },
   { tela: 'semana', nome: 'Semana', icone: 'week' },
+  { tela: 'agenda', nome: 'Agenda', icone: 'calendar' },
   { tela: 'gastos', nome: 'Bolso', icone: 'wallet' },
   { tela: 'ajustes', nome: 'Ajustes', icone: 'gear' },
 ]
@@ -56,6 +58,8 @@ export default function App() {
     timer.current = window.setTimeout(() => setAviso(null), a.acao ? 8000 : 4200)
   }, [])
   const avisar = useCallback((texto: string, tipo: 'ok' | 'erro' = 'ok') => mostrar({ texto, tipo }), [mostrar])
+  const avisarComAcao = useCallback((texto: string, rotulo: string, aoTocar: () => void) =>
+    mostrar({ texto, tipo: 'ok', acao: { rotulo, aoTocar: () => { setAviso(null); aoTocar() } } }), [mostrar])
 
   useEffect(() => {
     abrirBanco().then(async (b) => {
@@ -203,7 +207,7 @@ export default function App() {
   }
 
   const ctx: Ctx = {
-    db, dados, hoje, agora, persistente, recarregar, avisar, irPara,
+    db, dados, hoje, agora, persistente, recarregar, avisar, avisarComAcao, irPara,
     sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
   }
   const checkin = tela === 'manha' || tela === 'noite'
@@ -215,7 +219,7 @@ export default function App() {
   const selos = aviso?.texto.match(/\+\d+ XP/g) ?? []
   const textoSemXp = aviso ? aviso.texto.replace(/\.?\s*\+\d+ XP/g, '') : ''
   const corpo = {
-    hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
+    hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, agenda: <Agenda ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
     manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />,
   }[tela]
   // um campo mexido no check-in: a partir daí, o que chegar de outro aparelho não troca o que está na tela (RN137)

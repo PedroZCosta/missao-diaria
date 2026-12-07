@@ -24,6 +24,7 @@ function OQueSaiSync() {
       <p style={{ marginTop: 8 }}>Vai para o servidor:</p>
       <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
         <li>todos os seus registros, de todos os dias: peso, sono, energia, treino, dieta, água, metas e gastos;</li>
+        <li>seus eventos da agenda: título, horário, área e nota;</li>
         <li>sua configuração: nome, agenda, orçamento, renda e metas de poupança;</li>
         <li>seu e-mail, usado só para entrar.</li>
       </ul>

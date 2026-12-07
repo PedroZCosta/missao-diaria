@@ -12,7 +12,7 @@ import { estadoDoIndicador, type Conteudo, type EstadoIndicador, type TipoErroSy
 
 export const ROTULOS: Record<string, string> = {
   checkins: 'check-ins', goals: 'metas do dia', weights: 'pesos', expenses: 'gastos', water_logs: 'registros de água', xp_events: 'eventos de XP', rest_days: 'folgas',
-  savings_deposits: 'valores guardados em metas', fixed_removals: 'fixos removidos do mês',
+  savings_deposits: 'valores guardados em metas', fixed_removals: 'fixos removidos do mês', events: 'eventos da agenda',
 }
 export const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: CONFIG.timezone })
 export const milhar = (n: number) => n.toLocaleString('pt-BR')
@@ -90,7 +90,7 @@ export function rotuloDaVersao(v: VersaoSubstituida): string {
   const de = v.dia ? ` de ${v.dia.length === 10 ? diaCurto(v.dia) : `${v.dia.slice(5, 7)}/${v.dia.slice(0, 4)}`}` : ''
   const nome: Record<string, string> = {
     checkins: v.id.endsWith(':night') ? 'Noite' : 'Manhã', goals: 'Meta', weights: 'Peso', expenses: 'Gasto', water_logs: 'Água', rest_days: 'Folga',
-    savings_deposits: 'Valor guardado', fixed_removals: 'Fixo removido', config: 'Configuração',
+    savings_deposits: 'Valor guardado', fixed_removals: 'Fixo removido', events: 'Evento', config: 'Configuração',
   }
   return `${nome[v.tabela] ?? 'Registro'}${de}`
 }
@@ -112,6 +112,8 @@ export function resumoDoConteudo(tabela: string, dados: Conteudo | null): string
   else if (tabela === 'savings_deposits') partes.push(reais(Number(dados.amount_cents)))
   else if (tabela === 'config') partes.push(typeof dados.nome === 'string' && dados.nome ? `nome ${dados.nome}` : 'sem nome')
   else if (tabela === 'rest_days') partes.push('folga marcada')
+  // evento: "título, dd/mm, HH:MM" e "repete" quando é série (RN229)
+  else if (tabela === 'events') partes.push(String(dados.title), typeof dados.day === 'string' ? diaCurto(dados.day) : '', String(dados.start ?? ''), Array.isArray(dados.weekdays) && dados.weekdays.length ? 'repete' : '')
   return partes.filter(Boolean).join(', ') || 'sem detalhes'
 }
 export const ladoDaVersao = (tabela: string, l: VersaoSubstituida['ficou']) =>

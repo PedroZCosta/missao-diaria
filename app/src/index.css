@@ -381,6 +381,92 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
 /* faixa com duas ações: o texto ocupa a linha de cima e os botões descem */
 .banner.duas{flex-wrap:wrap;row-gap:0}
 .banner.duas .sp{flex:1 1 70%}
+/* ---------- Agenda: visão de dia, folha de evento e importação ---------- */
+.h2lin{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp2)}
+.h2lin .ghost{margin-bottom:2px;font-size:14px;min-height:36px}
+.agtop{align-items:center;flex-wrap:wrap;row-gap:0}
+.agtop .ghost{flex:none}
+.agseta{width:32px;min-height:44px;border-radius:var(--r-sm);display:grid;place-items:center;color:var(--mu);flex:none}
+.agseta .ico{width:20px;height:20px}
+.agseta.prox .ico{transform:rotate(180deg)}
+.agseta:active{background:var(--s2)}
+/* faixa da semana: sete dias e as duas setas; sai 8 px para cada lado para os dias terem 44 px de toque */
+.agsem{display:grid;grid-template-columns:32px repeat(7,minmax(0,1fr)) 32px;align-items:center;margin:0 -8px var(--sp4)}
+.agdia{min-height:60px;border-radius:var(--r-sm);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--mu);transition:background var(--dur-ui)}
+.agdia small{font-size:11px;font-weight:650}
+.agdia b{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;color:var(--tx)}
+.agdia i{width:5px;height:5px;border-radius:50%;background:transparent}
+.agdia i.on{background:var(--mu2)}
+.agdia[aria-current=date] b{box-shadow:inset 0 0 0 1.5px var(--ac);color:var(--ac)}
+.agdia[aria-pressed=true] b{background:var(--ac);color:var(--ac-tx);box-shadow:none}
+.agdia[aria-pressed=true] i.on{background:var(--ac)}
+.agdia:active{background:var(--s2)}
+.aglista{padding-bottom:72px}
+.agb{width:100%;text-align:left;background:var(--s1);border:1px solid var(--line);margin-bottom:6px;min-height:52px;transition:transform var(--dur-tap)}
+.agb:active{transform:scale(.99)}
+.agb.now{border-color:color-mix(in srgb,var(--c) 45%,var(--line))}
+.agb .sp{font-weight:600;overflow-wrap:anywhere}
+.agb b.ontem{font-size:11px;line-height:1.15;color:var(--mu);font-family:var(--font);white-space:normal;max-width:52px}
+.agb .rep{width:14px;height:14px;color:var(--mu2)}
+.agfab{position:absolute;right:var(--sp4);bottom:calc(var(--nav-h) + 26px + var(--sab));width:56px;height:56px;border-radius:50%;background:var(--ac);color:var(--ac-tx);display:grid;place-items:center;box-shadow:0 8px 24px color-mix(in srgb,var(--ac) 30%,transparent),0 2px 6px #0008;z-index:16;transition:transform var(--dur-tap),background var(--dur-tap)}
+.agfab .ico{width:26px;height:26px;stroke-width:2.6}
+.agfab:active{transform:scale(.94);background:var(--ac-press)}
+.agvazia{padding:var(--sp6) var(--sp4)}
+.agvaziabot{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
+/* folha de evento */
+.agform{display:block}
+.agcampo{display:block;margin-top:var(--sp4)}
+.agform>.agcampo:first-child{margin-top:var(--sp2)}
+.agcampo .lb,.agfim .lb{display:block;font-size:var(--t-sm);font-weight:650;color:var(--mu);margin-bottom:6px}
+.agduo{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp3)}
+.agduo .agcampo{margin-top:var(--sp4)}
+.agduo.fim{grid-template-columns:1fr 104px;align-items:end}
+.agduo.fim .chips{gap:6px;flex-wrap:nowrap}
+/* os quatro atalhos e o fim cabem numa linha em 390 px: sem a marca de escolhido, que aqui é só a cor */
+.agduo.fim .chip{padding:0 10px;white-space:nowrap}
+.agduo.fim .chip::before{content:none}
+.agfim .lb{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.agfim{position:relative}
+.agfim::before{content:"até";position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--mu2);pointer-events:none}
+.agfim .fld{padding-left:38px;padding-right:8px}
+/* o campo é estreito: sem o ícone do relógio, a hora cabe inteira */
+.agfim .fld::-webkit-calendar-picker-indicator{display:none}
+.fld[type=date],.fld[type=time]{appearance:none;-webkit-appearance:none;display:block;color-scheme:dark}
+.fld:focus{border-color:var(--ac);outline:none}
+textarea.fld{height:auto;min-height:88px;padding:10px var(--sp3);resize:vertical;font:inherit;color:inherit;line-height:1.4}
+.achip{padding:0 14px 0 12px}
+.achip[aria-checked=true]{background:color-mix(in srgb,var(--c) 18%,var(--s1));border-color:var(--c)}
+.achip[aria-checked=true]::before{display:none}
+.agdias{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:var(--sp3)}
+.agletra{min-height:44px;border-radius:var(--r-sm);background:var(--s2);border:1.5px solid var(--line-strong);font-weight:750;transition:background var(--dur-ui),border-color var(--dur-ui)}
+.agletra[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:var(--ac-tx)}
+.agate{display:flex;align-items:flex-end;gap:var(--sp2)}
+.agate .agcampo{flex:1;max-width:220px}
+.agmais{display:inline-flex;align-items:center;gap:6px;padding-left:0}
+.agmais .ico{width:18px;height:18px}
+/* barra de salvar presa ao pé da folha: o "Salvar" fica à vista sem rolar, mesmo com o teclado aberto */
+.agbarra{position:sticky;bottom:calc(-20px - var(--sab));display:grid;grid-template-columns:1fr 2fr;gap:var(--sp2);margin:var(--sp4) -20px calc(-20px - var(--sab));padding:12px 20px calc(16px + var(--sab));background:var(--s1);border-top:1px solid var(--line);z-index:2}
+.agbarra .err{grid-column:1/-1;margin-top:0}
+.agbarra .btn2,.agbarra .cta{min-height:52px}
+/* detalhe */
+.agquando{font-size:var(--t-lead);font-weight:650;margin-top:2px}
+.aglinha{display:flex;align-items:center;gap:var(--sp2);margin-top:var(--sp2);font-size:15px}
+.aglinha .ico{width:16px;height:16px;flex:none}
+.agtexto{margin-top:var(--sp3);padding:var(--sp3);background:var(--s2);border-radius:var(--r-sm);font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* importação */
+.agimp{list-style:none;padding:0;margin:var(--sp2) 0 0}
+.agimp>li{padding:var(--sp3) 0;border-bottom:1px solid var(--line)}
+.agimp>li:last-child{border-bottom:0}
+.agimplin{display:flex;align-items:center;gap:var(--sp3)}
+.agimplin .sp{font-size:15px;overflow-wrap:anywhere}
+.agimplin .sp .num{color:var(--mu)}
+.agimplin select{width:150px;flex:none;height:44px}
+.agfora{border-top:0;margin-top:2px}
+.agfora summary{font-size:14px}
+.agfora ul{padding:0 0 var(--sp2) 18px;color:var(--mu);font-size:14px}
+.agmarca{display:flex;align-items:center;gap:var(--sp3);min-height:44px;margin-top:var(--sp2);font-size:15px}
+.agmarca input{width:22px;height:22px;accent-color:var(--ac);flex:none}
+.agimp .err{margin-top:0}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* Só no computador: ficam fora da tela no celular */
 .so-pc,.marca{display:none}
@@ -426,6 +512,35 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
   dialog::before{display:none}
   dialog[open]{animation-name:surge}
   @keyframes surge{from{transform:scale(.97);opacity:0}to{transform:none;opacity:1}}
+  /* Agenda no computador: grade semanal que ocupa a altura da tela e rola por dentro */
+  .agpc{display:flex;flex-direction:column;height:100%;min-height:0}
+  .agpc .agtop{flex:none;gap:var(--sp2)}
+  .agpc .agseta{width:44px;background:var(--s2);border:1px solid var(--line-strong)}
+  .agpc .agvazia{max-width:560px;width:100%;margin:var(--sp6) auto 0}
+  .agvaziabot{grid-template-columns:1fr 1fr}
+  .wk{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;box-shadow:var(--e1)}
+  .wkrol{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--s3) transparent}
+  .wkhd,.wkgr{display:grid;grid-template-columns:60px repeat(7,minmax(0,1fr))}
+  .wkhd{position:sticky;top:0;z-index:4;background:var(--s1);border-bottom:1px solid var(--line)}
+  .wkhd .hd{padding:10px 4px 8px;text-align:center;border-left:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:2px}
+  .wkhd .hd small{font-size:12px;font-weight:650;color:var(--mu);text-transform:uppercase;letter-spacing:.6px}
+  .wkhd .hd b{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:18px;font-weight:750}
+  .wkhd .hd.hoje small{color:var(--ac)}
+  .wkhd .hd.hoje b{background:var(--ac);color:var(--ac-tx)}
+  .wkgr{position:relative}
+  .wkhrs{position:relative}
+  .wkhrs i{position:absolute;right:8px;font-style:normal;font-size:11px;color:var(--mu2);transform:translateY(-7px)}
+  .wkhrs i:first-child{transform:translateY(2px)}
+  .wkcol{position:relative;border-left:1px solid var(--line);background:repeating-linear-gradient(to bottom,transparent 0 47px,var(--line) 47px 48px);cursor:cell}
+  .wkcol.hoje{background-color:color-mix(in srgb,var(--ac) 4%,transparent)}
+  .ev{position:absolute;display:block;text-align:left;border-radius:8px;padding:3px 6px 3px 9px;font-size:12.5px;line-height:1.25;overflow:hidden;color:var(--tx);background:color-mix(in srgb,var(--c) 24%,var(--s1));box-shadow:inset 3px 0 0 var(--c);border:1px solid var(--s1);cursor:pointer;z-index:1;transition:background var(--dur-ui)}
+  .ev span{display:block;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ev small{display:block;color:var(--mu);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ev.curto{padding-top:1px;padding-bottom:1px;line-height:16px}
+  .ev:focus-visible{z-index:3;outline-offset:0}
+  .wkagora{position:absolute;left:0;right:0;height:2px;background:var(--ac);z-index:2;pointer-events:none}
+  .wkagora::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--ac)}
+  .agbarra{bottom:calc(-1 * var(--sp5));margin:var(--sp4) calc(-1 * var(--sp5)) calc(-1 * var(--sp5));padding:12px var(--sp5) var(--sp5)}
 }
 /* mouse: retorno ao passar o ponteiro (o foco de teclado já vem do :focus-visible global) */
 @media (min-width:1024px) and (hover:hover){
@@ -444,4 +559,10 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
   button.leg:hover{background:var(--s2)}
   .syncico:hover{background:var(--s2);color:var(--tx)}
   .gin .tr:hover{background:var(--s2);color:var(--tx)}
+  .agseta:hover,.agdia:hover{background:var(--s3);color:var(--tx)}
+  .agb:hover{border-color:var(--line-strong);background:var(--s2)}
+  .agletra:not([aria-pressed=true]):hover{border-color:var(--mu2);background:var(--s3)}
+  .achip[aria-checked=true]:hover{border-color:var(--c);background:color-mix(in srgb,var(--c) 26%,var(--s1))}
+  .ev:hover{background:color-mix(in srgb,var(--c) 34%,var(--s1));z-index:3}
+  .wkcol:hover{background-color:color-mix(in srgb,var(--tx) 2%,transparent)}
 }

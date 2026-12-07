@@ -88,6 +88,32 @@ export interface FixedRemoval {
   updated_at: string // carimbo da última alteração, base da sincronização
 }
 
+/** Área de um bloco ou evento da agenda: as sete áreas das metas e mais "comunidade", que só existe na agenda. */
+export type AreaBloco = AreaSlug | 'comunidade'
+
+/** Exceção de uma ocorrência de série (RN191): apagada, ou alterada com todos os campos, sem herdar nada da série. */
+export interface ExcecaoApagada { deleted: true }
+export interface ExcecaoAlterada { deleted: false; day: string; start: string; duration_min: number; title: string; area_slug: AreaBloco; note: string | null }
+export type ExcecaoEvento = ExcecaoApagada | ExcecaoAlterada
+
+/** Evento da agenda, ou a série inteira quando `weekdays` não é vazia (spec da agenda, seção 6.1). Dia e hora são de relógio de parede. */
+export interface AgendaEvent {
+  id: string // criado no app: UUID; importado: `ics:` + 32 hex do SHA-256 do UID (RN219)
+  title: string
+  area_slug: AreaBloco
+  day: string // AAAA-MM-DD, dia civil em que a primeira ocorrência começa
+  start: string // HH:MM
+  duration_min: number // 0 a 1439; 0 é evento pontual
+  note: string | null
+  weekdays: number[] // 0 = domingo; vazia quando não repete
+  until: string | null // último dia em que uma ocorrência pode começar
+  exceptions: Record<string, ExcecaoEvento> // chave: dia original da ocorrência
+  ics_uid: string | null
+  ics_edited: boolean // evento importado que o usuário alterou no app
+  created_at: string
+  updated_at: string // carimbo da última alteração, base da sincronização
+}
+
 export interface TabelasApp {
   checkins: Checkin[]
   goals: DayGoal[]
@@ -98,6 +124,7 @@ export interface TabelasApp {
   rest_days: RestDay[]
   savings_deposits: SavingsDeposit[] // a partir do backup v3
   fixed_removals: FixedRemoval[] // a partir do backup v3
+  events: AgendaEvent[] // a partir do backup v5
 }
 
 /** Nomes padrão e cores. O usuário pode trocar os nomes pela configuração (ver personalizacao.ts). */

@@ -176,11 +176,12 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <h2>Configuração</h2>
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv"><span>Nome</span><b>{dados.config.nome || 'não definido'}</b></div>
-        <div className="kv"><span>Agenda</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : 'carregada'}</b></div>
+        <div className="kv"><span>Agenda do arquivo</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : dados.events.length ? 'carregada, sem uso' : 'carregada'}</b></div>
         <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas` : 'não importado'}</b></div>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
+        {dados.events.length > 0 && <p className="help">Com eventos na aba Agenda, a agenda do arquivo deixa de aparecer em Hoje.</p>}
         <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. {conta ? 'Vai junto no backup e na sincronização.' : 'Fica só neste aparelho e vai junto no backup.'}</p>
       </section>
 
@@ -202,7 +203,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <h2>Sobre</h2>
       <section className="card">
         <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1, da v2 e da v3 continuam valendo (a v1 mantém a configuração atual, e nem ela nem a v2 apagam metas e valores guardados). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
+        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v4 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 traz os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
       </div>
       </div>
@@ -241,7 +242,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
-              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              {tabelasDaVersao(pendente.backup.schema_version).filter((n) => n !== 'events').map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              <li>{eventosDoBackup(pendente)}</li>
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
             {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados serão mantidos.</p>}
@@ -266,7 +268,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
-              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              {tabelasDaVersao(pendente.backup.schema_version).filter((n) => n !== 'events').map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              <li>{eventosDoBackup(pendente)}</li>
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
             {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados do aparelho serão mantidos.</p>}
@@ -283,6 +286,10 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
     </>
   )
 }
+
+/** Linha dos eventos no diálogo de restauração: só o backup v5 os traz; os mais antigos não mexem neles (RN227). */
+const eventosDoBackup = (b: Extract<ResultadoBackup, { ok: true }>) =>
+  (b.backup.schema_version >= 5 ? `Eventos da agenda: ${b.contagem.events ?? 0}` : 'Eventos da agenda: não fazem parte deste backup e ficam como estão.')
 
 /** Texto do aviso "O que sai do aparelho" (RN72), o mesmo na primeira vez e na consulta em Ajustes. */
 function OQueSai() {

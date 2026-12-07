@@ -3,7 +3,7 @@ import { montarBackup, validarArquivoConfiguracao, validarBackup } from './backu
 import { agendaDoDia, agendaEstaVazia, personalizacaoPadrao, validarPersonalizacao } from './personalizacao'
 import type { TabelasApp } from './tipos'
 
-const vazio: TabelasApp = { checkins: [], goals: [], weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [], savings_deposits: [], fixed_removals: [] }
+const vazio: TabelasApp = { checkins: [], goals: [], weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [], savings_deposits: [], fixed_removals: [], events: [] }
 const agora = new Date('2026-12-07T12:00:00Z')
 const arquivo = {
   app: 'missao-diaria', tipo: 'configuracao', versao: 1, nome: 'Ana',
@@ -78,9 +78,9 @@ describe('agenda do dia', () => {
 describe('backup v1 e v2', () => {
   const config = validarArquivoConfiguracao(arquivo)
   const cfg = config.ok ? config.config : personalizacaoPadrao()
-  it('o backup atual (v4) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
+  it('o backup atual (v5) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
     const b = montarBackup(vazio, agora, cfg)
-    expect(b.schema_version).toBe(4)
+    expect(b.schema_version).toBe(5)
     const r = validarBackup(JSON.parse(JSON.stringify(b)))
     expect(r.ok && r.configuracao).toEqual(cfg)
   })

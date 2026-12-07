@@ -7,8 +7,11 @@ import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS
 import { ehFixo, fixosDoMes, itemDoFixo, metasConcluidasNoDia, type Bolso } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
 import { lerResumoSync, META_SYNC, type ResumoSync } from './sync-estado'
+import {
+  comOcorrenciaAlterada, comOcorrenciaApagada, editarEvento, novoEvento, type CamposEvento,
+} from '../dominio/agenda'
 import type {
-  AreaSlug, Checkin, DayGoal, Expense, FixedRemoval, RestDay, SavingsDeposit, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
+  AgendaEvent, AreaBloco, AreaSlug, Checkin, DayGoal, ExcecaoAlterada, Expense, FixedRemoval, RestDay, SavingsDeposit, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
 } from '../dominio/tipos'
 
 // IndexedDB puro via "idb" (sem ORM). Uma object store por entidade da arquitetura.
@@ -23,20 +26,21 @@ interface Esquema extends DBSchema {
   meta: { key: string; value: { key: string; value: string } }
   savings_deposits: { key: string; value: SavingsDeposit; indexes: { por_meta: string; por_registro: string } }
   fixed_removals: { key: [string, string]; value: FixedRemoval }
+  events: { key: string; value: AgendaEvent }
   // o que falta enviar na sincronização (uma linha por registro alterado ou apagado); não entra em backup nem em `Dados`
   sync_pendentes: { key: [string, string]; value: Pendente }
 }
 export type Banco = IDBPDatabase<Esquema>
-const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days', 'savings_deposits', 'fixed_removals'] as const
+const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days', 'savings_deposits', 'fixed_removals', 'events'] as const
 const TODAS = [...TABELAS, 'meta', 'sync_pendentes'] as const
 
 /**
  * Versão do IndexedDB, independente da versão do arquivo de backup (CONFIG.schemaVersion).
  * Nunca pode ser menor que a já instalada nos aparelhos (3), senão o navegador recusa abrir (VersionError).
  * Cada degrau cria só o que falta, para quem vem de qualquer versão anterior (RN58).
- * A versão 4 não tem volta: depois dela o código antigo não abre mais o banco do aparelho.
+ * A versão 4 não tem volta: depois dela o código antigo não abre mais o banco do aparelho. A 5 também não.
  */
-export const VERSAO_BANCO = 4
+export const VERSAO_BANCO = 5
 
 type TxMigracao = IDBPTransaction<Esquema, ArrayLike<StoreNames<Esquema>>, 'versionchange'>
 
@@ -60,7 +64,9 @@ function carimboLegado(tabela: TabelaSync, r: Record<string, unknown>, agoraIso:
  */
 export async function migrarParaV4(tx: TxMigracao, agoraIso: string): Promise<void> {
   const pendentes = tx.objectStore('sync_pendentes')
+  // só as stores que existiam na versão 4: `events` nasce vazia no degrau seguinte
   for (const tabela of TABELAS_SYNC) {
+    if (tabela === 'events') continue
     const store = tx.objectStore(tabela)
     for (const r of await store.getAll()) {
       const reg = r as unknown as Record<string, unknown>
@@ -103,6 +109,8 @@ export function abrirBanco(nome = 'missao-diaria'): Promise<Banco> {
           try { tx.abort() } catch { /* a transação já tinha sido desfeita */ }
         })
       }
+      // v4 -> v5: eventos da agenda. Só cria a store, sem tocar em nenhum outro dado (RN224).
+      if (antiga < 5) db.createObjectStore('events', { keyPath: 'id' })
     },
     // outra aba pediu uma versão mais nova do banco: solta a conexão para não travar a atualização dela e recarrega
     blocking(_atual, _pedida, evento) {
@@ -144,13 +152,13 @@ export async function salvarConfig(db: Banco, c: Personalizacao): Promise<void> 
 }
 
 export async function carregarTudo(db: Banco): Promise<Dados> {
-  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, ult, cfg, falar, sync] = await Promise.all([
+  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, events, ult, cfg, falar, sync] = await Promise.all([
     db.getAll('checkins'), db.getAll('goals'), db.getAll('weights'), db.getAll('expenses'),
-    db.getAll('water_logs'), db.getAll('xp_events'), db.getAll('rest_days'), db.getAll('savings_deposits'), db.getAll('fixed_removals'),
+    db.getAll('water_logs'), db.getAll('xp_events'), db.getAll('rest_days'), db.getAll('savings_deposits'), db.getAll('fixed_removals'), db.getAll('events'),
     db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'), lerResumoFalar(db), lerResumoSync(db),
   ])
   return {
-    checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals,
+    checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, events,
     ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value), falar, sync,
   }
 }
@@ -468,7 +476,8 @@ export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?
       const id = idSync(nome, antigo)
       if (!chegam.has(id)) await apagar(tx, nome, nome === 'fixed_removals' ? [(antigo as FixedRemoval).mes, (antigo as FixedRemoval).item_id] : id)
     }
-    for (const r of lista) await gravar(tx, nome, r as never)
+    // evento de backup sem data de criação legível ganha a de agora
+    for (const r of lista) await gravar(tx, nome, (nome === 'events' && !(r as AgendaEvent).created_at ? { ...r, created_at: agora() } : r) as never)
   }
   if (hoje) {
     const dias = new Set((await tx.objectStore('savings_deposits').getAll()).map((a) => a.registered_day))
@@ -482,7 +491,7 @@ export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?
 export const tabelasDe = (d: Dados): TabelasApp => ({
   checkins: d.checkins, goals: d.goals, weights: d.weights, expenses: d.expenses,
   water_logs: d.water_logs, xp_events: d.xp_events, rest_days: d.rest_days,
-  savings_deposits: d.savings_deposits, fixed_removals: d.fixed_removals,
+  savings_deposits: d.savings_deposits, fixed_removals: d.fixed_removals, events: d.events,
 })
 
 /** Importa o arquivo de configuração e já lança os fixos devidos do mês (fluxo F1). */
@@ -564,4 +573,88 @@ export async function desfazerAporte(db: Banco, id: string): Promise<void> {
     await recalcularDiasDaMeta(tx, a.meta_id, [a.registered_day])
   }
   await tx.done
+}
+
+// ---------- agenda: eventos, séries e exceções (RN184 a RN186, RN194 a RN197, RN225, RN230) ----------
+// Eventos não geram XP nem contam para sequência (RN231): nenhuma função daqui chama `recalcularXp`.
+
+/** Última área usada num evento novo: preferência deste aparelho, fora de `Dados`, do backup e da sincronização (RN183). */
+const META_ULTIMA_AREA = 'agenda_ultima_area'
+export async function lerUltimaAreaAgenda(db: Banco): Promise<AreaBloco | null> {
+  return ((await db.get('meta', META_ULTIMA_AREA))?.value as AreaBloco | undefined) ?? null
+}
+
+/**
+ * Cria ou edita um evento inteiro ("Novo evento", "Editar" e "Editar todos"). O registro é relido dentro da transação:
+ * vale o que está na folha, mantendo `id`, `created_at` e as exceções atuais. Se ele foi apagado em outro aparelho com a
+ * folha aberta, é recriado a partir de `original` (RN230). Sem `original` e sem registro, é um evento novo (RN184).
+ */
+export async function salvarEvento(db: Banco, id: string, campos: CamposEvento, original: AgendaEvent | null = null): Promise<void> {
+  const tx = abrirTx(db)
+  const atual = (await tx.objectStore('events').get(id)) ?? original
+  await gravar(tx, 'events', atual ? editarEvento(atual, campos) : novoEvento(id, campos, agora()))
+  if (!atual) await tx.objectStore('meta').put({ key: META_ULTIMA_AREA, value: campos.area_slug })
+  await tx.done
+}
+
+/** Apaga o evento ou a série inteira. Devolve o registro como estava, para o "Desfazer" (RN186). */
+export async function apagarEvento(db: Banco, id: string): Promise<AgendaEvent | null> {
+  const tx = abrirTx(db)
+  const antes = (await tx.objectStore('events').get(id)) ?? null
+  await apagar(tx, 'events', id)
+  await tx.done
+  return antes
+}
+
+/** "Desfazer": regrava o registro como estava, com data de alteração nova (RN186, RN196). */
+export async function restaurarEvento(db: Banco, registro: AgendaEvent): Promise<void> {
+  const tx = abrirTx(db)
+  await gravar(tx, 'events', registro)
+  await tx.done
+}
+
+/** `apagado`: o registro não existe mais (apagado em outro aparelho). `teto`: a série já tem 400 exceções (RN197). */
+export interface ResultadoOcorrencia { estado: 'ok' | 'apagado' | 'teto'; antes: AgendaEvent | null }
+
+/** "Editar só este": a exceção é aplicada sobre o registro atual, relido na transação, e a série inteira é regravada (RN194, RN225, RN230). */
+export async function salvarExcecao(db: Banco, id: string, chave: string, x: Omit<ExcecaoAlterada, 'deleted'>): Promise<ResultadoOcorrencia> {
+  const tx = abrirTx(db)
+  const antes = (await tx.objectStore('events').get(id)) ?? null
+  const r = antes ? comOcorrenciaAlterada(antes, chave, x) : null
+  if (r?.ok && r.evento) await gravar(tx, 'events', r.evento)
+  await tx.done
+  return { estado: !r ? 'apagado' : r.ok ? 'ok' : 'teto', antes }
+}
+
+/** "Apagar só este dia": exceção apagada na chave; se não sobra nenhuma ocorrência, o registro inteiro sai (RN196). */
+export async function apagarOcorrencia(db: Banco, id: string, chave: string): Promise<ResultadoOcorrencia> {
+  const tx = abrirTx(db)
+  const antes = (await tx.objectStore('events').get(id)) ?? null
+  const r = antes ? comOcorrenciaApagada(antes, chave) : null
+  if (r?.ok) {
+    if (r.evento) await gravar(tx, 'events', r.evento)
+    else await apagar(tx, 'events', id)
+  }
+  await tx.done
+  return { estado: !r ? 'apagado' : r.ok ? 'ok' : 'teto', antes }
+}
+
+/**
+ * Grava os eventos novos e atualizados de uma importação de `.ics`, todos numa transação só: ou entra tudo ou não entra nada (RN221).
+ * Quem já existia mantém o `created_at`; importar nunca apaga (RN223).
+ */
+export async function importarEventos(db: Banco, registros: Omit<AgendaEvent, 'updated_at'>[]): Promise<void> {
+  const tx = abrirTx(db)
+  try {
+    for (const r of registros) {
+      const atual = await tx.objectStore('events').get(r.id)
+      await gravar(tx, 'events', { ...r, created_at: atual?.created_at ?? r.created_at })
+    }
+    await tx.done
+  } catch (e) {
+    // um registro que não grava desfaz os que já tinham entrado nesta importação
+    tx.done.catch(() => { /* a falha já segue para quem chamou */ })
+    try { tx.abort() } catch { /* a transação já tinha sido desfeita */ }
+    throw e
+  }
 }

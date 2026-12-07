@@ -27,6 +27,14 @@ export function minutosDoDiaLogico(agora: Date, virada: number = CONFIG.rollover
   return (((l.h - virada) * 60 + l.mi) % 1440 + 1440) % 1440
 }
 
+/** Dia civil (00:00 a 24:00) e hora de relógio de parede em America/Sao_Paulo. A aba Agenda usa o dia civil, não o lógico (RN177). */
+export function localDe(instante: Date): { dia: string; hora: string; minutos: number } {
+  const l = partesLocais(instante)
+  const dois = (n: number) => String(n).padStart(2, '0')
+  return { dia: `${String(l.y).padStart(4, '0')}-${dois(l.mo)}-${dois(l.d)}`, hora: `${dois(l.h)}:${dois(l.mi)}`, minutos: l.h * 60 + l.mi }
+}
+export const diaCivil = (agora: Date): string => localDe(agora).dia
+
 export function somarDias(dia: string, n: number): string {
   return new Date(Date.parse(`${dia}T00:00:00Z`) + n * MS_DIA).toISOString().slice(0, 10)
 }
@@ -53,6 +61,8 @@ export const nomeDia = (dia: string) => NOMES_DIA[diaDaSemana(dia)]
 export const nomeMes = (dia: string) => NOMES_MES[+dia.slice(5, 7) - 1]
 export const dataLonga = (dia: string) => `${nomeDia(dia)}, ${+dia.slice(8, 10)} de ${nomeMes(dia)}`
 export const mesDe = (dia: string) => dia.slice(0, 7)
+export const nomeDiaCurto = (dia: string) => NOMES_DIA[diaDaSemana(dia)].slice(0, 3).toLowerCase()
+export const dataCompleta = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`
 export const diaCurto = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`
 
 export const ehDiaValido = (s: unknown): s is string =>

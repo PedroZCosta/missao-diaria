@@ -109,9 +109,9 @@ async function criarBancoAntigo(nome: string, versao: 1 | 2 | 3, meta = META_LEG
   return stores
 }
 
-/** Confere que a versão 4 só acrescentou `updated_at`: mesmos registros, mesmos valores, uma pendência por registro. */
+/** Confere que a versão 4 só acrescentou `updated_at`: mesmos registros, mesmos valores, uma pendência por registro. O banco abre na versão atual (5). */
 async function conferirMigrado(db: Banco, stores: NomeLegado[], comConfig = true) {
-  expect(db.version).toBe(4)
+  expect(db.version).toBe(5)
   const lista = await pendentes(db)
   const esperadas: string[] = comConfig ? ['config|configuracao|ok'] : []
   for (const s of STORES_V3) {
@@ -170,7 +170,7 @@ describe('migração para a versão 4 do IndexedDB', () => {
     } })
     vazio.close()
     const db = await abrirBanco('legado-sync-vazio')
-    expect(db.version).toBe(4)
+    expect(db.version).toBe(5)
     expect(await pendentes(db)).toEqual([])
     db.close()
   })
@@ -274,9 +274,9 @@ const novoBanco = () => abrirBanco(`pendentes-${n++}`)
 const vincular = (db: Banco) => db.put('meta', { key: 'sync_user_id', value: 'usuario-ficticio-0001' })
 
 describe('toda gravação carimba e registra a pendência, na mesma transação', () => {
-  it('banco novo nasce na versão 4, com a store de pendências vazia', async () => {
+  it('banco novo nasce na versão atual (5), com a store de pendências vazia', async () => {
     const db = await novoBanco()
-    expect(db.version).toBe(4)
+    expect(db.version).toBe(5)
     expect([...db.objectStoreNames]).toContain('sync_pendentes')
     expect(await pendentes(db)).toEqual([])
   })
@@ -491,15 +491,15 @@ describe('backup versão 4 e arquivos das versões 1, 2 e 3', () => {
     })
   }
 
-  it('exporta na versão 4 com updated_at nos registros, e o ciclo exportar e reimportar preserva tudo', async () => {
+  it('exporta na versão atual (5) com updated_at nos registros, e o ciclo exportar e reimportar preserva tudo', async () => {
     await criarBancoAntigo('backup-v4-origem', 3)
     const origem = await abrirBanco('backup-v4-origem')
     await salvarManha(origem, { day: DIA, pesoKg: 80, sleepHours: 8, energy: 4, goals: [{ title: 'Treinar', area_slug: 'treino' }] })
     const d = await carregarTudo(origem)
     const arquivo = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-07T15:00:00Z'), d.config)))
-    expect(arquivo.schema_version).toBe(4)
+    expect(arquivo.schema_version).toBe(5)
     expect(Object.keys(arquivo).sort()).toEqual(['app', 'configuracao', 'exported_at', 'schema_version', 'tabelas'])
-    expect(Object.keys(arquivo.tabelas).sort()).toEqual([...STORES_V3].sort())
+    expect(Object.keys(arquivo.tabelas).sort()).toEqual([...STORES_V3, 'events'].sort())
     for (const s of TABELAS_SYNC) for (const reg of arquivo.tabelas[s]) expect(ehIso(reg.updated_at)).toBe(true)
     for (const reg of arquivo.tabelas.xp_events) expect(reg).not.toHaveProperty('updated_at')
     expect(JSON.stringify(arquivo)).not.toMatch(/sync_|excluido|alterado_em|ia_chave|7Qx1/)

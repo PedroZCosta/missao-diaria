@@ -2,9 +2,9 @@
 // os dados entram por um JSON importado em Ajustes e ficam só no aparelho (IndexedDB).
 import { lerBolso, type Bolso } from './bolso'
 import { diaDaSemana, ehDiaValido } from './datas'
-import { AREAS, AREA_SLUGS, type AreaSlug } from './tipos'
+import { AREAS, AREA_SLUGS, type AreaBloco, type AreaSlug } from './tipos'
 
-export type AreaBloco = AreaSlug | 'comunidade'
+export type { AreaBloco }
 export interface Bloco { inicio: string; fim?: string; titulo: string; area: AreaBloco }
 export const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'] as const
 export type DiaChave = (typeof DIAS_SEMANA)[number]

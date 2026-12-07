@@ -29,8 +29,9 @@ export async function lerEstadoSync(db: Banco): Promise<EstadoSync> {
   return { aparelho, usuario: usuario || null, email: email || null, cursor: Number(cursor ?? 0) || 0, epoca: epoca ? Number(epoca) : null }
 }
 
+// Evento da agenda não tem "dia do registro": não gera XP nem conta para sequência, então nunca entra nos dias recalculados (RN231).
 const diaDe = (tabela: TabelaRemota, dados: Conteudo | null): string | null => {
-  if (!dados || tabela === TABELA_CONFIG) return null
+  if (!dados || tabela === TABELA_CONFIG || tabela === 'events') return null
   const d = tabela === 'savings_deposits' ? dados.registered_day : tabela === 'fixed_removals' ? dados.mes : dados.day
   return typeof d === 'string' ? d : null
 }

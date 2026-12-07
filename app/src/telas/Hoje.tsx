@@ -8,6 +8,7 @@ import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, primeiroDiaComDados, sequenciaDe, xpDoDia } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
 import { backupAtrasado } from '../dominio/backup'
+import { blocosDeHoje, fimDe } from '../dominio/agenda'
 import { CONFIG } from '../dominio/config'
 import { dataLonga, horaLocal, minutosDoDiaLogico } from '../dominio/datas'
 import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
@@ -55,13 +56,20 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
     await ctx.recarregar()
   }
 
+  // Havendo eventos na aba Agenda, a seção lê só deles; sem nenhum, continua lendo a agenda do arquivo. Nunca mistura as duas (RN207).
+  const temEventos = dados.events.length > 0
   // M10: só o bloco atual e os 2 seguintes, salvo se pedir o dia todo
-  const blocos = (agenda ?? []).map((a) => {
-    const ini = minutos(a.inicio)
-    const fim = a.fim ? minutos(a.fim) : ini + 30
-    const passou = fim <= agoraMin
-    return { ...a, passou, agora: !passou && ini <= agoraMin }
-  })
+  const blocos = temEventos
+    ? blocosDeHoje(dados.events, hoje, agoraMin, CONFIG.rolloverHour).map((o) => ({
+      chave: `${o.evento_id}|${o.chave}`, inicio: o.start, titulo: o.title, area: o.area_slug as string,
+      fim: o.duration_min > 0 ? fimDe(o.start, o.duration_min).hora : undefined, passou: o.passou, agora: o.agora,
+    }))
+    : (agenda ?? []).map((a) => {
+      const ini = minutos(a.inicio)
+      const fim = a.fim ? minutos(a.fim) : ini + 30
+      const passou = fim <= agoraMin
+      return { ...a, area: a.area as string, chave: a.inicio + a.titulo, passou, agora: !passou && ini <= agoraMin }
+    })
   const primeiro = blocos.findIndex((b) => !b.passou)
   const concluida = blocos.length > 0 && primeiro < 0
   const visiveis = diaTodo ? blocos : concluida ? [] : blocos.slice(primeiro, primeiro + 3)
@@ -158,12 +166,21 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
 
       </div>
       <div className="coluna">
-      <h2>Agenda de hoje</h2>
-      {agenda ? (
+      <div className="h2lin">
+        <h2>Agenda de hoje</h2>
+        {temEventos && <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>Abrir agenda</button>}
+      </div>
+      {temEventos && blocos.length === 0 ? (
+        <div className="empty">
+          <Icone nome="calendar" />
+          <b>Nada marcado para hoje.</b>
+          <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>Abrir agenda</button>
+        </div>
+      ) : temEventos || agenda ? (
         <>
           {concluida && !diaTodo && <p className="mut" style={{ padding: '4px 0' }}>Agenda de hoje concluída.</p>}
           {visiveis.map((a) => (
-            <div key={a.inicio + a.titulo} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
+            <div key={a.chave} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
               <b>{a.inicio}</b>
               <span className="sp">{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
               {a.passou ? <span className="st"><Icone nome="check" />Passou</span> : a.agora ? <span className="st">Agora</span> : null}
@@ -175,9 +192,9 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </>
       ) : agendaEstaVazia(dados.config.agenda) ? (
         <div className="empty">
-          <Icone nome="week" />
-          <b>Importe sua agenda em Ajustes</b>Carregue um arquivo de configuração para ver seus blocos do dia aqui.<br />
-          <button type="button" className="ghost" onClick={() => ctx.irPara('ajustes')}>Abrir Ajustes</button>
+          <Icone nome="calendar" />
+          <b>Monte sua agenda</b>Crie eventos ou importe um arquivo .ics na aba Agenda.<br />
+          <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>Abrir agenda</button>
         </div>
       ) : (
         <div className="empty"><Icone nome="week" /><b>Sem agenda hoje</b>{periodo ? `Sua agenda vai de ${dataCurta(periodo.inicio)} a ${dataCurta(periodo.fim)}.` : 'Não há blocos para este dia.'}</div>
