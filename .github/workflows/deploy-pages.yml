@@ -41,6 +41,9 @@ jobs:
         run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Sincronização (opcional): variáveis do repositório. Sem elas, a seção não aparece no app.
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_KEY }}
 
       - name: Fallback de SPA (404.html)
         run: cp dist/index.html dist/404.html
