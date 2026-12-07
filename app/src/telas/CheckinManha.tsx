@@ -25,8 +25,10 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
 
   const [peso, setPeso] = useState(pesoHoje ? formatarKg(pesoHoje.kg) : '')
   const [erroPeso, setErroPeso] = useState('')
-  // M7: o habitual do mesmo tipo de dia, não a meta (só a meta quando não há histórico)
-  const [sono, setSono] = useState<number | null>(() => sonoInicial(dados.checkins, hoje))
+  // O sono começa vazio: registrar pede um toque, para o valor ser sempre conferido.
+  // O habitual do mesmo tipo de dia serve só de ponto de partida dos botões de meia hora.
+  const [sono, setSono] = useState<number | null>(existente ? existente.sleep_hours : null)
+  const habitual = sonoInicial(dados.checkins, hoje) ?? meta
   const [energia, setEnergia] = useState<number | null>(existente?.energy ?? null)
   const atuais = metasDoDia(dados, hoje)
   const [metas, setMetas] = useState(() =>
@@ -120,8 +122,8 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
           {horas.map((h) => (
             <button key={h} type="button" className="chip num" aria-pressed={sono === h} style={{ minWidth: 56, justifyContent: 'center' }} onClick={() => setSono(sono === h ? null : h)}>{h} h</button>
           ))}
-          <button type="button" className="chip" aria-label="Menos meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? meta) - 0.5)}><Icone nome="minus" /></button>
-          <button type="button" className="chip" aria-label="Mais meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? meta) + 0.5)}><Icone nome="plus" /></button>
+          <button type="button" className="chip" aria-label="Menos meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? habitual) - 0.5)}><Icone nome="minus" /></button>
+          <button type="button" className="chip" aria-label="Mais meia hora" style={{ width: 44, padding: 0, justifyContent: 'center' }} onClick={() => mudarSono((sono ?? habitual) + 0.5)}><Icone nome="plus" /></button>
         </div>
         <p className="sstat">
           <Icone nome={sono !== null && sono >= meta ? 'check' : 'moon'} />
