@@ -1,7 +1,7 @@
 {
   "app": "missao-diaria",
   "tipo": "configuracao",
-  "versao": 1,
+  "versao": 2,
   "nome": "Ana",
   "areas": { "trabalho": "Escritório", "projeto": "Horta", "estudo": "Inglês", "faculdade": "Faculdade" },
   "metas_sugeridas": [
@@ -12,6 +12,25 @@
     { "titulo": "Regar e podar a horta", "area": "projeto" },
     { "titulo": "Estudar 20 minutos de inglês", "area": "estudo" }
   ],
+  "bolso": {
+    "renda_mensal_cents": 300000,
+    "itens": [
+      { "id": "streaming", "nome": "Streaming", "categoria": "assinaturas", "pago_por": "eu", "ativo": true, "lancamento": "automatico", "dia": 10, "calculo": { "tipo": "fixo", "valor_cents": 2990 } },
+      { "id": "natacao", "nome": "Natação", "categoria": "saude", "pago_por": "eu", "ativo": true, "lancamento": "automatico", "dia": 5, "calculo": { "tipo": "fixo", "valor_cents": 9900 } },
+      { "id": "cafe", "nome": "Café", "categoria": "alimentacao", "pago_por": "eu", "ativo": true, "calculo": { "tipo": "consumo_dia", "qtd_dia": 15, "unidade": "g", "preco_cents": 2400, "tamanho_embalagem": 500, "dias_mes": 30 } },
+      { "id": "lanches", "nome": "Lanches fora", "categoria": "alimentacao", "pago_por": "eu", "ativo": true, "categoria_gasto": "Restaurante", "calculo": { "tipo": "fixo", "valor_cents": 2500, "quantidade_mes": 4 } },
+      { "id": "passeios", "nome": "Passeios", "categoria": "lazer", "pago_por": "eu", "ativo": true, "calculo": { "tipo": "fixo", "valor_cents": 20000 } },
+      { "id": "mercado-casa", "nome": "Mercado da casa", "categoria": "alimentacao", "pago_por": "outro", "ativo": true, "calculo": { "tipo": "fixo", "valor_cents": 85000 } },
+      { "id": "creme-maos", "nome": "Creme para as mãos", "categoria": "saude", "pago_por": "outro", "ativo": true, "calculo": { "tipo": "duracao", "preco_cents": 3600, "meses": 3 } },
+      { "id": "carro-curso", "nome": "Casa e curso", "categoria": "transporte", "pago_por": "outro", "ativo": true, "calculo": { "tipo": "trajeto", "km_ida_volta": 10, "vezes_semana": 3, "semanas_mes": 4.33, "custo_km_cents": 60 } },
+      { "id": "apartamento", "nome": "Apartamento (se morasse sozinha)", "categoria": "moradia", "pago_por": "outro", "ativo": false, "calculo": { "tipo": "fixo", "valor_cents": 140000 } }
+    ],
+    "metas": [
+      { "id": "viagem", "nome": "Viagem", "alvo_cents": 100000, "guardado_inicial_cents": 25000, "aporte_mensal_cents": 15000, "ativa": true },
+      { "id": "curso-idiomas", "nome": "Curso de idiomas", "alvo_cents": 480000, "guardado_inicial_cents": 0, "aporte_mensal_cents": 20000, "ativa": true },
+      { "id": "bicicleta", "nome": "Bicicleta", "alvo_cents": 120000, "guardado_inicial_cents": 0, "aporte_mensal_cents": 0, "ativa": false }
+    ]
+  },
   "agenda": {
     "semana": {
       "seg": [

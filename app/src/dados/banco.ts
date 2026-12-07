@@ -1,10 +1,10 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { eventosXpDoDia } from '../dominio/xp'
 import { totalAgua, type EstadoAgua } from '../dominio/agua'
-import { CONFIG } from '../dominio/config'
+import { ehFixo, fixosDoMes, itemDoFixo, metasConcluidasNoDia, type Bolso } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
 import type {
-  AreaSlug, Checkin, DayGoal, Expense, RestDay, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
+  AreaSlug, Checkin, DayGoal, Expense, FixedRemoval, RestDay, SavingsDeposit, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
 } from '../dominio/tipos'
 
 // IndexedDB puro via "idb" (sem ORM). Uma object store por entidade da arquitetura.
@@ -17,24 +17,40 @@ interface Esquema extends DBSchema {
   xp_events: { key: string; value: XpEvent; indexes: { por_dia: string } }
   rest_days: { key: string; value: RestDay }
   meta: { key: string; value: { key: string; value: string } }
+  savings_deposits: { key: string; value: SavingsDeposit; indexes: { por_meta: string; por_registro: string } }
+  fixed_removals: { key: [string, string]; value: FixedRemoval }
 }
 export type Banco = IDBPDatabase<Esquema>
-const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days'] as const
+const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days', 'savings_deposits', 'fixed_removals'] as const
 const TODAS = [...TABELAS, 'meta'] as const
 
+/**
+ * Versão do IndexedDB, independente da versão do arquivo de backup (CONFIG.schemaVersion).
+ * Nunca pode ser menor que a já instalada nos aparelhos (2), senão o navegador recusa abrir (VersionError).
+ * Cada degrau cria só o que falta, para quem vem de qualquer versão anterior (RN58).
+ */
+export const VERSAO_BANCO = 3
+
 export function abrirBanco(nome = 'missao-diaria'): Promise<Banco> {
-  return openDB<Esquema>(nome, CONFIG.schemaVersion, {
+  return openDB<Esquema>(nome, VERSAO_BANCO, {
     upgrade(db, antiga) {
-      // v1 -> v2 não muda stores: a configuração pessoal vive em meta ("configuracao")
-      if (antiga >= 1) return
-      db.createObjectStore('checkins', { keyPath: 'id' })
-      db.createObjectStore('goals', { keyPath: 'id' }).createIndex('por_dia', 'day')
-      db.createObjectStore('weights', { keyPath: 'id' })
-      db.createObjectStore('expenses', { keyPath: 'id' }).createIndex('por_dia', 'day')
-      db.createObjectStore('water_logs', { keyPath: 'day' })
-      db.createObjectStore('xp_events', { keyPath: 'id' }).createIndex('por_dia', 'day')
-      db.createObjectStore('rest_days', { keyPath: 'day' })
-      db.createObjectStore('meta', { keyPath: 'key' })
+      if (antiga < 1) {
+        db.createObjectStore('checkins', { keyPath: 'id' })
+        db.createObjectStore('goals', { keyPath: 'id' }).createIndex('por_dia', 'day')
+        db.createObjectStore('weights', { keyPath: 'id' })
+        db.createObjectStore('expenses', { keyPath: 'id' }).createIndex('por_dia', 'day')
+        db.createObjectStore('water_logs', { keyPath: 'day' })
+        db.createObjectStore('xp_events', { keyPath: 'id' }).createIndex('por_dia', 'day')
+        db.createObjectStore('rest_days', { keyPath: 'day' })
+        db.createObjectStore('meta', { keyPath: 'key' })
+      }
+      // v1 -> v2 não mudou stores (a configuração pessoal vive em meta). v2 -> v3: aportes e marcas de fixo removido.
+      if (antiga < 3) {
+        const aportes = db.createObjectStore('savings_deposits', { keyPath: 'id' })
+        aportes.createIndex('por_meta', 'meta_id')
+        aportes.createIndex('por_registro', 'registered_day')
+        db.createObjectStore('fixed_removals', { keyPath: ['mes', 'item_id'] })
+      }
     },
   })
 }
@@ -60,18 +76,31 @@ export async function salvarConfig(db: Banco, c: Personalizacao): Promise<void> 
 }
 
 export async function carregarTudo(db: Banco): Promise<Dados> {
-  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, ult, cfg] = await Promise.all([
+  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, ult, cfg] = await Promise.all([
     db.getAll('checkins'), db.getAll('goals'), db.getAll('weights'), db.getAll('expenses'),
-    db.getAll('water_logs'), db.getAll('xp_events'), db.getAll('rest_days'), db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'),
+    db.getAll('water_logs'), db.getAll('xp_events'), db.getAll('rest_days'), db.getAll('savings_deposits'), db.getAll('fixed_removals'),
+    db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'),
   ])
-  return { checkins, goals, weights, expenses, water_logs, xp_events, rest_days, ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value) }
+  return {
+    checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals,
+    ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value),
+  }
 }
 
 const agora = () => new Date().toISOString()
 const abrirTx = (db: Banco) => db.transaction([...TODAS], 'readwrite')
+type Tx = ReturnType<typeof abrirTx>
+const configDaTx = async (tx: Tx) => lerConfig((await tx.objectStore('meta').get('configuracao'))?.value)
+
+/** Grava a configuração; sem "bolso" (arquivo v1, v2 sem bolso ou backup antigo), mantém o bolso já salvo (RN30). */
+async function gravarConfig(tx: Tx, c: Personalizacao) {
+  const bolso = c.bolso ?? (await configDaTx(tx)).bolso
+  await tx.objectStore('meta').put({ key: 'configuracao', value: JSON.stringify({ ...c, bolso }) })
+  return bolso
+}
 
 /** Recalcula os eventos de XP de um dia a partir do estado gravado (idempotente, RN28). */
-async function recalcularXp(tx: ReturnType<typeof abrirTx>, day: string) {
+async function recalcularXp(tx: Tx, day: string) {
   const [morning, night, water, pesoM, pesoA] = await Promise.all([
     tx.objectStore('checkins').get(`${day}:morning`),
     tx.objectStore('checkins').get(`${day}:night`),
@@ -80,9 +109,18 @@ async function recalcularXp(tx: ReturnType<typeof abrirTx>, day: string) {
     tx.objectStore('weights').get(`${day}:shortcuts`),
   ])
   const goals = await tx.objectStore('goals').index('por_dia').getAll(day)
+  // aportes registrados no dia e metas que eles concluíram entram aqui, senão sumiriam no próximo check-in (RN55, risco R2)
+  const aportesDia = await tx.objectStore('savings_deposits').index('por_registro').getAll(day)
+  let metasConcluidas: string[] = []
+  if (aportesDia.length) {
+    const ids = new Set(aportesDia.map((a) => a.meta_id))
+    const metas = ((await configDaTx(tx)).bolso?.metas ?? []).filter((m) => ids.has(m.id))
+    const daMeta = (await Promise.all([...ids].map((id) => tx.objectStore('savings_deposits').index('por_meta').getAll(id)))).flat()
+    metasConcluidas = metasConcluidasNoDia(metas, daMeta, day)
+  }
   const eventos = eventosXpDoDia({
     day, morning: morning ?? null, night: night ?? null, goals: goals.sort((a, b) => a.position - b.position),
-    hasWeight: Boolean(pesoM ?? pesoA), water: water ?? null,
+    hasWeight: Boolean(pesoM ?? pesoA), water: water ?? null, aportes: aportesDia.length, metasConcluidas,
   })
   const antigos = await tx.objectStore('xp_events').index('por_dia').getAllKeys(day)
   await Promise.all(antigos.map((k) => tx.objectStore('xp_events').delete(k)))
@@ -167,7 +205,7 @@ export async function salvarNoite(db: Banco, e: EntradaNoite): Promise<void> {
   await tx.done
 }
 
-async function gravarAgua(tx: ReturnType<typeof abrirTx>, day: string, w: EstadoAgua) {
+async function gravarAgua(tx: Tx, day: string, w: EstadoAgua) {
   const atual = await tx.objectStore('water_logs').get(day)
   await tx.objectStore('water_logs').put({
     day, bottle1: w.bottle1, bottle2: w.bottle2, half_cups: w.half_cups, total_ml: totalAgua(w), xp_granted: atual?.xp_granted ?? false,
@@ -202,13 +240,24 @@ export async function registrarExport(db: Banco, iso: string): Promise<void> {
   await db.put('meta', { key: 'ultimo_export', value: iso })
 }
 
-/** Substitui tudo pelo conteúdo do backup, numa só transação (já validado). Sem `config` (backup v1), mantém a atual. */
-export async function importarTabelas(db: Banco, t: TabelasApp, config?: Personalizacao | null): Promise<void> {
+/**
+ * Substitui pelo conteúdo do backup, numa só transação (já validado). Só limpa as tabelas que o backup traz:
+ * backups v1 e v2 não apagam aportes nem marcas de fixo removido (RN57). Sem `config` (backup v1), mantém a atual.
+ * Com `hoje`, recalcula o XP dos dias com aportes e lança os fixos do mês, na mesma operação.
+ */
+export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?: Personalizacao | null, hoje?: string): Promise<void> {
   const tx = abrirTx(db)
-  if (config) await tx.objectStore('meta').put({ key: 'configuracao', value: JSON.stringify(config) })
+  if (config) await gravarConfig(tx, config)
   for (const nome of TABELAS) {
+    const lista = t[nome]
+    if (!lista) continue
     await tx.objectStore(nome).clear()
-    for (const r of t[nome]) await tx.objectStore(nome).put(r as never)
+    for (const r of lista) await tx.objectStore(nome).put(r as never)
+  }
+  if (hoje) {
+    const dias = new Set((await tx.objectStore('savings_deposits').getAll()).map((a) => a.registered_day))
+    for (const d of dias) await recalcularXp(tx, d)
+    await gerarFixosTx(tx, (await configDaTx(tx)).bolso, hoje)
   }
   await tx.done
 }
@@ -216,4 +265,82 @@ export async function importarTabelas(db: Banco, t: TabelasApp, config?: Persona
 export const tabelasDe = (d: Dados): TabelasApp => ({
   checkins: d.checkins, goals: d.goals, weights: d.weights, expenses: d.expenses,
   water_logs: d.water_logs, xp_events: d.xp_events, rest_days: d.rest_days,
+  savings_deposits: d.savings_deposits, fixed_removals: d.fixed_removals,
 })
+
+/** Importa o arquivo de configuração e já lança os fixos devidos do mês (fluxo F1). */
+export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: string): Promise<void> {
+  const tx = abrirTx(db)
+  const bolso = await gravarConfig(tx, c)
+  await gerarFixosTx(tx, bolso, hoje)
+  await tx.done
+}
+
+// ---------- fixos automáticos (RN41 a RN46) ----------
+
+async function gerarFixosTx(tx: Tx, bolso: Bolso | null, hoje: string): Promise<number> {
+  let criados = 0
+  for (const f of fixosDoMes(bolso, hoje)) {
+    if (!f.devido) continue
+    const [existe, removido] = await Promise.all([
+      tx.objectStore('expenses').get(f.id), tx.objectStore('fixed_removals').get([hoje.slice(0, 7), f.item.id]),
+    ])
+    if (existe || removido) continue
+    await tx.objectStore('expenses').put({ id: f.id, day: f.dia, category: f.categoria, amount_cents: f.valor, note: f.item.nome, checkin_id: null })
+    criados++
+  }
+  return criados
+}
+
+/** Lança os fixos devidos do mês do dia lógico, numa transação (idempotente: id fixo:AAAA-MM:item). Devolve quantos criou. */
+export async function gerarFixos(db: Banco, hoje: string): Promise<number> {
+  const tx = abrirTx(db)
+  const n = await gerarFixosTx(tx, (await configDaTx(tx)).bolso, hoje)
+  await tx.done
+  return n
+}
+
+/** "Ajustar valor deste mês": regrava o mesmo id com o novo valor (RN44). */
+export async function ajustarFixo(db: Banco, id: string, cents: number): Promise<void> {
+  const tx = abrirTx(db)
+  const e = await tx.objectStore('expenses').get(id)
+  if (e && ehFixo(e)) await tx.objectStore('expenses').put({ ...e, amount_cents: cents })
+  await tx.done
+}
+
+/** "Remover deste mês": apaga o gasto e marca o par mês e item para o fixo não voltar (RN44). */
+export async function removerFixo(db: Banco, id: string): Promise<void> {
+  if (!id.startsWith('fixo:')) return
+  const tx = abrirTx(db)
+  await tx.objectStore('expenses').delete(id)
+  await tx.objectStore('fixed_removals').put({ mes: id.slice(5, 12), item_id: itemDoFixo(id), removed_at: agora() })
+  await tx.done
+}
+
+// ---------- metas de poupança (RN50 a RN55) ----------
+
+/** Recalcula o XP de todos os dias de registro da meta: um aporte pode mudar qual deles concluiu a meta. */
+async function recalcularDiasDaMeta(tx: Tx, metaId: string, extra: string[]) {
+  const dias = new Set([...extra, ...(await tx.objectStore('savings_deposits').index('por_meta').getAll(metaId)).map((a) => a.registered_day)])
+  for (const d of dias) await recalcularXp(tx, d)
+}
+
+export interface EntradaAporte { meta_id: string; amount_cents: number; day: string; registered_day: string }
+
+export async function registrarAporte(db: Banco, e: EntradaAporte): Promise<void> {
+  const tx = abrirTx(db)
+  await tx.objectStore('savings_deposits').put({ id: crypto.randomUUID(), ...e, created_at: agora() })
+  await recalcularDiasDaMeta(tx, e.meta_id, [e.registered_day])
+  await tx.done
+}
+
+/** Desfaz o aporte e recalcula progresso e XP dos dias afetados na mesma transação (RN54). */
+export async function desfazerAporte(db: Banco, id: string): Promise<void> {
+  const tx = abrirTx(db)
+  const a = await tx.objectStore('savings_deposits').get(id)
+  if (a) {
+    await tx.objectStore('savings_deposits').delete(id)
+    await recalcularDiasDaMeta(tx, a.meta_id, [a.registered_day])
+  }
+  await tx.done
+}

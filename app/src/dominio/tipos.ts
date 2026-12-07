@@ -65,14 +65,33 @@ export interface RestDay {
   day: string
 }
 
+/** Aporte numa meta de poupança (RN50). `day` é a data do aporte; `registered_day`, o dia lógico em que foi registrado. */
+export interface SavingsDeposit {
+  id: string
+  meta_id: string
+  amount_cents: number
+  day: string
+  registered_day: string
+  created_at: string
+}
+
+/** Marca de fixo automático removido do mês (RN44): o fixo não volta naquele mês. */
+export interface FixedRemoval {
+  mes: string // AAAA-MM
+  item_id: string
+  removed_at: string
+}
+
 export interface TabelasApp {
   checkins: Checkin[]
   goals: DayGoal[]
   weights: WeightEntry[]
-  expenses: Expense[]
+  expenses: Expense[] // fixos automáticos usam id `fixo:AAAA-MM:<item>` (RN43)
   water_logs: WaterLog[]
   xp_events: XpEvent[]
   rest_days: RestDay[]
+  savings_deposits: SavingsDeposit[] // a partir do backup v3
+  fixed_removals: FixedRemoval[] // a partir do backup v3
 }
 
 /** Nomes padrão e cores. O usuário pode trocar os nomes pela configuração (ver personalizacao.ts). */

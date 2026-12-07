@@ -1,5 +1,6 @@
-// Personalização do usuário: nome, nomes das áreas, metas sugeridas e agenda. O app nasce genérico;
+// Personalização do usuário: nome, nomes das áreas, metas sugeridas, agenda e bolso (orçamento e metas). O app nasce genérico;
 // os dados entram por um JSON importado em Ajustes e ficam só no aparelho (IndexedDB).
+import { lerBolso, type Bolso } from './bolso'
 import { diaDaSemana, ehDiaValido } from './datas'
 import { AREAS, AREA_SLUGS, type AreaSlug } from './tipos'
 
@@ -18,6 +19,7 @@ export interface Personalizacao {
   areas: Record<AreaSlug, string>
   metas_sugeridas: Sugestao[]
   agenda: Agenda
+  bolso: Bolso | null // orçamento e metas (configuração versão 2); null quando nunca foi importado
 }
 
 const AREAS_BLOCO: string[] = [...AREA_SLUGS, 'comunidade']
@@ -40,6 +42,7 @@ export function personalizacaoPadrao(): Personalizacao {
     areas: Object.fromEntries(AREA_SLUGS.map((s) => [s, AREAS[s].nome])) as Record<AreaSlug, string>,
     metas_sugeridas: SUGESTOES_PADRAO.map((s) => ({ ...s })),
     agenda: agendaVaziaPadrao(),
+    bolso: null,
   }
 }
 
@@ -141,6 +144,11 @@ export function validarPersonalizacao(bruto: unknown): ResultadoPersonalizacao {
     const a = lerAgenda(bruto.agenda)
     if (typeof a === 'string') return falha(a)
     config.agenda = a
+  }
+  if (bruto.bolso != null) {
+    const b = lerBolso(bruto.bolso)
+    if (typeof b === 'string') return falha(b)
+    config.bolso = b
   }
   return { ok: true, config }
 }

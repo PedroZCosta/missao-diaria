@@ -10,6 +10,8 @@ export interface EntradaXpDia {
   goals: DayGoal[]
   hasWeight: boolean
   water: WaterLog | null
+  aportes?: number // aportes registrados neste dia lógico (RN55)
+  metasConcluidas?: string[] // metas cujo aporte que cruzou o alvo foi registrado neste dia
 }
 
 /**
@@ -30,6 +32,9 @@ export function eventosXpDoDia(e: EntradaXpDia): XpEvent[] {
   if (e.night?.diet_score === 3) add('diet', 'dieta', CONFIG.xp.dietBest)
   if (e.night?.diet_score === 2) add('diet', 'dieta', CONFIG.xp.dietMid)
   add('water', 'dieta', xpAgua(e.water))
+  // poupança entra depois da água, sujeita ao mesmo teto (RN55): 15 por dia com aporte, 50 por meta concluída
+  if (e.aportes) add('savings_deposit', null, CONFIG.xp.savingsDeposit)
+  for (const id of e.metasConcluidas ?? []) add('savings_goal_done', null, CONFIG.xp.savingsGoalDone, id)
 
   let restante: number = CONFIG.dailyCap
   const saida: XpEvent[] = []

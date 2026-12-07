@@ -19,6 +19,8 @@ export const CONFIG = {
     sleepFull: 10, // RN25
     sleepNear: 5,
     water: 20, // RN28
+    savingsDeposit: 15, // RN55, uma vez por dia com aporte
+    savingsGoalDone: 50, // RN55, meta concluída
   },
   dailyCap: 400, // teto de XP por dia (RN9)
   dayRingTarget: 150, // alvo visual do anel do painel (não é regra da spec)
@@ -29,7 +31,7 @@ export const CONFIG = {
   weightMax: 300,
   weightConfirmDelta: 3,
   expenseMaxCents: 9_999_999, // RN5
-  schemaVersion: 2, // v2: backup inclui a configuração pessoal (v1 continua importável)
+  schemaVersion: 3, // versão do arquivo de backup. v2: configuração pessoal; v3: aportes e fixos removidos (v1 e v2 continuam importáveis)
 } as const
 
 export const CATEGORIAS_GASTO = [
