@@ -298,6 +298,60 @@ dialog::before{content:"";display:block;width:36px;height:5px;border-radius:3px;
 dialog::backdrop{background:#000b;backdrop-filter:blur(2px)}
 dialog h3{font-size:20px;font-weight:750;margin-bottom:var(--sp2)}
 dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
+/* Falar: cartão do topo, selos "pela fala" e folha de conferência */
+.falar{background:var(--s1);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--line));border-radius:var(--r-md);padding:4px 6px 4px 12px;box-shadow:var(--e1)}
+.falar+.falar-prox{margin-top:var(--sp4)}
+.top+.falar{margin-bottom:var(--sp4)}
+.falar .flin{display:flex;align-items:flex-end;gap:var(--sp2)}
+.falar.off .flin{align-items:center;min-height:44px;font-size:var(--t-sm);color:var(--mu)}
+.falar.off .flin>.ico{color:var(--mu2)}
+.falar label{display:inline-flex;align-items:center;gap:4px;min-height:44px;font-weight:700;font-size:14px;color:var(--ac);flex:none}
+.falar label .ico{width:18px;height:18px}
+.falar textarea{flex:1;min-width:0;height:44px;min-height:44px;max-height:110px;resize:none;padding:10px 6px;background:transparent;border:0;border-bottom:2px solid var(--line-strong);border-radius:0;font:inherit;font-size:16px;line-height:22px;color:inherit;overflow-y:auto;scrollbar-width:none}
+.falar textarea::placeholder{color:var(--mu2);white-space:nowrap}
+.falar textarea:focus{outline:none;border-bottom-color:var(--ac)}
+.falar textarea[aria-invalid=true]{border-bottom-color:var(--er)}
+.falar textarea:disabled{opacity:.5}
+.fbtn{min-height:44px;padding:0 12px;border-radius:var(--r-sm);background:var(--ac);color:var(--ac-tx);font-weight:800;font-size:15px;display:inline-flex;align-items:center;gap:6px;flex:none;transition:transform var(--dur-tap)}
+.fbtn:active{transform:scale(.97)}
+.fbtn[disabled]{background:var(--s3);color:var(--mu);cursor:not-allowed}
+.gira{width:16px;height:16px;border-radius:50%;border:2.5px solid currentColor;border-right-color:transparent;animation:gira .8s linear infinite;flex:none}
+.fnota{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:12px;line-height:14px;color:var(--mu)}
+.fnota.alerta{color:var(--alerta)}.fnota.over{color:var(--er)}
+.fnota .ico{width:14px;height:14px}
+.fnota .ghost{min-height:44px;font-size:14px}
+.ferr{padding:2px 0 6px}
+.fres{padding:8px 0 4px}
+.fent{display:flex;gap:8px;align-items:flex-start;font-weight:650;font-size:15px}
+.fent .ico{width:18px;height:18px;color:var(--ok);margin-top:2px;stroke-width:3}
+.fdisse{font-size:12px;color:var(--mu);margin-top:2px;overflow-wrap:anywhere}
+.fnao,.fpend{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:13px}
+.fnao b,.fpend>b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--alerta)}
+.fnao ul{list-style:none;padding:0;color:var(--mu)}
+.fnao li{margin-top:4px;overflow-wrap:anywhere}
+.fnao li span{color:var(--tx);font-weight:600}
+.facoes{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--sp2);margin-left:-12px}
+.facoes small{flex-basis:100%;margin-left:12px;padding-bottom:4px;font-size:12px;color:var(--mu2)}
+.pend{padding:8px 0;border-bottom:1px solid var(--line)}
+.pend:last-child{border:0}
+.pend .nm{display:block;font-weight:650;font-size:15px;margin-bottom:6px}
+.pend .gin select,.lin .gin select{box-shadow:none;padding-left:var(--sp3);width:132px}
+.pend .gin select[aria-invalid=true]{border-color:var(--er)}
+.lbrow{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-bottom:var(--sp2)}
+.lbrow label,.lbrow .lb{font-weight:700}
+.pfala{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pfala small{font-size:12px;color:var(--mu);font-weight:500}
+.gt .pfala{display:flex;margin-top:4px}
+.selo.fala{font-family:var(--font);font-size:12px;font-weight:700;color:var(--ac);background:var(--ac-soft);padding:2px 8px}
+.selo.confira{font-family:var(--font);font-size:12px;font-weight:700;color:var(--alerta);background:color-mix(in srgb,var(--alerta) 16%,var(--s1));padding:2px 8px}
+.gin>.selo.fala,.exp>.selo.fala{padding:4px;flex:none}
+.falado:not(:focus-visible){outline:1.5px solid var(--ac);outline-offset:3px;border-radius:var(--r-md)}
+.falado-agua .card{border-color:var(--ac)}
+.lin{padding:8px 0 10px;border-bottom:1px solid var(--line)}
+.lin .gin{margin:0}
+.lin .gin input[aria-invalid=true],.lin.ruim .gin select:invalid{border-color:var(--er)}
+.lin .aviso{font-size:13px;display:flex;gap:6px;align-items:center;margin-top:6px}
+.lin .aviso .ico{width:16px;height:16px;flex:none}
 /* carregando */
 .esq{background:var(--s1);border-radius:var(--r-md);margin-bottom:var(--sp3);background-image:linear-gradient(100deg,transparent 30%,#ffffff0a 50%,transparent 70%);background-size:200% 100%;animation:brilho 1.2s linear infinite}
 @keyframes pop{from{transform:scale(.6)}to{transform:scale(1)}}

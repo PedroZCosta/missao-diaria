@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
-import { importarConfiguracao, importarTabelas } from '../dados/banco'
+import { apagarChaveIa, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, salvarChaveIa } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { primeiroDiaComDados } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
+import { testarChave } from '../dados/ia'
 import { backupAtrasado, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
 import { reais } from '../dominio/dinheiro'
 import { CONFIG } from '../dominio/config'
+import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 
 const ROTULOS: Record<string, string> = {
@@ -105,7 +107,9 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 
   return (
     <>
-      <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">Seus dados ficam só neste aparelho.</p></div></header>
+      <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">{dados.falar.estado === 'sem_chave'
+        ? 'Seus dados ficam só neste aparelho.'
+        : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA.'}</p></div></header>
 
       <h2>Backup</h2>
       <section className="card dest">
@@ -137,6 +141,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
         <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. Fica só neste aparelho e vai junto no backup.</p>
       </section>
+
+      <SecaoFalar ctx={ctx} />
 
       <h2>Armazenamento</h2>
       <section className="card" style={{ paddingTop: 4 }}>
@@ -194,6 +200,173 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </div>
           </>
         )}
+      </Dialogo>
+    </>
+  )
+}
+
+/** Texto do aviso "O que sai do aparelho" (RN72), o mesmo na primeira vez e na consulta em Ajustes. */
+function OQueSai() {
+  return (
+    <>
+      <p style={{ marginTop: 8 }}>Para entender a frase, o app envia para a IA, pela internet:</p>
+      <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
+        <li>a frase que você ditar ou digitar (ela pode ter seu peso, sono e gastos de hoje);</li>
+        <li>a data de hoje e os nomes das categorias, das áreas e das metas de hoje.</li>
+      </ul>
+      <p>Não envia: seu histórico, pesos anteriores, orçamento, renda, metas de poupança nem o backup.</p>
+      <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O uso é cobrado na sua conta da IA. Prefira uma chave só para este app, com limite de gasto baixo.</p>
+    </>
+  )
+}
+
+const ESTADO_CHAVE = { ativa: 'ativa', nao_testada: 'não testada', recusada: 'recusada' } as const
+
+/** Seção "Falar" (RN64 a RN67, RN72): colar, salvar e testar, mascarar e remover a chave da API. */
+function SecaoFalar({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx
+  const f = ctx.dados.falar
+  const temChave = f.estado !== 'sem_chave'
+  const [campo, setCampo] = useState('')
+  const [mostrar, setMostrar] = useState(false)
+  const [trocando, setTrocando] = useState(false)
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [dlg, setDlg] = useState<{ tipo: 'aviso'; chave: string } | { tipo: 'texto' } | { tipo: 'remover' } | null>(null)
+  const podeColar = typeof navigator.clipboard?.readText === 'function'
+
+  async function testar(chave: string) {
+    const r = await testarChave(chave)
+    await marcarChaveIa(db, r.estado)
+    await ctx.recarregar()
+    if (r.estado === 'ativa') ctx.avisar('Chave ativa. O Falar está ligado.')
+    else if (r.estado === 'recusada') ctx.avisar(r.erro ? MENSAGEM_ERRO[r.erro] : MENSAGEM_ERRO.chave_recusada, 'erro')
+    else ctx.avisar(r.erro === 'limite' ? MENSAGEM_ERRO.limite : 'Não deu para testar agora. A chave ficou guardada como não testada.', 'erro')
+  }
+  async function guardar(chave: string) {
+    if (ocupado) return
+    setOcupado(true)
+    setDlg(null)
+    try {
+      await salvarChaveIa(db, chave)
+      setCampo('')
+      setMostrar(false)
+      setTrocando(false)
+      await testar(chave)
+    } catch {
+      ctx.avisar('Não consegui guardar a chave. Tente de novo.', 'erro')
+    } finally {
+      setOcupado(false)
+    }
+  }
+  function salvarETestar() {
+    const r = validarChave(campo)
+    if (!r.ok) return setErro(r.erro)
+    // primeira vez: o aviso vem antes de guardar e de qualquer chamada (RN72)
+    if (!f.avisoAceito) return setDlg({ tipo: 'aviso', chave: r.chave })
+    void guardar(r.chave)
+  }
+  async function testarDeNovo() {
+    if (ocupado) return
+    setOcupado(true)
+    try {
+      const chave = await lerChaveIa(db)
+      if (chave) await testar(chave)
+    } catch {
+      ctx.avisar('Não deu para testar agora.', 'erro')
+    } finally {
+      setOcupado(false)
+    }
+  }
+  async function remover() {
+    setDlg(null)
+    try {
+      await apagarChaveIa(db)
+      await ctx.recarregar()
+      ctx.avisar('Chave removida. O Falar foi desligado.')
+    } catch {
+      ctx.avisar('Não consegui remover. Tente de novo.', 'erro')
+    }
+  }
+  async function colar() {
+    try {
+      setCampo((await navigator.clipboard.readText()).trim())
+      setErro('')
+    } catch {
+      setErro('O navegador não deixou colar. Toque no campo e cole por lá.')
+    }
+  }
+
+  const formulario = (
+    <>
+      <label className="field" style={{ marginTop: 12, display: 'block' }}>
+        <span className="lb">Chave da API</span>
+        <input className="fld" type={mostrar ? 'text' : 'password'} autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
+          value={campo} aria-invalid={erro ? true : undefined} onChange={(e) => { setCampo(e.target.value); setErro('') }} />
+      </label>
+      {erro && <p className="err" role="alert">{erro}</p>}
+      <div className="row" style={{ marginTop: 8, gap: 8 }}>
+        {podeColar && <button type="button" className="chip" onClick={colar}>Colar</button>}
+        <button type="button" className="chip" aria-pressed={mostrar} onClick={() => setMostrar(!mostrar)}>Mostrar</button>
+        {trocando && <button type="button" className="ghost" onClick={() => { setTrocando(false); setCampo(''); setErro('') }}>Cancelar</button>}
+      </div>
+      <button type="button" className="cta" style={{ marginTop: 12 }} disabled={ocupado} onClick={salvarETestar}>
+        {ocupado ? <><span className="gira" />Testando...</> : <><Icone nome="check" />Salvar e testar</>}
+      </button>
+    </>
+  )
+
+  return (
+    <>
+      <h2>Falar</h2>
+      <section className="card" style={{ paddingTop: temChave ? 4 : undefined }}>
+        {temChave ? (
+          <>
+            <div className="kv"><span>Chave</span><b className="num">{mascararChave(f.final)}</b></div>
+            <div className="kv">
+              <span>Estado</span>
+              <b className={f.estado === 'ativa' ? 'good' : 'alerta'}>
+                <Icone nome={f.estado === 'ativa' ? 'check' : 'alert'} />
+                {ESTADO_CHAVE[f.estado as keyof typeof ESTADO_CHAVE]}{f.testadaEm ? `, testada em ${quando(f.testadaEm)}` : ''}
+              </b>
+            </div>
+            {f.estado === 'recusada' && <p className="err">A chave foi recusada. Cole outra em "Trocar chave".</p>}
+            {trocando ? formulario : (
+              <>
+                <button type="button" className="btn2" style={{ marginTop: 12 }} disabled={ocupado} onClick={testarDeNovo}>
+                  {ocupado ? <><span className="gira" />Testando...</> : 'Testar de novo'}
+                </button>
+                <button type="button" className="btn2" style={{ marginTop: 8 }} onClick={() => setTrocando(true)}>Trocar chave</button>
+                <button type="button" className="btn2 danger" style={{ marginTop: 8 }} onClick={() => setDlg({ tipo: 'remover' })}>Remover chave</button>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="mut" style={{ fontSize: 14 }}>Dite ou digite uma frase e o app preenche o check-in. Precisa de uma chave da API, que fica só neste aparelho e não entra no backup.</p>
+            {formulario}
+          </>
+        )}
+        <button type="button" className="ghost" style={{ marginTop: 8, paddingLeft: 0 }} onClick={() => setDlg({ tipo: 'texto' })}>O que sai do aparelho</button>
+      </section>
+
+      <Dialogo aberto={dlg?.tipo === 'aviso' || dlg?.tipo === 'texto'} aoFechar={() => setDlg(null)} titulo="O que sai do aparelho">
+        <OQueSai />
+        <div className="acoes">
+          {dlg?.tipo === 'aviso' ? (
+            <>
+              <button type="button" className="cta" onClick={() => void guardar(dlg.chave)}>Entendi, ligar o Falar</button>
+              <button type="button" className="btn2" onClick={() => setDlg(null)}>Agora não</button>
+            </>
+          ) : <button type="button" className="btn2" onClick={() => setDlg(null)}>Fechar</button>}
+        </div>
+      </Dialogo>
+      <Dialogo aberto={dlg?.tipo === 'remover'} aoFechar={() => setDlg(null)} titulo="Remover a chave?">
+        <p className="mut">O Falar será desligado. Seus registros não mudam.</p>
+        <div className="acoes">
+          <button type="button" className="btn2 danger" onClick={() => void remover()}>Remover chave</button>
+          <button type="button" className="btn2" onClick={() => setDlg(null)}>Cancelar</button>
+        </div>
       </Dialogo>
     </>
   )
