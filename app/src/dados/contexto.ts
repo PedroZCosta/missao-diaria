@@ -1,6 +1,21 @@
 import type { Banco, Dados } from './banco'
+import type { Deps, Progresso, ResultadoSync } from './sync'
 
 export type Tela = 'hoje' | 'semana' | 'gastos' | 'ajustes' | 'manha' | 'noite'
+
+/** Sincronização vista pelas telas. `deps` é nulo quando o build não traz o endereço do servidor: aí nada de conta aparece. */
+export interface SyncCtx {
+  deps: Deps | null
+  online: boolean
+  /** Ciclo em andamento há mais de 1 segundo (antes disso o ícone não muda, RN156). */
+  ocupado: boolean
+  progresso: Progresso | null
+  /** Roda um ciclo agora e atualiza as telas. Nunca lança. */
+  sincronizar: () => Promise<ResultadoSync | null>
+  /** Ajustes deve abrir em "Versões substituídas" (toque em "Ver" no aviso de conflito). */
+  abrirVersoes: boolean
+  fecharVersoes: () => void
+}
 
 export interface Ctx {
   db: Banco
@@ -11,4 +26,5 @@ export interface Ctx {
   recarregar: () => Promise<Dados>
   avisar: (texto: string, tipo?: 'ok' | 'erro') => void
   irPara: (t: Tela) => void
+  sync: SyncCtx
 }

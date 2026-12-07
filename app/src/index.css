@@ -360,4 +360,25 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
 @keyframes brilho{from{background-position:150% 0}to{background-position:-50% 0}}
 @keyframes gira{to{transform:rotate(360deg)}}
 @keyframes folha{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+/* Sincronização: ícone de estado em Hoje, linha de aviso do check-in e folhas da primeira sincronização */
+.syncico{width:44px;height:44px;margin:-4px -8px 0 0;border-radius:var(--r-pill);display:grid;place-items:center;color:var(--mu);flex:none}
+.syncico .ico{width:22px;height:22px}
+.syncico.sem_rede{color:var(--mu2);opacity:.7}
+.syncico.erro,.syncico.sessao{color:var(--alerta)}
+.syncico.enviando .ico{animation:pulsa 1.2s ease-in-out infinite}
+.syncico:active{background:var(--s2)}
+@keyframes pulsa{50%{opacity:.45}}
+.mudou{font-size:var(--t-sm);color:var(--warn);padding:var(--sp2) 0}
+.selo{font-size:var(--t-cap);font-weight:800;padding:2px 8px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--ac-tx) 18%,transparent);text-transform:uppercase;letter-spacing:.04em}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp2);margin:var(--sp3) 0}
+.nums div{background:var(--s2);border-radius:var(--r-sm);padding:var(--sp2) var(--sp3);font-size:var(--t-sm);color:var(--mu)}
+.nums b{display:block;font-size:var(--t-lead);color:var(--tx);font-family:var(--font-num)}
+.versao{padding:var(--sp3) 0;border-bottom:1px solid var(--line);font-size:14px}
+.versao p{color:var(--mu);margin-top:2px}
+.kv b.longo{font-weight:500;font-size:14px;text-align:left;max-width:68%;align-items:flex-start}
+.kv b.longo .ico{flex:none;margin-top:2px}
+.banner .ghost{padding:0 var(--sp2);flex:none}
+/* faixa com duas ações: o texto ocupa a linha de cima e os botões descem */
+.banner.duas{flex-wrap:wrap;row-gap:0}
+.banner.duas .sp{flex:1 1 70%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

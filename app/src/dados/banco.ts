@@ -6,6 +6,7 @@ import { ehDiaValido } from '../dominio/datas'
 import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS_SYNC, type Pendente, type TabelaSync } from '../dominio/sync'
 import { ehFixo, fixosDoMes, itemDoFixo, metasConcluidasNoDia, type Bolso } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
+import { lerResumoSync, META_SYNC, type ResumoSync } from './sync-estado'
 import type {
   AreaSlug, Checkin, DayGoal, Expense, FixedRemoval, RestDay, SavingsDeposit, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
 } from '../dominio/tipos'
@@ -120,10 +121,12 @@ export interface Dados extends TabelasApp {
   ultimoExport: string | null
   config: Personalizacao
   falar: ResumoFalar
+  /** Estado da sincronização para as telas (conta, pendências, último ciclo). Nunca a sessão. */
+  sync: ResumoSync
 }
 
 /** Configuração guardada (JSON em meta); inválida ou ausente volta ao padrão genérico. */
-function lerConfig(json?: string): Personalizacao {
+export function lerConfig(json?: string): Personalizacao {
   if (!json) return personalizacaoPadrao()
   try {
     const r = validarPersonalizacao(JSON.parse(json))
@@ -141,14 +144,14 @@ export async function salvarConfig(db: Banco, c: Personalizacao): Promise<void> 
 }
 
 export async function carregarTudo(db: Banco): Promise<Dados> {
-  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, ult, cfg, falar] = await Promise.all([
+  const [checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals, ult, cfg, falar, sync] = await Promise.all([
     db.getAll('checkins'), db.getAll('goals'), db.getAll('weights'), db.getAll('expenses'),
     db.getAll('water_logs'), db.getAll('xp_events'), db.getAll('rest_days'), db.getAll('savings_deposits'), db.getAll('fixed_removals'),
-    db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'), lerResumoFalar(db),
+    db.get('meta', 'ultimo_export'), db.get('meta', 'configuracao'), lerResumoFalar(db), lerResumoSync(db),
   ])
   return {
     checkins, goals, weights, expenses, water_logs, xp_events, rest_days, savings_deposits, fixed_removals,
-    ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value), falar,
+    ultimoExport: ult?.value ?? null, config: lerConfig(cfg?.value), falar, sync,
   }
 }
 
@@ -210,23 +213,24 @@ export async function apagarChaveIa(db: Banco): Promise<void> {
 }
 
 const agora = () => new Date().toISOString()
-const abrirTx = (db: Banco) => db.transaction([...TODAS], 'readwrite')
-type Tx = ReturnType<typeof abrirTx>
-const configDaTx = async (tx: Tx) => lerConfig((await tx.objectStore('meta').get('configuracao'))?.value)
+// `abrirTx`, `gravar`, `estadoSync`, `recalcularXp` e `gerarFixosTx` são exportados só para `banco-sync.ts`, que aplica o que chega do servidor.
+export const abrirTx = (db: Banco) => db.transaction([...TODAS], 'readwrite')
+export type Tx = ReturnType<typeof abrirTx>
+export const configDaTx = async (tx: Tx) => lerConfig((await tx.objectStore('meta').get('configuracao'))?.value)
 
 // ---------- formato da sincronização: carimbo e pendência em toda gravação ----------
 // Toda gravação e exclusão nas stores sincronizadas passa por `gravar` e `apagar`, na mesma transação do dado.
 // Estado do aparelho em `meta` (chaves `sync_*`): fora de `Dados`, do backup e de `importarTabelas`.
 
-const META_RELOGIO = 'sync_relogio' // último carimbo emitido ou visto
-const META_DESVIO = 'sync_desvio' // diferença medida contra a hora do servidor, em ms
-const META_USUARIO = 'sync_user_id' // conta a que o aparelho está vinculado; vazio enquanto não houver sincronização
+const META_RELOGIO = META_SYNC.relogio // último carimbo emitido ou visto
+const META_DESVIO = META_SYNC.desvio // diferença medida contra a hora do servidor, em ms
+const META_USUARIO = META_SYNC.usuario // conta a que o aparelho está vinculado; vazio enquanto não houver sincronização
 
 interface EstadoSyncTx { carimbo: string; vinculado: boolean }
 const estadoDasTx = new WeakMap<Tx, Promise<EstadoSyncTx>>()
 
 /** Um carimbo do relógio híbrido por transação (uma ação do usuário), já guardado como o último emitido. */
-function estadoSync(tx: Tx): Promise<EstadoSyncTx> {
+export function estadoSync(tx: Tx): Promise<EstadoSyncTx> {
   let estado = estadoDasTx.get(tx)
   if (!estado) {
     estado = (async () => {
@@ -242,7 +246,7 @@ function estadoSync(tx: Tx): Promise<EstadoSyncTx> {
 }
 
 /** Grava o registro com `updated_at` e anota a pendência. `carimboFixo` é só para geração automática (fixos do mês). */
-async function gravar<T extends TabelaSync>(tx: Tx, tabela: T, registro: Omit<Esquema[T]['value'], 'updated_at'>, carimboFixo?: string): Promise<void> {
+export async function gravar<T extends TabelaSync>(tx: Tx, tabela: T, registro: Omit<Esquema[T]['value'], 'updated_at'>, carimboFixo?: string): Promise<void> {
   const updated_at = carimboFixo ?? (await estadoSync(tx)).carimbo
   await tx.objectStore(tabela).put({ ...registro, updated_at } as never)
   await tx.objectStore('sync_pendentes').put({ tabela, id: idSync(tabela, registro as Record<string, unknown>), alterado_em: updated_at, excluido: false })
@@ -263,7 +267,7 @@ async function apagar(tx: Tx, tabela: TabelaSync, chave: string | [string, strin
   else await tx.objectStore('sync_pendentes').delete([tabela, id])
 }
 
-async function pendenciaDaConfig(tx: Tx) {
+export async function pendenciaDaConfig(tx: Tx) {
   await tx.objectStore('sync_pendentes').put({ tabela: TABELA_CONFIG, id: ID_CONFIG, alterado_em: (await estadoSync(tx)).carimbo, excluido: false })
 }
 
@@ -279,7 +283,7 @@ async function gravarConfig(tx: Tx, c: Personalizacao) {
  * Recalcula os eventos de XP de um dia a partir do estado gravado (idempotente, RN28).
  * XP é derivado e não sincroniza: `xp_events` e `xp_granted` são gravados direto, sem carimbo novo nem pendência.
  */
-async function recalcularXp(tx: Tx, day: string) {
+export async function recalcularXp(tx: Tx, day: string) {
   const [morning, night, water, pesoM, pesoA] = await Promise.all([
     tx.objectStore('checkins').get(`${day}:morning`),
     tx.objectStore('checkins').get(`${day}:night`),
@@ -493,7 +497,7 @@ export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: s
  * Fixo gerado sozinho leva carimbo fixo, a meia-noite do dia de vencimento, e não a hora atual: dois aparelhos geram
  * o mesmo registro, e um ajuste ou remoção feitos à mão (relógio normal) sempre vencem a geração automática.
  */
-async function gerarFixosTx(tx: Tx, bolso: Bolso | null, hoje: string): Promise<number> {
+export async function gerarFixosTx(tx: Tx, bolso: Bolso | null, hoje: string): Promise<number> {
   let criados = 0
   for (const f of fixosDoMes(bolso, hoje)) {
     if (!f.devido) continue

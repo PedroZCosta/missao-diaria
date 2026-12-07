@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Agua } from '../componentes/Agua'
 import { Icone } from '../componentes/Icone'
 import { alternarFolga, alternarMeta, salvarAgua } from '../dados/banco'
+import { definirMeta } from '../dados/banco-sync'
+import { META_SYNC } from '../dados/sync-estado'
 import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, primeiroDiaComDados, sequenciaDe, xpDoDia } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
@@ -12,6 +14,7 @@ import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
 import { ehFolga } from '../dominio/sequencia'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
 import { AREAS } from '../dominio/tipos'
+import { ERRO_LONGO_MS, ICONE_ESTADO, indicadorDe, NOME_ESTADO } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const minutos = (h: string) => +h.slice(0, 2) * 60 + +h.slice(3, 5)
@@ -27,6 +30,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite'
   const manha = dados.checkins.find((c) => c.id === `${hoje}:morning`)
   const noite = dados.checkins.find((c) => c.id === `${hoje}:night`)
+  // hora em que o check-in foi feito (`created_at`): `updated_at` muda ao restaurar um backup ou sincronizar
   const horaDe = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: CONFIG.timezone }) : '')
   const folgaDeclarada = dados.rest_days.some((r) => r.day === hoje)
   const folga = ehFolga(hoje, new Set(dados.rest_days.map((r) => r.day)))
@@ -36,6 +40,17 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   const agoraMin = minutosDoDiaLogico(agora) + CONFIG.rolloverHour * 60
   const atrasado = backupAtrasado(dados.ultimoExport, primeiroDiaComDados(dados), hoje)
   const [exportando, setExportando] = useState(false)
+  // sincronização: só existe para quem ligou (RN153). Sem conta, nada disto aparece.
+  const conta = ctx.sync.deps ? dados.sync.conta : null
+  const estadoSync = indicadorDe(dados, ctx.sync.online, ctx.sync.ocupado)
+  const erroSync = dados.sync.ultima.erro
+  const diasDeErro = erroSync && erroSync.tipo !== 'rede' && ctx.sync.online ? Math.floor((agora.getTime() - Date.parse(erroSync.desde)) / 86_400_000) : 0
+  const erroLongo = Boolean(erroSync && erroSync.tipo !== 'rede' && ctx.sync.online && agora.getTime() - Date.parse(erroSync.desde) > ERRO_LONGO_MS)
+  const faixaSync = conta && dados.sync.faixaOculta !== hoje ? (dados.sync.expirada ? 'sessao' : erroLongo ? 'erro' : null) : null
+  async function esconderFaixa() {
+    await definirMeta(db, META_SYNC.faixa, hoje)
+    await ctx.recarregar()
+  }
 
   // M10: só o bloco atual e os 2 seguintes, salvo se pedir o dia todo
   const blocos = (agenda ?? []).map((a) => {
@@ -86,13 +101,29 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
             <div className="bar fina" aria-hidden="true"><i style={{ width: `${Math.min(100, (xp / CONFIG.dayRingTarget) * 100)}%` }} /></div>
           </div>
         </div>
+        {conta && (
+          <button type="button" className={`syncico ${estadoSync}`} aria-label={`Sincronização: ${NOME_ESTADO[estadoSync]}`} onClick={() => ctx.irPara('ajustes')}>
+            <Icone nome={ICONE_ESTADO[estadoSync]} />
+          </button>
+        )}
         <span className="pill fire"><Icone nome="flame" /><span className="sr">Sequência:</span><span className="num">{seq.atual}</span> {seq.atual === 1 ? 'dia' : 'dias'}</span>
       </header>
+
+      {faixaSync && (
+        <div className="banner duas" role="status">
+          <Icone nome={faixaSync === 'sessao' ? 'nuvem_cadeado' : 'nuvem_alerta'} />
+          <span className="sp">{faixaSync === 'sessao'
+            ? 'Sessão expirada. Seus registros continuam salvos aqui.'
+            : `Faz ${diasDeErro} ${diasDeErro === 1 ? 'dia' : 'dias'} que a sincronização falha.`}</span>
+          <button type="button" className="ghost" onClick={() => ctx.irPara('ajustes')}>{faixaSync === 'sessao' ? 'Entrar de novo' : 'Ver'}</button>
+          <button type="button" className="ghost" onClick={esconderFaixa}>Agora não</button>
+        </div>
+      )}
 
       {atrasado && (
         <div className="banner" role="status">
           <Icone nome="alert" />
-          <span className="sp">Faz mais de {CONFIG.backupWarnDays} dias sem backup. Seus dados ficam só neste aparelho.</span>
+          <span className="sp">Faz mais de {CONFIG.backupWarnDays} dias sem backup. {conta ? 'A sincronização não substitui o backup.' : 'Seus dados ficam só neste aparelho.'}</span>
           <button type="button" className="ghost" disabled={exportando} onClick={exportar}>Exportar</button>
         </div>
       )}
@@ -144,11 +175,11 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
       <div className="short">
         <button type="button" className={`sc ${manha ? 'done' : ''}`} onClick={() => ctx.irPara('manha')}>
           <Icone nome="sun" /><b>Manhã</b><small>Peso, sono, energia e metas</small>
-          <span className="tag">{manha ? <><Icone nome="check" />Feito às {horaDe(manha.updated_at)}</> : 'Fazer agora'}</span>
+          <span className="tag">{manha ? <><Icone nome="check" />Feito às {horaDe(manha.created_at)}</> : 'Fazer agora'}</span>
         </button>
         <button type="button" className={`sc ${noite ? 'done' : ''}`} onClick={() => ctx.irPara('noite')}>
           <Icone nome="moon" /><b>Noite</b><small>Metas, treino, dieta e gastos</small>
-          <span className="tag">{noite ? <><Icone nome="check" />Feito às {horaDe(noite.updated_at)}</> : 'Fazer agora'}</span>
+          <span className="tag">{noite ? <><Icone nome="check" />Feito às {horaDe(noite.created_at)}</> : 'Fazer agora'}</span>
         </button>
       </div>
       <button type="button" className="chip" style={{ marginTop: 12 }} aria-pressed={folga} disabled={folga && !folgaDeclarada} onClick={folgar}>
