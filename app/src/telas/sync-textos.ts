@@ -17,8 +17,8 @@ export const ROTULOS: Record<string, string> = {
 export const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: CONFIG.timezone })
 export const milhar = (n: number) => n.toLocaleString('pt-BR')
 
-/** Validade do código do e-mail (padrão do serviço; ajustar se o painel for configurado com outro prazo). */
-export const VALIDADE_CODIGO_MS = 60 * 60_000
+/** Validade do código do e-mail: 10 minutos, o prazo que o painel do servidor deve usar ("Email OTP Expiration" em 600 segundos). */
+export const VALIDADE_CODIGO_MS = 10 * 60_000
 export const ESPERA_REENVIO_SEG = 60
 /** Depois disto com erro e rede disponível, Hoje mostra a faixa (RN155). */
 export const ERRO_LONGO_MS = 24 * 60 * 60_000
@@ -33,6 +33,19 @@ export const MENSAGEM_ERRO_SYNC: Record<TipoErroSync, string> = {
   app_antigo: 'Atualize o app para voltar a sincronizar.',
   sem_espaco: 'O servidor está sem espaço.',
   invalido: 'O servidor não aceitou a sincronização agora. Seus registros continuam salvos aqui.',
+  nao_liberada: 'Este e-mail não está liberado neste servidor. Seus registros continuam salvos aqui.',
+  cota: 'O servidor recusou novos registros: limite de armazenamento atingido. Seus registros continuam salvos aqui.',
+}
+export const MENSAGEM_NAO_LIBERADA = 'Este e-mail não está liberado neste servidor.'
+export const MENSAGEM_COTA = 'O servidor recusou novos registros: limite de armazenamento atingido.'
+export const MENSAGEM_CONTA_APAGADA = 'A conta foi apagada em outro aparelho. Seus registros continuam aqui.'
+
+/** "A conta foi restaurada de um backup em 07/12 às 10:02. 3 alterações deste aparelho não entraram." (RN166) */
+export function avisoDeRestauracao(em: string, perdidas: number): string {
+  const d = new Date(em)
+  const dia = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: CONFIG.timezone })
+  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: CONFIG.timezone })
+  return `A conta foi restaurada de um backup em ${dia} às ${hora}. ${perdidas === 1 ? '1 alteração deste aparelho não entrou' : `${milhar(perdidas)} alterações deste aparelho não entraram`}.`
 }
 
 /** Mensagem de erro do login (seção 7.8 da spec), sem código técnico. */
@@ -41,7 +54,10 @@ export function mensagemDoLogin(e: unknown, online: boolean, codigoVencido = fal
   if (e.tipo === 'rede') return online ? 'Não consegui falar com o servidor agora. Tente de novo mais tarde.' : 'Sem internet. Para entrar é preciso estar conectado.'
   if (e.tipo === 'limite') return `Muitos códigos pedidos. Tente de novo ${e.esperaSeg ? `em ${Math.ceil(e.esperaSeg / 60)} ${Math.ceil(e.esperaSeg / 60) === 1 ? 'minuto' : 'minutos'}` : 'mais tarde'}.`
   if (e.tipo === 'codigo') return codigoVencido ? 'Este código venceu. Peça outro.' : 'Código incorreto. Confira e tente de novo.'
-  if (e.tipo === 'invalido') return 'Confira o e-mail.'
+  if (e.tipo === 'nao_liberada') return MENSAGEM_NAO_LIBERADA
+  if (e.tipo === 'cota') return MENSAGEM_COTA
+  if (e.tipo === 'conta_apagada') return MENSAGEM_CONTA_APAGADA
+  if (e.tipo === 'invalido') return e.codigo === 'resposta_invalida' ? 'O servidor respondeu de um jeito inesperado. Tente de novo mais tarde.' : 'Confira o e-mail.'
   return 'Não consegui falar com o servidor agora. Tente de novo mais tarde.'
 }
 

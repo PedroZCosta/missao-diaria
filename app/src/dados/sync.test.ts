@@ -5,12 +5,13 @@ import {
   registrarGastos, removerFixo, removerGastoAvulso, salvarAgua, salvarChaveIa, salvarManha, salvarNoite, tabelasDe, type Banco,
 } from './banco'
 import { usarVersao } from './banco-sync'
-import { entrar, lerSessao, sair, tokenValido } from './sessao'
-import { confirmarPrimeira, desistirDaPrimeira, sincronizar, sondarPrimeira, type Deps, type EscolhaPrimeira } from './sync'
-import { configDoBuild, criarCliente, ErroHttp, type ClienteSync } from './sync-http'
+import { entrar, lerSessao, reautenticar, sair, tokenValido } from './sessao'
+import { apagarDoServidor, confirmarPrimeira, desistirDaPrimeira, restaurarComConta, sincronizar, sondarPrimeira, type Deps, type EscolhaPrimeira } from './sync'
+import { MAXIMO_VERSOES, podarVersoes } from './sync-estado'
+import { configDoBuild, criarCliente, ErroHttp, SUPABASE, type ClienteSync } from './sync-http'
 import { criarServidorFalso, type ServidorFalso } from './teste/servidor-falso'
-import { montarBackup, validarArquivoConfiguracao } from '../dominio/backup'
-import { estadoDoIndicador, FORMATO, normalizarEmail, soDigitos } from '../dominio/sync'
+import { montarBackup, validarArquivoConfiguracao, validarBackup } from '../dominio/backup'
+import { estadoDoIndicador, FORMATO, normalizarEmail, paraRemoto, soDigitos } from '../dominio/sync'
 
 // Tudo fictício: e-mails, endereço do servidor, chaves e valores.
 const URL_FALSA = 'https://sincronizacao.exemplo.invalid'
@@ -91,6 +92,15 @@ describe('sem conta e sem configuração do servidor', () => {
     expect(configDoBuild({ VITE_SUPABASE_URL: URL_FALSA })).toBeNull()
     expect(configDoBuild({ VITE_SUPABASE_URL: `${URL_FALSA}/`, VITE_SUPABASE_KEY: 'chave-publica-ficticia' })).toEqual({ url: URL_FALSA, chave: 'chave-publica-ficticia' })
   })
+  it('endereço do servidor sem https é recusado; http só vale para localhost no servidor de desenvolvimento', () => {
+    const chave = { VITE_SUPABASE_KEY: 'chave-publica-ficticia' }
+    expect(configDoBuild({ ...chave, VITE_SUPABASE_URL: 'http://sincronizacao.exemplo.invalid' })).toBeNull()
+    expect(configDoBuild({ ...chave, VITE_SUPABASE_URL: 'http://sincronizacao.exemplo.invalid', DEV: true })).toBeNull()
+    expect(configDoBuild({ ...chave, VITE_SUPABASE_URL: 'ftp://sincronizacao.exemplo.invalid' })).toBeNull()
+    expect(configDoBuild({ ...chave, VITE_SUPABASE_URL: 'http://localhost:54321' })).toBeNull()
+    expect(configDoBuild({ ...chave, VITE_SUPABASE_URL: 'http://localhost:54321', DEV: true })).toEqual({ url: 'http://localhost:54321', chave: chave.VITE_SUPABASE_KEY })
+    expect(configDoBuild({ ...chave, VITE_SUPABASE_URL: 'http://localhost.exemplo.invalid', DEV: true })).toBeNull()
+  })
   it('um dia inteiro de uso sem conta não faz nenhuma chamada (RN110)', async () => {
     const a = await aparelho('iPhone')
     await importarConfiguracao(a.db, config('Ana'), DIA)
@@ -122,7 +132,9 @@ describe('login e sessão', () => {
     expect(await lerSessao(a.db)).toBeNull()
     const s = await entrar(a.db, a.cliente, EMAIL, '123456', Date.now())
     expect(s).toMatchObject({ email: EMAIL, user_id: servidor.idDe(EMAIL) })
-    await expect(a.cliente.pedirCodigo('estranho@exemplo.com')).resolves.toBeUndefined()
+    // não lança e a tela trata igual; a resposta só serve ao aparelho que já tinha sessão dessa conta
+    await expect(a.cliente.pedirCodigo('estranho@exemplo.com')).resolves.toBe('nao_liberado')
+    await expect(a.cliente.pedirCodigo(EMAIL)).resolves.toBe('enviado')
     await expect(a.cliente.verificarCodigo('estranho@exemplo.com', '123456')).rejects.toMatchObject({ tipo: 'codigo' })
   })
   it('limite de envio, servidor fora e falta de rede viram erros distintos, sem texto do servidor', async () => {
@@ -330,7 +342,8 @@ describe('primeira sincronização', () => {
     expect(await retrato(a)).toEqual(await retrato(c))
     expect((await substituidas(a)).filter((v) => v.motivo === 'restauracao').map((v) => v.perdeu.dados?.amount_cents)).toEqual([700])
     expect(servidor.vivos(EMAIL).some((l) => l.dados?.amount_cents === 700)).toBe(false)
-    expect((await carregarTudo(a.db)).sync.nota).toMatchObject({ perdidas: 1 })
+    // a manhã editada (check-in, meta e peso) perdeu para a troca, e o gasto novo saiu: 4 alterações não entraram
+    expect((await carregarTudo(a.db)).sync.nota).toMatchObject({ perdidas: 4 })
     await sync(b)
     expect(await retrato(b)).toEqual(await retrato(c))
   })
@@ -689,6 +702,294 @@ describe('sincronização contínua entre dois aparelhos', () => {
     expect(['sessao_expirada', 'conta_apagada']).toContain(r.estado)
     expect(servidor.linhas(EMAIL)).toHaveLength(0)
     expect((await carregarTudo(a.db)).checkins).toHaveLength(1)
+  })
+})
+
+describe('backup com conta, apagar do servidor e o que acontece nos outros aparelhos', () => {
+  let a: Aparelho
+  let b: Aparelho
+  beforeEach(async () => {
+    a = await aparelho('iPhone')
+    b = await aparelho('Mac')
+    await importarConfiguracao(a.db, config('Ana'), DIA)
+    await manha(a, 7)
+    await registrarGastos(a.db, DIA, [{ category: 'Lazer', amount_cents: 1200, note: null }])
+    await ligar(a, { modo: 'enviar' })
+    await ligar(b, { modo: 'baixar' })
+    passar(MIN)
+  })
+  const backupDe = async (x: Aparelho) => {
+    const d = await carregarTudo(x.db)
+    const r = validarBackup(JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))))
+    if (!r.ok) throw new Error(r.erro)
+    return r
+  }
+  const restaurar = (x: Aparelho, r: { tabelas: object; configuracao: unknown }) => restaurarComConta(x.db, x.deps, r as never, DIA)
+
+  it('restaurar com conta troca o aparelho, a conta e os outros aparelhos; o que esperava em outro aparelho não entra e fica guardado (RN165, RN166)', async () => {
+    await salvarChaveIa(a.db, CHAVE_IA)
+    const copia = await backupDe(a)
+    const antes = await retrato(a)
+    expect(JSON.stringify(antes)).toContain('updated_at')
+    // depois do backup: o iPhone lança mais um gasto e sincroniza; o Mac, sem rede, edita a manhã e lança outro
+    await registrarGastos(a.db, DIA, [{ category: 'Mercado', amount_cents: 4590, note: null }])
+    await sync(a)
+    await manha(b, 9)
+    await registrarGastos(b.db, DIA, [{ category: 'Transporte', amount_cents: 700, note: null }])
+    passar(MIN)
+
+    expect(await restaurar(a, copia)).toBe('ok')
+    // o conteúdo volta a ser o do arquivo; só a data de alteração é nova, porque restaurar é uma ação de agora
+    const semData = (r: object) => JSON.stringify(r).replace(/\\"updated_at\\":\\"[^"\\]+\\"/g, '')
+    expect(semData(await retrato(a))).toBe(semData(antes))
+    expect(await pendentes(a)).toBe(0)
+    expect((await carregarTudo(a.db)).falar.estado).not.toBe('sem_chave')
+    const vivos = servidor.vivos(EMAIL)
+    expect(vivos.filter((l) => l.tabela === 'expenses').map((l) => l.dados?.amount_cents).sort()).toEqual([1200, 2990])
+    expect(vivos.some((l) => l.tabela === 'config')).toBe(true)
+
+    passar(MIN)
+    const r = await sync(b)
+    expect(r.estado).toBe('ok')
+    // a manhã editada (check-in e peso) e o gasto novo não entraram; a meta ficou igual à do backup e não conta
+    expect(r.restauracao).toMatchObject({ perdidas: 3 })
+    expect(await retrato(b)).toEqual(await retrato(a))
+    const db = await carregarTudo(b.db)
+    expect(db.sync.nota).toMatchObject({ perdidas: 3 })
+    expect(db.sync.substituidas.map((v) => v.tabela).sort()).toEqual(['checkins', 'expenses', 'weights'])
+    expect(db.sync.substituidas.find((v) => v.tabela === 'expenses')).toMatchObject({ motivo: 'restauracao', perdeu: { dados: { amount_cents: 700 } } })
+    expect(servidor.vivos(EMAIL).some((l) => l.dados?.amount_cents === 700 || l.dados?.amount_cents === 4590)).toBe(false)
+    // uma alteração feita depois da restauração sincroniza normalmente
+    await registrarGastos(b.db, DIA, [{ category: 'Saúde', amount_cents: 800, note: null }])
+    await sync(b)
+    await sync(a)
+    expect(await retrato(a)).toEqual(await retrato(b))
+  })
+
+  it('restauração que falha no servidor não muda nada, nem no aparelho nem na conta', async () => {
+    const copia = await backupDe(a)
+    await registrarGastos(a.db, DIA, [{ category: 'Mercado', amount_cents: 4590, note: null }])
+    await sync(a)
+    const [local, conta] = [await retrato(a), servidor.tudoComoTexto()]
+    servidor.controle.falha = 500
+    await expect(restaurar(a, copia)).rejects.toMatchObject({ tipo: 'servidor' })
+    servidor.controle.falha = null
+    servidor.controle.erroSql = { funcoes: ['sync_substituir_tudo'], sqlstate: SUPABASE.codigosCotaEstourada[0] }
+    await expect(restaurar(a, copia)).rejects.toMatchObject({ tipo: 'cota' })
+    servidor.controle.erroSql = null
+    servidor.controle.offline = true
+    await expect(restaurar(a, copia)).rejects.toMatchObject({ tipo: 'rede' })
+    servidor.controle.offline = false
+    expect(await retrato(a)).toEqual(local)
+    expect(servidor.tudoComoTexto()).toBe(conta)
+    expect((await sync(a)).estado).toBe('ok')
+  })
+
+  it('backup v2 com conta só troca as tabelas que traz: valores guardados e fixos removidos continuam na conta (RN165)', async () => {
+    await registrarAporte(a.db, { meta_id: 'viagem', amount_cents: 5000, day: DIA, registered_day: DIA })
+    await removerFixo(a.db, `fixo:${DIA.slice(0, 7)}:streaming`)
+    await sync(a)
+    const d = await carregarTudo(a.db)
+    const { savings_deposits: _a, fixed_removals: _f, ...setes } = tabelasDe(d)
+    void _a; void _f
+    const v2 = validarBackup(JSON.parse(JSON.stringify({ app: 'missao-diaria', schema_version: 2, exported_at: new Date().toISOString(), tabelas: { ...setes, expenses: [] }, configuracao: d.config })))
+    if (!v2.ok) throw new Error(v2.erro)
+    passar(MIN)
+    expect(await restaurar(a, v2)).toBe('ok')
+    const vivos = servidor.vivos(EMAIL).map((l) => l.tabela)
+    expect(vivos).toContain('savings_deposits')
+    expect(vivos).toContain('fixed_removals')
+    expect(vivos).not.toContain('expenses')
+    await sync(b)
+    expect(await retrato(b)).toEqual(await retrato(a))
+    expect((await carregarTudo(b.db)).savings_deposits).toHaveLength(1)
+  })
+
+  it('apagar do servidor pede login recente; confirmado, a conta some, o aparelho desconecta e mantém tudo (RN161)', async () => {
+    passar(11 * MIN)
+    servidor.controle.pedidos.length = 0
+    await expect(apagarDoServidor(a.db, a.deps)).rejects.toMatchObject({ tipo: 'login_recente' })
+    expect(servidor.controle.pedidos).toHaveLength(0)
+    // código novo: errado não vale, o certo troca a sessão por uma recente da mesma conta
+    await a.cliente.pedirCodigo(EMAIL)
+    await expect(reautenticar(a.db, a.cliente, EMAIL, '000000', Date.now())).rejects.toMatchObject({ tipo: 'codigo' })
+    await reautenticar(a.db, a.cliente, EMAIL, '123456', Date.now())
+    expect((await carregarTudo(a.db)).sync.entrouEm).toBe(Date.now())
+    await manha(a, 8) // alteração esperando na hora de apagar
+    const local = await retrato(a)
+    expect(await apagarDoServidor(a.db, a.deps)).toEqual({ contaApagada: true })
+    expect(servidor.linhas(EMAIL)).toHaveLength(0)
+    expect(await retrato(a)).toEqual(local)
+    const d = await carregarTudo(a.db)
+    expect(d.sync).toMatchObject({ conta: null, vinculada: false, nota: null })
+    expect(await lerSessao(a.db)).toBeNull()
+    servidor.controle.pedidos.length = 0
+    expect((await sync(a)).estado).toBe('sem_conta')
+    expect(servidor.controle.pedidos).toHaveLength(0)
+  })
+
+  it('o servidor também pode exigir o login recente: o erro dele pede o código novo, e nada é apagado', async () => {
+    servidor.controle.loginRecente = { funcoes: ['sync_apagar_tudo'], ms: -1, sqlstate: SUPABASE.codigosLoginRecente[0] }
+    await expect(apagarDoServidor(a.db, a.deps)).rejects.toMatchObject({ tipo: 'login_recente' })
+    expect(servidor.vivos(EMAIL).length).toBeGreaterThan(0)
+    expect((await carregarTudo(a.db)).sync.conta).toBe(EMAIL)
+  })
+
+  it('falha no meio do apagamento: a conta continua conectada e repetir conclui (RN163)', async () => {
+    servidor.controle.falha = 503
+    await expect(apagarDoServidor(a.db, a.deps)).rejects.toMatchObject({ tipo: 'servidor' })
+    expect((await carregarTudo(a.db)).sync).toMatchObject({ conta: EMAIL, vinculada: true })
+    servidor.controle.falha = null
+    expect(await apagarDoServidor(a.db, a.deps)).toEqual({ contaApagada: true })
+    expect(servidor.linhas(EMAIL)).toHaveLength(0)
+  })
+
+  it('o servidor apaga os registros mas não consegue remover o e-mail: o aparelho desconecta e avisa a diferença', async () => {
+    servidor.controle.semPermissaoNoAuth = true
+    expect(await apagarDoServidor(a.db, a.deps)).toEqual({ contaApagada: false })
+    expect(servidor.linhas(EMAIL)).toHaveLength(0)
+    expect((await carregarTudo(a.db)).sync.conta).toBeNull()
+  })
+
+  it('outro aparelho com alterações esperando, depois do apagamento: desconecta, mantém tudo e o servidor continua vazio (RN162)', async () => {
+    servidor.controle.jwtSobreviveAoApagar = true
+    await manha(b, 9)
+    await registrarGastos(b.db, DIA, [{ category: 'Transporte', amount_cents: 700, note: null }])
+    const local = await retrato(b)
+    await apagarDoServidor(a.db, a.deps)
+    const r = await sync(b)
+    expect(r.estado).toBe('conta_apagada')
+    expect(await retrato(b)).toEqual(local)
+    expect(servidor.linhas(EMAIL)).toHaveLength(0)
+    expect((await carregarTudo(b.db)).sync).toMatchObject({ conta: null, vinculada: false, nota: 'conta_apagada' })
+    servidor.controle.pedidos.length = 0
+    await registrarGastos(b.db, DIA, [{ category: 'Saúde', amount_cents: 800, note: null }])
+    expect((await sync(b)).estado).toBe('sem_conta')
+    expect(servidor.controle.pedidos).toHaveLength(0)
+  })
+
+  it('se a sessão do outro aparelho caiu junto com a conta, ele fica em "sessão expirada" e o pedido de código revela que a conta não existe mais', async () => {
+    await manha(b, 9)
+    await apagarDoServidor(a.db, a.deps)
+    expect((await sync(b)).estado).toBe('sessao_expirada')
+    expect(servidor.linhas(EMAIL)).toHaveLength(0)
+    expect((await carregarTudo(b.db)).checkins[0].sleep_hours).toBe(9)
+    // é com esta resposta que a tela desconecta o aparelho e mostra "A conta foi apagada em outro aparelho."
+    await expect(b.cliente.pedirCodigo(EMAIL)).resolves.toBe('nao_liberado')
+  })
+
+  it('conta não liberada e cota estourada: erro próprio, registros salvos no aparelho e a fila esperando', async () => {
+    await registrarGastos(a.db, DIA, [{ category: 'Mercado', amount_cents: 4590, note: null }])
+    for (const [sqlstate, erro] of [[SUPABASE.codigosContaNaoLiberada[0], 'nao_liberada'], [SUPABASE.codigosCotaEstourada[0], 'cota']] as const) {
+      servidor.controle.erroSql = { funcoes: ['sync_enviar'], sqlstate }
+      expect(await sync(a)).toMatchObject({ estado: 'erro', erro, enviados: 0 })
+      expect((await carregarTudo(a.db)).sync.ultima.erro?.tipo).toBe(erro)
+      expect(await pendentes(a)).toBe(1)
+    }
+    servidor.controle.erroSql = null
+    expect(await sync(a)).toMatchObject({ estado: 'ok', enviados: 1 })
+  })
+
+  it('sair sem rede limpa a sessão local e avisa que a revogação no servidor ficou pendente', async () => {
+    servidor.controle.offline = true
+    expect(await sair(a.db, a.cliente, { online: false })).toEqual({ revogada: false })
+    expect(await lerSessao(a.db)).toBeNull()
+    expect((await carregarTudo(a.db)).sync).toMatchObject({ conta: null, nota: 'revogacao_pendente' })
+    expect((await carregarTudo(a.db)).checkins).toHaveLength(1)
+    // com rede aparente e servidor mudo, o resultado é o mesmo; com rede, a sessão é encerrada lá
+    expect(await sair(b.db, b.cliente)).toEqual({ revogada: false })
+    servidor.controle.offline = false
+    const c = await aparelho('iPad')
+    await ligar(c, { modo: 'baixar' })
+    const token = (await lerSessao(c.db))!.access_token
+    expect(await sair(c.db, c.cliente)).toEqual({ revogada: true })
+    await expect(c.cliente.rpc('sync_receber', { p_cursor: 0 }, token)).rejects.toMatchObject({ tipo: 'sessao' })
+  })
+})
+
+describe('validação do que chega do servidor', () => {
+  let a: Aparelho
+  let b: Aparelho
+  beforeEach(async () => {
+    a = await aparelho('iPhone')
+    b = await aparelho('Mac')
+    await ligar(a)
+    await ligar(b)
+    passar(MIN)
+  })
+  const injetar = async (itens: { tabela: string; id: string; dados: unknown }[]) => {
+    const sessao = await lerSessao(b.db)
+    await b.cliente.rpc('sync_enviar', {
+      p_device_id: 'Mac-estranho-0001', p_mudancas: itens.map((i) => ({ ...i, excluido: false, alterado_em: new Date().toISOString(), formato: FORMATO })),
+    }, sessao!.access_token)
+  }
+
+  it('registro fora das regras é descartado e contado, sem derrubar o lote; campo desconhecido não é gravado', async () => {
+    const gasto = { day: DIA, category: 'Lazer', amount_cents: 1200, note: null, checkin_id: null }
+    await injetar([
+      { tabela: 'expenses', id: 'g-bom', dados: { ...gasto, id: 'g-bom', campo_estranho: '<img src=x onerror=alert(1)>' } },
+      { tabela: 'expenses', id: 'g-negativo', dados: { ...gasto, id: 'g-negativo', amount_cents: -5 } },
+      { tabela: 'expenses', id: 'g-nota', dados: { ...gasto, id: 'g-nota', note: { texto: 'objeto no lugar de texto' } } },
+      { tabela: 'expenses', id: 'g-outro-id', dados: { ...gasto, id: 'g-diferente' } },
+      { tabela: 'checkins', id: `${DIA}:morning`, dados: { id: `${DIA}:morning`, day: DIA, kind: 'morning', sleep_hours: 7, sleep_quality: 'boa', energy: 3, diet_score: null } },
+      { tabela: 'water_logs', id: DIA, dados: { day: DIA, bottle1: true, bottle2: false, half_cups: 2, total_ml: 999999, xp_granted: true } },
+      { tabela: 'rest_days', id: DIA, dados: { day: '2026-13-45' } },
+    ])
+    const r = await sync(a)
+    expect(r).toMatchObject({ estado: 'ok', invalidos: 5 })
+    const d = await carregarTudo(a.db)
+    expect(d.expenses.map((e) => e.id)).toEqual(['g-bom'])
+    expect(JSON.stringify(d.expenses)).not.toContain('campo_estranho')
+    expect(d.checkins).toHaveLength(0)
+    expect(d.rest_days).toHaveLength(0)
+    // o derivado é recalculado aqui, nunca aceito como veio
+    expect(d.water_logs[0].total_ml).toBe(2000)
+    expect(d.sync.invalidos).toBe(5)
+    // o cursor andou: a próxima rodada não tropeça nos mesmos registros
+    expect(await sync(a)).toMatchObject({ estado: 'ok', recebidos: 0, invalidos: 0 })
+  })
+
+  it('resposta fora do contrato para o ciclo sem gravar nada, e item sem a forma mínima é só descartado', async () => {
+    await injetar([{ tabela: 'rest_days', id: DIA, dados: { day: DIA } }])
+    let trocar: ((corpo: Record<string, unknown>) => unknown) | null = null
+    const cliente = criarCliente({
+      url: URL_FALSA, chave: 'chave-publica-ficticia',
+      fetch: async (entrada, init) => {
+        const resposta = await servidor.fetch(entrada, init)
+        if (!trocar || !entrada.endsWith('/sync_receber')) return resposta
+        return new Response(JSON.stringify(trocar(await resposta.json() as Record<string, unknown>)), { status: 200 })
+      },
+    })
+    const deps = { ...a.deps, cliente }
+    for (const estrago of [
+      (c: Record<string, unknown>) => ({ ...c, cursor: '12' }),
+      (c: Record<string, unknown>) => ({ ...c, cursor: -1 }),
+      (c: Record<string, unknown>) => ({ ...c, registros: 'nenhum' }),
+      (c: Record<string, unknown>) => ({ ...c, tem_mais: true, cursor: 0, registros: [] }),
+      (c: Record<string, unknown>) => ({ ...c, epoca: 'nova' }),
+      () => [],
+    ]) {
+      trocar = estrago
+      expect(await sincronizar(a.db, deps)).toMatchObject({ estado: 'erro', erro: 'invalido', recebidos: 0 })
+      expect((await carregarTudo(a.db)).rest_days).toHaveLength(0)
+    }
+    trocar = (c) => ({ ...c, registros: [null, 'texto', { tabela: 'rest_days' }, { tabela: 'rest_days', id: DIA, excluido: false, alterado_em: 'ontem', device_id: 'x', formato: 4, dados: {} }, ...(c.registros as unknown[])] })
+    expect(await sincronizar(a.db, deps)).toMatchObject({ estado: 'ok', invalidos: 4 })
+    expect((await carregarTudo(a.db)).rest_days).toHaveLength(1)
+  })
+
+  it('o caractere nulo não viaja: sem ele o servidor não recusa o lote inteiro', () => {
+    const ida = paraRemoto('expenses', { id: 'g1', day: DIA, category: 'Lazer', amount_cents: 100, note: 'Cine\u0000ma', checkin_id: null, updated_at: 'x', sobra: 1 })
+    expect(ida).toEqual({ id: 'g1', day: DIA, category: 'Lazer', amount_cents: 100, note: 'Cinema', checkin_id: null, updated_at: 'x' })
+    expect(JSON.stringify(paraRemoto('config', { nome: 'A\u0000na', areas: [{ nome: 'Tre\u0000ino' }] }))).toBe('{"nome":"Ana","areas":[{"nome":"Treino"}]}')
+  })
+
+  it('"Versões substituídas" tem teto de tamanho e de idade', () => {
+    const versao = (i: number, em: string) => ({ chave: `c${i}`, em }) as never
+    const muitas = Array.from({ length: MAXIMO_VERSOES + 20 }, (_, i) => versao(i, new Date(T0).toISOString()))
+    const podadas = podarVersoes([versao(-1, new Date(T0 - 31 * DIA_MS).toISOString()), ...muitas], T0)
+    expect(podadas).toHaveLength(MAXIMO_VERSOES)
+    expect((podadas[podadas.length - 1] as { chave: string }).chave).toBe(`c${MAXIMO_VERSOES + 19}`)
   })
 })
 

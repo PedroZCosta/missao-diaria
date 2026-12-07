@@ -15,7 +15,7 @@ import { CheckinManha } from './telas/CheckinManha'
 import { CheckinNoite } from './telas/CheckinNoite'
 import { Hoje } from './telas/Hoje'
 import { Semana } from './telas/Semana'
-import { avisoDeConflito } from './telas/sync-textos'
+import { avisoDeConflito, avisoDeRestauracao, MENSAGEM_CONTA_APAGADA } from './telas/sync-textos'
 
 const ABAS: { tela: Tela; nome: string; icone: NomeIcone }[] = [
   { tela: 'hoje', nome: 'Hoje', icone: 'home' },
@@ -108,10 +108,11 @@ export default function App() {
   }, [])
 
   // conflito resolvido: um aviso só, discreto, com o app visível; escondido, fica para o próximo ciclo depois de voltar (RN146)
-  const avisarConflitos = useCallback((d: Dados, b: Banco) => {
-    if (d.sync.novosConflitos === 0 || document.visibilityState !== 'visible') return
+  // a conta restaurada de um backup em outro aparelho tem aviso próprio, que cobre as versões guardadas na mesma rodada (RN166)
+  const avisarConflitos = useCallback((d: Dados, b: Banco, restauracao: ResultadoSync['restauracao'] = null) => {
+    if ((d.sync.novosConflitos === 0 && !restauracao) || document.visibilityState !== 'visible') return
     mostrar({
-      texto: avisoDeConflito(d.sync.substituidas, d.sync.novosConflitos), tipo: 'ok',
+      texto: restauracao ? avisoDeRestauracao(restauracao.em, restauracao.perdidas) : avisoDeConflito(d.sync.substituidas, d.sync.novosConflitos), tipo: 'ok',
       acao: { rotulo: 'Ver', aoTocar: () => { setAviso(null); setAbrirVersoes(true); setChaveAjustes((n) => n + 1); irPara('ajustes') } },
     })
     void definirMeta(b, META_SYNC.novos, null)
@@ -136,8 +137,8 @@ export default function App() {
     if (!r || r.estado === 'sem_conta') return r
     const d = await carregarTudo(db)
     setDados(d)
-    avisarConflitos(d, db)
-    if (r.estado === 'conta_apagada') avisar('A conta foi apagada em outro aparelho. Seus registros continuam aqui.')
+    avisarConflitos(d, db, r.restauracao)
+    if (r.estado === 'conta_apagada') avisar(MENSAGEM_CONTA_APAGADA)
     // check-in aberto: se já foi mexido, fica como está e ganha a linha de aviso; se não, mostra o que chegou (RN137)
     const emCheckin = telaAtual.current === 'manha' || telaAtual.current === 'noite'
     if (emCheckin && r.mudouLocal && r.dias.includes(diaLogico(new Date()))) {

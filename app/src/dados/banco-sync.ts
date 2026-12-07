@@ -1,13 +1,15 @@
 // Transações do IndexedDB da sincronização: ler o que falta enviar, confirmar o que foi, aplicar o que chegou e vincular o aparelho.
 // O que chega do servidor é gravado direto, sem carimbo novo nem pendência; só as decisões locais (água junta, versão trazida de volta) passam por `gravar`.
-import { abrirTx, configDaTx, estadoSync, gerarFixosTx, gravar, lerConfig, pendenciaDaConfig, recalcularXp, type Banco, type Tx } from './banco'
-import { DIAS_VERSOES, lerJson, META_SYNC, type NotaSync, type Recusado, type UltimaSync, type VersaoSubstituida } from './sync-estado'
+import { abrirTx, configDaTx, estadoSync, gerarFixosTx, gravar, importarTabelas, lerConfig, pendenciaDaConfig, recalcularXp, type Banco, type Tx } from './banco'
+import { lerJson, META_SYNC, podarVersoes, type NotaSync, type Recusado, type UltimaSync, type VersaoSubstituida } from './sync-estado'
 import { totalAgua, type EstadoAgua } from '../dominio/agua'
 import {
   carimboDoDia, carimboEfetivo, chaveLocal, deRemoto, FORMATO, ID_CONFIG, idSync, juntarAgua, mesmoConteudo, nomeDoAparelho, paraRemoto, plataformaDe,
-  TABELA_CONFIG, TABELAS_SYNC, vence, type Conteudo, type Mudanca, type Pendente, type RegistroRemoto, type TabelaRemota, type TabelaSync, type TipoErroSync,
+  TABELA_CONFIG, TABELAS_SYNC, vence, type Conteudo, type Mudanca, type Pendente, type RegistroRemoto, type ResultadoItem, type TabelaRemota, type TabelaSync,
+  type TipoErroSync,
 } from '../dominio/sync'
-import type { Expense, SavingsDeposit, WaterLog } from '../dominio/tipos'
+import type { Personalizacao } from '../dominio/personalizacao'
+import type { Expense, SavingsDeposit, TabelasApp, WaterLog } from '../dominio/tipos'
 
 export interface EstadoSync { aparelho: string; usuario: string | null; email: string | null; cursor: number; epoca: number | null }
 
@@ -67,8 +69,6 @@ export async function lerPendentes(db: Banco, limite: number): Promise<{ mudanca
   return { mudancas, total }
 }
 
-export interface ResultadoItem { tabela: string | null; id: string | null; estado: 'aplicado' | 'ignorado' | 'recusado'; motivo?: string }
-
 /**
  * Tira da fila o que o servidor respondeu, se o registro não mudou durante a chamada (mesmo carimbo).
  * Item recusado também sai da fila, para não travar os outros, e fica anotado para Ajustes mostrar (RN171): ele continua no aparelho e no backup.
@@ -106,8 +106,11 @@ export interface OpcoesAplicar {
   hoje: string
   /** Última página da rodada: é quando os fixos do mês são conferidos (antes disso, a marca de "remover deste mês" pode não ter chegado). */
   fim: boolean
+  /** Itens da página que nem tinham a forma mínima e já foram descartados: entram na conta dos inválidos. */
+  descartados?: number
 }
-export interface ResultadoAplicar { aplicados: number; conflitos: number; invalidos: number; dias: string[] }
+/** `perdidos` são os conflitos em que a versão deste aparelho perdeu. `invalidos` foram descartados sem derrubar a página. */
+export interface ResultadoAplicar { aplicados: number; conflitos: number; perdidos: number; invalidos: number; dias: string[] }
 
 /**
  * Aplica uma página do servidor numa transação só: decide cada registro, grava ou apaga sem gerar pendência,
@@ -118,7 +121,7 @@ export async function aplicarRemotos(db: Banco, registros: RegistroRemoto[], op:
   const fila = tx.objectStore('sync_pendentes')
   const meu = (await valor(tx, META_SYNC.aparelho)) ?? ''
   const agoraIso = new Date(op.agoraServidorMs).toISOString()
-  const res: ResultadoAplicar = { aplicados: 0, conflitos: 0, invalidos: 0, dias: [] }
+  const res: ResultadoAplicar = { aplicados: 0, conflitos: 0, perdidos: 0, invalidos: op.descartados ?? 0, dias: [] }
   const dias = new Set<string>()
   const metas = new Set<string>()
   let configMudou = false
@@ -138,6 +141,7 @@ export async function aplicarRemotos(db: Banco, registros: RegistroRemoto[], op:
     if (versoes.some((v) => v.chave === chave)) return
     versoes.push({ chave, tabela: r.tabela, id: r.id, dia: diaDe(r.tabela, local ?? dela.dados), em: agoraIso, motivo: 'conflito', perdeu, ficou: localVenceu ? daqui : dela })
     res.conflitos++
+    if (!localVenceu) res.perdidos++
   }
   const fixoAutomatico = (id: string, dados: Conteudo | null, carimbo: string) =>
     id.startsWith('fixo:') && typeof dados?.day === 'string' && carimbo === carimboDoDia(dados.day, '00')
@@ -200,7 +204,11 @@ export async function aplicarRemotos(db: Banco, registros: RegistroRemoto[], op:
         if (local) await aplicar()
         continue
       }
-      if (local && mesmoConteudo(local, remoto)) continue
+      if (local && mesmoConteudo(local, remoto)) {
+        // mesmo conteúdo com outra data de alteração (registro restaurado de um backup): fica a data da conta, igual em todos os aparelhos
+        if (local.updated_at !== remoto.updated_at) await store.put((tabela === 'water_logs' ? { ...remoto, xp_granted: Boolean(local.xp_granted) } : remoto) as never)
+        continue
+      }
       // gasto de outra noite do mesmo dia, salva sem ver a daqui: segue a noite que vencer (RN144)
       const noite = tabela === 'expenses' && !local && typeof remoto.checkin_id === 'string' ? await fila.get(['checkins', remoto.checkin_id]) : undefined
       if (noite && !noite.excluido && remoto.updated_at !== noite.alterado_em && localVence(noite, r)) {
@@ -258,10 +266,10 @@ export async function aplicarRemotos(db: Banco, registros: RegistroRemoto[], op:
   if (op.fim) await gerarFixosTx(tx, (await configDaTx(tx)).bolso, op.hoje)
 
   if (versoes.length !== antes) {
-    const limite = new Date(op.agoraServidorMs - DIAS_VERSOES * 86_400_000).toISOString()
-    await por(tx, META_SYNC.substituidas, JSON.stringify(versoes.filter((v) => v.em >= limite)))
+    await por(tx, META_SYNC.substituidas, JSON.stringify(podarVersoes(versoes, op.agoraServidorMs)))
     await por(tx, META_SYNC.novos, String((Number(await valor(tx, META_SYNC.novos)) || 0) + res.conflitos))
   }
+  if (res.invalidos) await por(tx, META_SYNC.invalidos, String((Number(await valor(tx, META_SYNC.invalidos)) || 0) + res.invalidos))
   await por(tx, META_SYNC.cursor, String(op.cursor))
   await tx.done
   res.dias = [...dias]
@@ -271,8 +279,9 @@ export async function aplicarRemotos(db: Banco, registros: RegistroRemoto[], op:
 /**
  * A conta foi substituída inteira em outro aparelho (época nova). O que esperava aqui e foi feito antes disso não entra
  * por cima: vai para "Versões substituídas" e sai do aparelho, que fica igual à conta (RN166).
+ * `jaPerdidas` são as alterações daqui que perderam para o backup ao aplicar as páginas desta mesma rodada: entram na conta do aviso.
  */
-export async function descartarAnterioresA(db: Banco, epocaEm: string, agoraIso: string): Promise<number> {
+export async function descartarAnterioresA(db: Banco, epocaEm: string, agoraIso: string, jaPerdidas = 0): Promise<number> {
   const tx = abrirTx(db)
   const fila = tx.objectStore('sync_pendentes')
   const meu = nomeDoAparelho((await valor(tx, META_SYNC.aparelho)) ?? '')
@@ -296,9 +305,10 @@ export async function descartarAnterioresA(db: Banco, epocaEm: string, agoraIso:
   }
   for (const d of dias) await recalcularXp(tx, d)
   if (perdidas) {
-    await por(tx, META_SYNC.substituidas, JSON.stringify(versoes))
-    await por(tx, META_SYNC.nota, JSON.stringify({ restaurada_em: epocaEm, perdidas } satisfies NotaSync))
+    await por(tx, META_SYNC.substituidas, JSON.stringify(podarVersoes(versoes, Date.parse(agoraIso))))
+    await por(tx, META_SYNC.novos, String((Number(await valor(tx, META_SYNC.novos)) || 0) + perdidas))
   }
+  if (perdidas + jaPerdidas) await por(tx, META_SYNC.nota, JSON.stringify({ restaurada_em: epocaEm, perdidas: perdidas + jaPerdidas } satisfies NotaSync))
   await tx.done
   return perdidas
 }
@@ -333,12 +343,18 @@ export async function registrarResultado(db: Banco, erro: TipoErroSync | null, a
   await tx.done
 }
 
-/** A conta sumiu do servidor (apagada em outro aparelho): este fica desconectado, com tudo o que tem, e não reenvia nada sozinho (RN162). */
-export async function desconectarContaApagada(db: Banco): Promise<void> {
+/**
+ * A conta deixou de existir no servidor: o aparelho fica desconectado, com tudo o que tem, e não reenvia nada sozinho.
+ * Com `nota`, foi outro aparelho que apagou e a seção avisa (RN162); sem ela, foi este mesmo (RN161).
+ * As lápides saem da fila: sem conta, a fila volta a ser só "o que existe aqui".
+ */
+export async function desconectarConta(db: Banco, nota: 'conta_apagada' | null): Promise<void> {
   const tx = abrirTx(db)
-  for (const chave of [META_SYNC.sessao, META_SYNC.usuario, META_SYNC.email, META_SYNC.cursor, META_SYNC.epoca, META_SYNC.ultima, META_SYNC.login]) await tx.objectStore('meta').delete(chave)
+  const meta = tx.objectStore('meta')
+  for (const chave of [META_SYNC.sessao, META_SYNC.usuario, META_SYNC.email, META_SYNC.cursor, META_SYNC.epoca, META_SYNC.ultima, META_SYNC.login,
+    META_SYNC.recusados, META_SYNC.invalidos, META_SYNC.nota]) await meta.delete(chave)
   for (const p of await tx.objectStore('sync_pendentes').getAll()) if (p.excluido) await tx.objectStore('sync_pendentes').delete([p.tabela, p.id])
-  await por(tx, META_SYNC.nota, JSON.stringify('conta_apagada' satisfies NotaSync))
+  if (nota) await por(tx, META_SYNC.nota, JSON.stringify(nota satisfies NotaSync))
   await tx.done
 }
 
@@ -366,6 +382,62 @@ export async function usarVersao(db: Banco, chave: string): Promise<boolean> {
   await por(tx, META_SYNC.substituidas, JSON.stringify(versoes.filter((x) => x.chave !== chave)))
   await tx.done
   return true
+}
+
+// ---------- restaurar backup com conta (RN165) ----------
+
+export interface ConteudoRestauracao {
+  /** Estado completo que a conta passa a ter, nas tabelas do escopo. */
+  mudancas: Mudanca[]
+  /** Tabelas substituídas. Nulo quer dizer todas (backup v3 em diante); v1 e v2 só trocam as que trazem (RN57). */
+  escopo: TabelaRemota[] | null
+}
+
+/** Monta, a partir de um backup já validado, o que `sync_substituir_tudo` recebe. Só lê o aparelho (o orçamento atual, quando o arquivo não traz). */
+export async function montarRestauracao(db: Banco, tabelas: Partial<TabelasApp>, config: Personalizacao | null, agoraIso: string): Promise<ConteudoRestauracao> {
+  const itens = new Map<string, Mudanca>()
+  const escopo: TabelaRemota[] = []
+  for (const tabela of TABELAS_SYNC) {
+    const lista = tabelas[tabela] as object[] | undefined
+    if (!lista) continue
+    escopo.push(tabela)
+    // id repetido no arquivo: vale o último, como na gravação local
+    for (const r of lista) {
+      const id = idSync(tabela, r)
+      // restaurar é uma ação de agora: a data de alteração do arquivo, quando existe, não vale
+      itens.set(`${tabela}|${id}`, { tabela, id, dados: { ...paraRemoto(tabela, r), updated_at: agoraIso }, excluido: false, alterado_em: agoraIso, formato: FORMATO })
+    }
+  }
+  if (config) {
+    escopo.push(TABELA_CONFIG)
+    // sem "bolso" no arquivo, o orçamento salvo é mantido, igual à gravação local (RN30)
+    const atual = lerConfig((await db.get('meta', ID_CONFIG))?.value)
+    const dados = paraRemoto(TABELA_CONFIG, { ...config, bolso: config.bolso ?? atual.bolso })
+    itens.set(`${TABELA_CONFIG}|${ID_CONFIG}`, { tabela: TABELA_CONFIG, id: ID_CONFIG, dados, excluido: false, alterado_em: agoraIso, formato: FORMATO })
+  }
+  return { mudancas: [...itens.values()], escopo: escopo.length === TABELAS_SYNC.length + 1 ? null : escopo }
+}
+
+/**
+ * Depois que o servidor confirmou a troca: grava o backup neste aparelho e, na mesma transação, tira da fila o que a conta
+ * já tem (o que foi enviado e as exclusões, que o servidor fez sozinho), guarda a época nova e adianta o relógio até o carimbo da troca.
+ * Fica na fila só o que nasceu aqui depois (fixo do mês lançado ao importar) e o que é de tabela fora do escopo.
+ */
+export async function aplicarRestauracao(
+  db: Banco, tabelas: Partial<TabelasApp>, config: Personalizacao | null, hoje: string, conteudo: ConteudoRestauracao, troca: { epoca: number; carimbo: string },
+): Promise<void> {
+  const enviados = new Set(conteudo.mudancas.map((m) => `${m.tabela}|${m.id}`))
+  await importarTabelas(db, tabelas, config, hoje, async (tx) => {
+    const fila = tx.objectStore('sync_pendentes')
+    for (const p of await fila.getAll()) {
+      if (conteudo.escopo && !conteudo.escopo.includes(p.tabela)) continue
+      if (p.excluido || enviados.has(`${p.tabela}|${p.id}`)) await fila.delete([p.tabela, p.id])
+    }
+    await por(tx, META_SYNC.epoca, String(troca.epoca))
+    const relogio = await valor(tx, META_SYNC.relogio)
+    if (!relogio || troca.carimbo > relogio) await por(tx, META_SYNC.relogio, troca.carimbo)
+    await tx.objectStore('meta').delete(META_SYNC.nota)
+  })
 }
 
 // ---------- primeira sincronização ----------
@@ -432,6 +504,7 @@ export async function vincular(db: Banco, conta: { id: string; email: string }, 
   await meta.put({ key: META_SYNC.cursor, value: '0' })
   await meta.delete(META_SYNC.ultima)
   await meta.delete(META_SYNC.nota)
+  await meta.delete(META_SYNC.invalidos)
   if (op.substituida) {
     await meta.put({ key: META_SYNC.epoca, value: String(op.substituida.epoca) })
     const relogio = (await meta.get(META_SYNC.relogio))?.value

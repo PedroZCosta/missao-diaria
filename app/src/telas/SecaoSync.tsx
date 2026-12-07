@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
-import { definirMeta, usarVersao } from '../dados/banco-sync'
+import { definirMeta, desconectarConta, usarVersao } from '../dados/banco-sync'
 import type { Ctx } from '../dados/contexto'
 import { exportarBackup } from '../dados/exportar'
-import { entrar, sair } from '../dados/sessao'
-import { confirmarPrimeira, desistirDaPrimeira, ORDEM_CONTAGENS, sondarPrimeira, type Contagens, type EscolhaPrimeira, type Sondagem } from '../dados/sync'
+import { entrar, reautenticar, sair } from '../dados/sessao'
+import { apagarDoServidor, confirmarPrimeira, desistirDaPrimeira, ORDEM_CONTAGENS, sondarPrimeira, type Contagens, type EscolhaPrimeira, type Sondagem } from '../dados/sync'
 import { META_SYNC } from '../dados/sync-estado'
+import { ErroHttp, SUPABASE } from '../dados/sync-http'
 import { normalizarEmail, soDigitos, TAMANHO_CODIGO } from '../dominio/sync'
 import {
-  DESVIO_ALERTA_MS, DIAS_SEM_SYNC_ALERTA, ESPERA_REENVIO_SEG, ICONE_ESTADO, indicadorDe, ladoDaVersao, mensagemDoLogin, milhar, quando, ROTULOS,
-  rotuloDaVersao, textoDoEstado, VALIDADE_CODIGO_MS,
+  avisoDeRestauracao, DESVIO_ALERTA_MS, DIAS_SEM_SYNC_ALERTA, ESPERA_REENVIO_SEG, ICONE_ESTADO, indicadorDe, ladoDaVersao, MENSAGEM_CONTA_APAGADA, mensagemDoLogin,
+  milhar, quando, ROTULOS, rotuloDaVersao, textoDoEstado, VALIDADE_CODIGO_MS,
 } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -28,7 +29,7 @@ function OQueSaiSync() {
       </ul>
       <p>Não vai: a chave da IA do Falar e os arquivos de backup.</p>
       <p style={{ marginTop: 8 }}><b>Peso, sono e gastos são dados pessoais. Quem administra o servidor consegue ler esses dados; eles não são embaralhados com uma senha só sua.</b></p>
-      <p style={{ marginTop: 8 }}>Você pode sair da conta quando quiser, em Ajustes. O app continua funcionando sem internet e o backup continua existindo.</p>
+      <p style={{ marginTop: 8 }}>Você pode sair da conta ou apagar tudo do servidor quando quiser, em Ajustes. O app continua funcionando sem internet e o backup continua existindo.</p>
     </>
   )
 }
@@ -42,9 +43,9 @@ function ListaContagens({ c }: { c: Contagens }) {
   )
 }
 
-type Dlg = { tipo: 'aviso' } | { tipo: 'texto' } | { tipo: 'sair' } | { tipo: 'versoes' } | { tipo: 'folha'; s: Sondagem; substituir?: 'so_conta' | 'so_aparelho' } | null
+type Dlg = { tipo: 'aviso' } | { tipo: 'texto' } | { tipo: 'sair' } | { tipo: 'apagar' } | { tipo: 'versoes' } | { tipo: 'folha'; s: Sondagem; substituir?: 'so_conta' | 'so_aparelho' } | null
 
-/** Seção "Sincronização" de Ajustes: ligar, e-mail, código, primeira sincronização, estado, versões substituídas e sair (RN110 a RN160). */
+/** Seção "Sincronização" de Ajustes: ligar, e-mail, código, primeira sincronização, estado, versões substituídas, sair e apagar do servidor (RN110 a RN163). */
 export function SecaoSync({ ctx }: { ctx: Ctx }) {
   const { db, dados } = ctx
   const s = dados.sync
@@ -58,6 +59,7 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
   const [ocupado, setOcupado] = useState(false)
   const [configEscolhida, setConfigEscolhida] = useState<'conta' | 'aparelho' | null>(null)
   const [palavra, setPalavra] = useState('')
+  const [forcarCodigo, setForcarCodigo] = useState(false) // o servidor pediu login recente mesmo com a sessão nova
   const [tique, setTique] = useState(() => Date.now())
   const campoCodigo = useRef<HTMLInputElement>(null)
   const trava = useRef(false) // um pedido por toque, mesmo com toque duplo (RN117)
@@ -108,7 +110,14 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
   const pedirCodigo = (para: string) => unico(async () => {
     setErro('')
     try {
-      await deps.cliente.pedirCodigo(para)
+      const resposta = await deps.cliente.pedirCodigo(para)
+      if (resposta === 'nao_liberado' && s.expirada && s.vinculada && s.conta === para) {
+        // este aparelho tinha sessão desta conta e o servidor não a conhece mais: ela foi apagada em outro aparelho (RN162)
+        await desconectarConta(db, 'conta_apagada')
+        setPassoEmail(false)
+        await ctx.recarregar()
+        return ctx.avisar(MENSAGEM_CONTA_APAGADA)
+      }
       await definirMeta(db, META_SYNC.login, JSON.stringify({ email: para, enviado_em: new Date().toISOString() }))
       setTique(Date.now())
       setCodigo('')
@@ -209,10 +218,62 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
       const r = await ctx.sync.sincronizar()
       if (r?.estado !== 'ok') return ctx.avisar('Não consegui sincronizar agora. Você continua conectado.', 'erro')
     }
-    await sair(db, deps.cliente)
+    const { revogada } = await sair(db, deps.cliente, { online: navigator.onLine })
     setPassoEmail(false)
     await ctx.recarregar()
-    ctx.avisar('Você saiu da conta. Os dados continuam neste aparelho.')
+    if (revogada) ctx.avisar('Você saiu da conta. Os dados continuam neste aparelho.')
+    else ctx.avisar('Você saiu neste aparelho e os dados continuam aqui. Sem rede, a sessão não foi encerrada no servidor.', 'erro')
+  })
+
+  // apagar do servidor pede login recente: com a sessão antiga, um código novo vem antes da palavra (RN161)
+  const recente = !forcarCodigo && s.entrouEm !== null && ctx.agora.getTime() - s.entrouEm < SUPABASE.loginRecenteMs
+  function abrirApagar() {
+    setErro('')
+    setPalavra('')
+    setCodigo('')
+    setForcarCodigo(false)
+    setDlg({ tipo: 'apagar' })
+  }
+  const confirmarCodigo = (digitos: string) => unico(async () => {
+    if (!login || !s.conta || digitos.length !== TAMANHO_CODIGO) return
+    setErro('')
+    try {
+      await reautenticar(db, deps.cliente, s.conta, digitos, Date.now())
+      setForcarCodigo(false)
+    } catch (e) {
+      setErro(mensagemDoLogin(e, navigator.onLine))
+    }
+    setCodigo('')
+    await ctx.recarregar()
+  })
+  function mudarCodigoNovo(bruto: string) {
+    const digitos = soDigitos(bruto)
+    setCodigo(digitos)
+    setErro('')
+    if (digitos.length === TAMANHO_CODIGO) void confirmarCodigo(digitos)
+  }
+  const apagar = () => unico(async () => {
+    setErro('')
+    try {
+      const r = await apagarDoServidor(db, deps)
+      setDlg(null)
+      setPalavra('')
+      setPassoEmail(false)
+      await ctx.recarregar()
+      if (r.contaApagada) ctx.avisar('Dados do servidor apagados. Este aparelho continua com tudo.')
+      else ctx.avisar('Registros apagados do servidor, mas a conta com o e-mail continua lá: remova pelo painel do servidor. Este aparelho continua com tudo.', 'erro')
+    } catch (e) {
+      // só a confirmação do servidor conta: em qualquer falha, a conta continua conectada e repetir conclui (RN163)
+      await ctx.recarregar()
+      if (e instanceof ErroHttp && e.tipo === 'login_recente') {
+        setForcarCodigo(true)
+        setErro('Confirme com um código novo para apagar.')
+      } else setErro(e instanceof ErroHttp && e.tipo === 'rede' && !navigator.onLine ? 'Sem internet. Para apagar do servidor é preciso estar conectado.' : 'Não consegui apagar tudo. Tente de novo.')
+    }
+  })
+  const dispensarNota = () => unico(async () => {
+    await definirMeta(db, META_SYNC.nota, null)
+    await ctx.recarregar()
   })
   const usar = (chave: string) => unico(async () => {
     const ok = await usarVersao(db, chave)
@@ -275,7 +336,10 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
   } else if (!s.conta) {
     corpo = (
       <>
-        {s.nota === 'conta_apagada' && <p className="err" role="status">A conta foi apagada em outro aparelho. Seus registros continuam aqui.</p>}
+        {s.nota === 'conta_apagada' && <p className="err" role="status">{MENSAGEM_CONTA_APAGADA}</p>}
+        {s.nota === 'revogacao_pendente' && (
+          <p className="err" role="status">Você saiu sem rede: a sessão deste aparelho não foi encerrada no servidor e vale até expirar. A revogação fica pendente: se precisar, encerre as sessões da conta pelo painel do servidor.</p>
+        )}
         <p className="mut" style={{ fontSize: 14 }}>Veja no Mac o que você registrou no iPhone, sem exportar arquivo. É opcional: sem ligar, tudo fica só neste aparelho.</p>
         <button type="button" className="cta" style={{ marginTop: 12 }} onClick={ligar}>Ligar sincronização</button>
       </>
@@ -317,7 +381,18 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
           </p>
         )}
         {typeof s.nota === 'object' && s.nota !== null && (
-          <p className="err" role="status">A conta foi restaurada de um backup em {quando(s.nota.restaurada_em)}. {s.nota.perdidas === 1 ? '1 alteração deste aparelho não entrou' : `${s.nota.perdidas} alterações deste aparelho não entraram`}.</p>
+          <div role="status">
+            <p className="err">{avisoDeRestauracao(s.nota.restaurada_em, s.nota.perdidas)}</p>
+            <div className="row" style={{ gap: 8 }}>
+              {versoes.length > 0 && <button type="button" className="ghost" style={{ paddingLeft: 0 }} onClick={() => setDlg({ tipo: 'versoes' })}>Ver</button>}
+              <button type="button" className="ghost" style={{ paddingLeft: versoes.length > 0 ? undefined : 0 }} onClick={() => void dispensarNota()}>Entendi</button>
+            </div>
+          </div>
+        )}
+        {s.invalidos > 0 && (
+          <p className="help" role="status">
+            {s.invalidos === 1 ? '1 registro que veio do servidor estava fora do formato e foi ignorado.' : `${milhar(s.invalidos)} registros que vieram do servidor estavam fora do formato e foram ignorados.`}
+          </p>
         )}
         {Math.abs(s.desvioMs) > DESVIO_ALERTA_MS && <p className="help">O relógio deste aparelho parece errado. Acerte a data e a hora para os registros ficarem na ordem certa.</p>}
         {s.expirada ? (
@@ -329,6 +404,7 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
         )}
         {versoes.length > 0 && <button type="button" className="btn2" style={{ marginTop: 8 }} onClick={() => setDlg({ tipo: 'versoes' })}>Versões substituídas ({versoes.length})</button>}
         <button type="button" className="btn2" style={{ marginTop: 8 }} onClick={() => setDlg({ tipo: 'sair' })}>Sair da conta</button>
+        <button type="button" className="btn2 danger" style={{ marginTop: 20 }} onClick={abrirApagar}>Apagar dados do servidor</button>
       </>
     )
   }
@@ -356,11 +432,60 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
       <Dialogo aberto={dlg?.tipo === 'sair'} aoFechar={() => setDlg(null)} titulo="Sair da conta?">
         <p className="mut">Seus registros continuam neste aparelho e no servidor. Este aparelho deixa de enviar e de receber.</p>
         {s.pendentes > 0 && <p style={{ marginTop: 8 }}><b>{s.pendentes === 1 ? '1 alteração ainda não foi enviada.' : `${milhar(s.pendentes)} alterações ainda não foram enviadas.`}</b></p>}
+        {!ctx.sync.online && !s.expirada && <p className="help">Sem rede, a sessão só é apagada deste aparelho. No servidor ela continua valendo até expirar, e a revogação fica pendente.</p>}
         <div className="acoes">
           {s.pendentes > 0 && ctx.sync.online && !s.expirada && <button type="button" className="cta" onClick={() => void sairDaConta(true)}>Sincronizar e sair</button>}
           <button type="button" className="btn2 danger" onClick={() => void sairDaConta(false)}>{s.pendentes > 0 ? 'Sair mesmo assim' : 'Sair da conta'}</button>
           <button type="button" className="btn2" onClick={() => setDlg(null)}>Cancelar</button>
         </div>
+      </Dialogo>
+
+      <Dialogo aberto={dlg?.tipo === 'apagar'} aoFechar={() => setDlg(null)} titulo="Apagar dados do servidor?">
+        {!ctx.sync.online || s.expirada ? (
+          <>
+            <p className="mut">{s.expirada ? 'Sessão expirada. Entre de novo para apagar os dados do servidor.' : 'Sem internet. Para apagar do servidor é preciso estar conectado.'}</p>
+            <div className="acoes"><button type="button" className="btn2" onClick={() => setDlg(null)}>Fechar</button></div>
+          </>
+        ) : (
+          <>
+            <p className="mut">Serão apagados do servidor: todos os registros, a configuração e a conta {s.conta}. Os outros aparelhos deixam de sincronizar e mantêm o que têm.</p>
+            <p style={{ marginTop: 8 }}><b>Os dados deste aparelho ficam.</b></p>
+            <p className="help">Para voltar a sincronizar depois, o e-mail precisa ser liberado de novo no servidor.</p>
+            <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => void exportarAntes()}><Icone nome="download" />Exportar backup antes</button>
+            {!recente && (
+              <div style={{ marginTop: 16 }}>
+                <p><b>Confirme que é você.</b> Por segurança, apagar pede um código novo, enviado para {s.conta}.</p>
+                {login && login.email === s.conta ? (
+                  <>
+                    <label className="field" style={{ marginTop: 12, display: 'block' }}>
+                      <span className="lb">Código</span>
+                      <input className="fld num" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={24}
+                        value={codigo} onChange={(e) => mudarCodigoNovo(e.target.value)} />
+                    </label>
+                    <button type="button" className="ghost" style={{ paddingLeft: 0 }} disabled={faltam > 0 || ocupado} aria-label="Reenviar código" onClick={() => void pedirCodigo(login.email)}>
+                      {faltam > 0 ? <span aria-hidden="true">Reenviar em 0:{String(faltam).padStart(2, '0')}</span> : 'Reenviar'}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn2" style={{ marginTop: 8 }} disabled={ocupado} onClick={() => void pedirCodigo(s.conta ?? '')}>
+                    {ocupado ? <><span className="gira" />Enviando...</> : 'Enviar código'}
+                  </button>
+                )}
+              </div>
+            )}
+            <label className="field" style={{ marginTop: 16, display: 'block' }}>
+              <span className="lb">Digite APAGAR para confirmar</span>
+              <input className="fld" autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false} value={palavra} onChange={(e) => setPalavra(e.target.value)} />
+            </label>
+            {erro && <p className="err" role="alert">{erro}</p>}
+            <div className="acoes">
+              <button type="button" className="btn2 danger" disabled={ocupado || !recente || palavra.trim().toUpperCase() !== 'APAGAR'} onClick={() => void apagar()}>
+                {ocupado && recente ? <><span className="gira" />Apagando...</> : 'Apagar do servidor'}
+              </button>
+              <button type="button" className="btn2" onClick={() => setDlg(null)}>Cancelar</button>
+            </div>
+          </>
+        )}
       </Dialogo>
 
       <Dialogo aberto={dlg?.tipo === 'versoes'} aoFechar={() => setDlg(null)} titulo="Versões substituídas">

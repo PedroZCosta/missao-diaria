@@ -37,8 +37,9 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
   const linhas = new Map<string, LinhaFalsa>() // chave: user|tabela|id
   const contas = new Map<string, { epoca: number; epoca_em: string }>()
   const codigos = new Map<string, { codigo: string; em: number }>()
-  const acessos = new Map<string, { user_id: string; email: string; vence: number }>()
-  const renovacoes = new Map<string, { user_id: string; email: string }>()
+  // `criada` é quando o código foi verificado: a renovação mantém, como a sessão do Auth
+  const acessos = new Map<string, { user_id: string; email: string; vence: number; criada: number }>()
+  const renovacoes = new Map<string, { user_id: string; email: string; criada: number }>()
   const apagados = new Set<string>()
   let seq = 0
   let fichas = 0
@@ -55,6 +56,14 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
     /** Atraso de cada resposta, em ms (só no `fetch`). */
     atrasoMs: 0,
     pedidos: [] as { caminho: string; autorizado: boolean }[],
+    /** Erro de SQL devolvido pelas funções listadas (conta não liberada, cota estourada), com o SQLSTATE que o teste escolher. */
+    erroSql: null as { funcoes: string[]; sqlstate: string } | null,
+    /** Login recente exigido nas funções listadas: sessão criada há mais que `ms` recebe o SQLSTATE dado. */
+    loginRecente: null as { funcoes: string[]; ms: number; sqlstate: string } | null,
+    /** O token de acesso é um JWT: continua aceito até vencer, mesmo depois de a conta ser apagada (o aparelho vê a época ausente). */
+    jwtSobreviveAoApagar: false,
+    /** O dono do banco não consegue remover o usuário do Auth: os registros saem e `conta_apagada` volta falso. */
+    semPermissaoNoAuth: false,
   }
 
   const idDe = (email: string) => {
@@ -62,12 +71,12 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
     for (const c of email) h = (h * 31 + c.charCodeAt(0)) >>> 0
     return `00000000-0000-4000-8000-${h.toString(16).padStart(12, '0')}`
   }
-  function novaSessao(user_id: string, email: string) {
+  function novaSessao(user_id: string, email: string, criada = agora()) {
     const access_token = `acesso-ficticio-${++fichas}`
     const refresh_token = `renovacao-ficticia-${++fichas}`
     const expires_in = op.validadeTokenSeg ?? 3600
-    acessos.set(access_token, { user_id, email, vence: agora() + expires_in * 1000 })
-    renovacoes.set(refresh_token, { user_id, email })
+    acessos.set(access_token, { user_id, email, vence: agora() + expires_in * 1000, criada })
+    renovacoes.set(refresh_token, { user_id, email, criada })
     return { access_token, refresh_token, expires_in, token_type: 'bearer', user: { id: user_id, email } }
   }
 
@@ -99,7 +108,13 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
   }
   const daConta = (uid: string) => [...linhas.values()].filter((l) => l.user_id === uid)
 
+  /** Conta removida do Auth: a chave estrangeira com o usuário recusa qualquer gravação. */
+  const exigirUsuario = (uid: string) => {
+    if (apagados.has(uid)) throw new ErroSql('23503', 'Usuário inexistente.')
+  }
+
   function syncEnviar(uid: string, p: Record<string, unknown>) {
+    exigirUsuario(uid)
     validarAparelho(p.p_device_id)
     if (!Array.isArray(p.p_mudancas)) throw new ErroSql('22023', 'O lote de mudanças precisa ser uma lista.')
     if (p.p_mudancas.length > 500) throw new ErroSql('22023', 'Lote acima de 500 mudanças.')
@@ -155,6 +170,7 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
 
   function syncSubstituirTudo(uid: string, p: Record<string, unknown>) {
     if (String(p.p_confirmacao ?? '').trim().toUpperCase() !== 'SUBSTITUIR') throw new ErroSql('22023', 'Confirmação ausente: envie a palavra SUBSTITUIR.')
+    exigirUsuario(uid)
     validarAparelho(p.p_device_id)
     if (!Array.isArray(p.p_mudancas)) throw new ErroSql('22023', 'O conteúdo precisa ser uma lista.')
     if (p.p_mudancas.length > 20000) throw new ErroSql('22023', 'Conteúdo acima de 20.000 registros.')
@@ -189,8 +205,9 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
     const dela = daConta(uid)
     for (const l of dela) linhas.delete(`${uid}|${l.tabela}|${l.id}`)
     contas.delete(uid)
+    if (controle.semPermissaoNoAuth) return { agora: iso(agora()), registros_apagados: dela.length, conta_apagada: false }
     apagados.add(uid)
-    for (const [t, s] of acessos) if (s.user_id === uid) acessos.delete(t)
+    if (!controle.jwtSobreviveAoApagar) for (const [t, s] of acessos) if (s.user_id === uid) acessos.delete(t)
     for (const [t, s] of renovacoes) if (s.user_id === uid) renovacoes.delete(t)
     return { agora: iso(agora()), registros_apagados: dela.length, conta_apagada: true }
   }
@@ -231,7 +248,7 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
       const r = renovacoes.get(String(corpo.refresh_token ?? ''))
       if (!r) return { status: 400, corpo: { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' } }
       renovacoes.delete(String(corpo.refresh_token))
-      return { status: 200, corpo: novaSessao(r.user_id, r.email) }
+      return { status: 200, corpo: novaSessao(r.user_id, r.email, r.criada) }
     }
     if (u.pathname === '/auth/v1/logout') {
       acessos.delete(autorizacao)
@@ -241,9 +258,13 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
       const sessao = acessos.get(autorizacao)
       if (!sessao) return { status: 401, corpo: { code: 'PGRST301', message: 'JWT inválido', details: null, hint: null } }
       if (sessao.vence <= agora()) return { status: 401, corpo: { code: 'PGRST303', message: 'JWT expired', details: null, hint: null } }
-      const funcao = FUNCOES[u.pathname.slice('/rest/v1/rpc/'.length)]
+      const nome = u.pathname.slice('/rest/v1/rpc/'.length)
+      const funcao = FUNCOES[nome]
       if (!funcao) return { status: 404, corpo: { code: 'PGRST202', message: 'função não encontrada', details: null, hint: null } }
       try {
+        if (controle.erroSql?.funcoes.includes(nome)) throw new ErroSql(controle.erroSql.sqlstate, 'recusado pelo servidor')
+        const lr = controle.loginRecente
+        if (lr?.funcoes.includes(nome) && agora() - sessao.criada > lr.ms) throw new ErroSql(lr.sqlstate, 'login recente exigido')
         return { status: 200, corpo: funcao(sessao.user_id, corpo) }
       } catch (e) {
         if (!(e instanceof ErroSql)) throw e

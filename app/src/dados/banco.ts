@@ -450,8 +450,9 @@ export async function registrarExport(db: Banco, iso: string): Promise<void> {
  * Com `hoje`, recalcula o XP dos dias com aportes e lança os fixos do mês, na mesma operação.
  * Restaurar é uma ação de agora: todo registro que entra ganha carimbo novo e pendência (o `updated_at` do arquivo,
  * quando existe, não é usado), e o que sai passa por `apagar`, que deixa lápide se o aparelho estiver vinculado.
+ * `naMesmaTx` roda no fim, dentro da mesma transação: é como a restauração com conta acerta a fila e a época junto com os dados.
  */
-export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?: Personalizacao | null, hoje?: string): Promise<void> {
+export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?: Personalizacao | null, hoje?: string, naMesmaTx?: (tx: Tx) => Promise<void>): Promise<void> {
   const tx = abrirTx(db)
   if (config) await gravarConfig(tx, config)
   for (const nome of TABELAS) {
@@ -474,6 +475,7 @@ export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?
     for (const d of dias) await recalcularXp(tx, d)
     await gerarFixosTx(tx, (await configDaTx(tx)).bolso, hoje)
   }
+  if (naMesmaTx) await naMesmaTx(tx)
   await tx.done
 }
 

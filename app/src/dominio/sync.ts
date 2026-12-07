@@ -62,14 +62,49 @@ export function carimboEfetivo(iso: string, agoraServidorMs: number): string {
 export const vence = (a: { alterado_em: string; device_id: string }, b: { alterado_em: string; device_id: string }): boolean =>
   a.alterado_em > b.alterado_em || (a.alterado_em === b.alterado_em && a.device_id > b.device_id)
 
-/** O que sai do aparelho: o registro inteiro, menos o que é derivado (`xp_granted` é regravado por quem recebe). */
+type Campo = (v: unknown) => boolean
+const txt: Campo = (v) => typeof v === 'string'
+const txtOuNulo: Campo = (v) => v === null || typeof v === 'string'
+const numero: Campo = (v) => typeof v === 'number' && Number.isFinite(v)
+const numOuNulo: Campo = (v) => v === null || numero(v)
+const logico: Campo = (v) => typeof v === 'boolean'
+/**
+ * Campos que cada tabela conhece, com o tipo de cada um. Só eles viajam e só eles são gravados ao receber:
+ * campo desconhecido é ignorado, e campo conhecido com tipo errado invalida o registro (as regras do backup conferem os obrigatórios).
+ */
+const CAMPOS: Record<TabelaSync, Record<string, Campo>> = {
+  checkins: { id: txt, day: txt, kind: txt, sleep_hours: numOuNulo, sleep_quality: numOuNulo, energy: numOuNulo, workout_status: txtOuNulo, diet_score: numOuNulo, created_at: txt, updated_at: txt },
+  goals: { id: txt, day: txt, position: numero, title: txt, area_slug: txt, done: logico, updated_at: txt },
+  weights: { id: txt, day: txt, weight_kg: numero, source: txt, measured_at: txt, updated_at: txt },
+  expenses: { id: txt, day: txt, category: txt, amount_cents: numero, note: txtOuNulo, checkin_id: txtOuNulo, updated_at: txt },
+  water_logs: { day: txt, bottle1: logico, bottle2: logico, half_cups: numero, total_ml: numero, xp_granted: logico, updated_at: txt },
+  rest_days: { day: txt, updated_at: txt },
+  savings_deposits: { id: txt, meta_id: txt, amount_cents: numero, day: txt, registered_day: txt, created_at: txt, updated_at: txt },
+  fixed_removals: { mes: txt, item_id: txt, removed_at: txt, updated_at: txt },
+}
+
+/** Tira o caractere nulo dos textos: o servidor (jsonb) recusaria o lote inteiro por causa dele, e o item nunca sairia da fila. */
+function semNulo(x: unknown): unknown {
+  if (typeof x === 'string') return x.includes('\u0000') ? x.replaceAll('\u0000', '') : x
+  if (Array.isArray(x)) return x.map(semNulo)
+  if (typeof x !== 'object' || x === null) return x
+  return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, semNulo(v)]))
+}
+
+/** O que sai do aparelho: os campos conhecidos do registro, menos o que é derivado (`xp_granted` é regravado por quem recebe). */
 export function paraRemoto(tabela: TabelaRemota, registro: object): Conteudo {
-  const copia = { ...(registro as Conteudo) }
+  const r = registro as Conteudo
+  if (tabela === TABELA_CONFIG) return semNulo(r) as Conteudo
+  const copia: Conteudo = {}
+  for (const campo of Object.keys(CAMPOS[tabela])) if (r[campo] !== undefined) copia[campo] = semNulo(r[campo])
   if (tabela === 'water_logs') delete copia.xp_granted
   return copia
 }
 
-/** Valida o que chegou com as regras do backup. Devolve o registro pronto para gravar, ou nulo se não serve. */
+/**
+ * Valida o que chegou com as regras do backup e o tipo de cada campo conhecido. Devolve o registro pronto para gravar,
+ * só com os campos conhecidos, ou nulo se não serve (quem chama descarta e conta, sem derrubar o lote).
+ */
 export function deRemoto(tabela: TabelaRemota, id: string, dados: unknown, alteradoEm: string): Conteudo | null {
   if (typeof dados !== 'object' || dados === null || Array.isArray(dados)) return null
   if (tabela === TABELA_CONFIG) {
@@ -77,7 +112,13 @@ export function deRemoto(tabela: TabelaRemota, id: string, dados: unknown, alter
     return r.ok && id === ID_CONFIG ? (r.config as unknown as Conteudo) : null
   }
   if (!registroValido(tabela, dados)) return null
-  const r = { ...(dados as Conteudo) }
+  const r: Conteudo = {}
+  for (const [campo, serve] of Object.entries(CAMPOS[tabela])) {
+    const v = (dados as Conteudo)[campo]
+    if (v === undefined) continue
+    if (!serve(v)) return null
+    r[campo] = v
+  }
   if (idSync(tabela, r) !== id) return null
   if (typeof r.updated_at !== 'string' || Number.isNaN(Date.parse(r.updated_at))) r.updated_at = alteradoEm
   if (tabela === 'water_logs') {
@@ -85,6 +126,65 @@ export function deRemoto(tabela: TabelaRemota, id: string, dados: unknown, alter
     r.xp_granted = false
   }
   return r
+}
+
+// ---------- respostas do servidor: nada é usado sem conferir a forma ----------
+
+const ehObj = (x: unknown): x is Conteudo => typeof x === 'object' && x !== null && !Array.isArray(x)
+/** Carimbo como o servidor devolve: UTC, com milissegundos e `Z`. As comparações de texto dependem deste formato. */
+const CARIMBO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+const carimbo = (x: unknown): x is string => typeof x === 'string' && CARIMBO.test(x) && !Number.isNaN(Date.parse(x))
+const hora = (x: unknown): x is string => typeof x === 'string' && !Number.isNaN(Date.parse(x))
+const inteiro = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
+const epocaValida = (x: unknown): x is number | null => x === null || inteiro(x)
+
+export interface RespostaReceber { agora: string; epoca: number | null; epoca_em: string | null; cursor: number; tem_mais: boolean; registros: RegistroRemoto[] }
+export interface ResultadoItem { tabela: string | null; id: string | null; estado: 'aplicado' | 'ignorado' | 'recusado'; motivo?: string }
+export interface RespostaEnviar { agora: string; epoca: number | null; epoca_em: string | null; epoca_divergente: boolean; resultados: ResultadoItem[] }
+export interface RespostaSubstituir { agora: string; epoca: number; epoca_em: string | null; carimbo: string }
+
+/**
+ * Confere a resposta de `sync_receber`. Envelope fora do contrato devolve nulo (o ciclo para sem gravar nada).
+ * Item sem a forma mínima é descartado e contado. Tabela e formato desconhecidos passam: é o ciclo que decide se o app está antigo.
+ */
+export function lerRespostaReceber(bruto: unknown, cursorPedido: number): { resposta: RespostaReceber; descartados: number } | null {
+  if (!ehObj(bruto) || !hora(bruto.agora) || !epocaValida(bruto.epoca) || !(bruto.epoca_em == null || carimbo(bruto.epoca_em))) return null
+  if (!inteiro(bruto.cursor) || bruto.cursor < cursorPedido || typeof bruto.tem_mais !== 'boolean' || !Array.isArray(bruto.registros) || bruto.registros.length > 500) return null
+  // "tem mais" sem avançar o cursor faria o aparelho pedir a mesma página para sempre
+  if (bruto.tem_mais && bruto.cursor === cursorPedido) return null
+  const registros: RegistroRemoto[] = []
+  for (const x of bruto.registros as unknown[]) {
+    if (!ehObj(x) || typeof x.tabela !== 'string' || typeof x.id !== 'string' || x.id.length < 1 || x.id.length > 100 || typeof x.excluido !== 'boolean'
+      || !carimbo(x.alterado_em) || typeof x.device_id !== 'string' || x.device_id.length > 64 || !inteiro(x.formato) || x.formato < 1) continue
+    registros.push({
+      tabela: x.tabela as TabelaRemota, id: x.id, dados: ehObj(x.dados) ? x.dados : null, excluido: x.excluido, alterado_em: x.alterado_em,
+      device_id: x.device_id, formato: x.formato, seq: inteiro(x.seq) ? x.seq : 0,
+    })
+  }
+  return {
+    resposta: { agora: bruto.agora, epoca: bruto.epoca, epoca_em: bruto.epoca_em ?? null, cursor: bruto.cursor, tem_mais: bruto.tem_mais, registros },
+    descartados: bruto.registros.length - registros.length,
+  }
+}
+
+/** Confere a resposta de `sync_enviar`: um resultado por item enviado, na mesma ordem (ou nenhum, se a época divergiu). */
+export function lerRespostaEnviar(bruto: unknown, enviados: number): RespostaEnviar | null {
+  if (!ehObj(bruto) || !hora(bruto.agora) || !epocaValida(bruto.epoca) || typeof bruto.epoca_divergente !== 'boolean' || !Array.isArray(bruto.resultados)) return null
+  if (!bruto.epoca_divergente && bruto.resultados.length !== enviados) return null
+  const resultados: ResultadoItem[] = []
+  for (const x of bruto.resultados as unknown[]) {
+    if (!ehObj(x) || (x.estado !== 'aplicado' && x.estado !== 'ignorado' && x.estado !== 'recusado')) return null
+    resultados.push({
+      tabela: typeof x.tabela === 'string' ? x.tabela : null, id: typeof x.id === 'string' ? x.id : null, estado: x.estado,
+      ...(typeof x.motivo === 'string' ? { motivo: x.motivo.slice(0, 40) } : {}),
+    })
+  }
+  return { agora: bruto.agora, epoca: bruto.epoca, epoca_em: carimbo(bruto.epoca_em) ? bruto.epoca_em : null, epoca_divergente: bruto.epoca_divergente, resultados }
+}
+
+export function lerRespostaSubstituir(bruto: unknown): RespostaSubstituir | null {
+  if (!ehObj(bruto) || !hora(bruto.agora) || !inteiro(bruto.epoca) || !carimbo(bruto.carimbo)) return null
+  return { agora: bruto.agora, epoca: bruto.epoca, epoca_em: carimbo(bruto.epoca_em) ? bruto.epoca_em : null, carimbo: bruto.carimbo }
 }
 
 function canonico(x: unknown): unknown {
@@ -128,7 +228,7 @@ export function plataformaDe(userAgent: string): string {
 /** O identificador do aparelho começa pelo nome dele (`Mac-<uuid>`), para os avisos dizerem de onde veio cada versão. */
 export const nomeDoAparelho = (deviceId: string): string => /^[A-Za-z]+(?=-)/.exec(deviceId)?.[0] ?? 'outro aparelho'
 
-export type TipoErroSync = 'rede' | 'servidor' | 'app_antigo' | 'sem_espaco' | 'invalido'
+export type TipoErroSync = 'rede' | 'servidor' | 'app_antigo' | 'sem_espaco' | 'invalido' | 'nao_liberada' | 'cota'
 export type EstadoIndicador = 'sessao' | 'erro' | 'sem_rede' | 'enviando' | 'ok'
 /** Estado mostrado, na ordem de precedência da RN153: sessão expirada, erro, sem rede, enviando, sincronizado. */
 export function estadoDoIndicador(s: { expirada: boolean; erro: TipoErroSync | null; online: boolean; ocupado: boolean }): EstadoIndicador {

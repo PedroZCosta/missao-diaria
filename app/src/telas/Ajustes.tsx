@@ -6,13 +6,16 @@ import type { Ctx } from '../dados/contexto'
 import { primeiroDiaComDados } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
 import { testarChave } from '../dados/ia'
+import { restaurarComConta } from '../dados/sync'
+import { ErroHttp } from '../dados/sync-http'
 import { backupAtrasado, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
 import { reais } from '../dominio/dinheiro'
 import { CONFIG } from '../dominio/config'
 import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
+import { TABELAS_SYNC } from '../dominio/sync'
 import { SecaoSync } from './SecaoSync'
-import { quando, ROTULOS } from './sync-textos'
+import { MENSAGEM_COTA, MENSAGEM_NAO_LIBERADA, milhar, quando, ROTULOS } from './sync-textos'
 
 
 export function Ajustes({ ctx }: { ctx: Ctx }) {
@@ -26,6 +29,11 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   const atrasado = backupAtrasado(dados.ultimoExport, primeiroDiaComDados(dados), hoje)
   // conta conectada (mesmo com a sessão expirada): os textos deixam de dizer "só neste aparelho" (RN115)
   const conta = ctx.sync.deps ? dados.sync.conta : null
+  // restaurar com conta troca também a conta: precisa de rede, sessão válida e a primeira sincronização concluída (RN165)
+  const podeRestaurarNaConta = ctx.sync.online && !dados.sync.expirada && dados.sync.vinculada
+  const [palavra, setPalavra] = useState('')
+  const [restaurando, setRestaurando] = useState(false)
+  const totalAtual = TABELAS_SYNC.reduce((n, t) => n + dados[t].length, 0)
 
   const [exportando, setExportando] = useState(false)
   async function exportar() {
@@ -53,9 +61,32 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
     }
     const r = validarBackup(bruto)
     if (!r.ok) return setErro(r.erro)
-    // restaurar com conta precisa substituir também a conta, o que ainda não existe: bloqueado para o aparelho não ficar diferente dela
-    if (conta) return setErro('Com a conta conectada, restaurar um backup ainda não está disponível. Saia da conta para restaurar só neste aparelho.')
+    setPalavra('')
     setPendente(r)
+  }
+
+  /** Com conta conectada: a conta é trocada primeiro, numa chamada só, e depois o aparelho. Se a chamada falhar, nada mudou (RN166). */
+  async function confirmarNaConta() {
+    if (!pendente || !ctx.sync.deps || restaurando) return
+    setRestaurando(true)
+    try {
+      const r = await restaurarComConta(db, ctx.sync.deps, pendente, hoje)
+      setPendente(null)
+      await ctx.recarregar()
+      if (r === 'ok') ctx.avisar('Backup restaurado neste aparelho e na conta.')
+      else ctx.avisar('A conta foi restaurada, mas este aparelho não terminou de gravar. Toque em Sincronizar agora.', 'erro')
+    } catch (e) {
+      setPendente(null)
+      await ctx.recarregar()
+      const tipo = e instanceof ErroHttp ? e.tipo : null
+      ctx.avisar(tipo === 'login_recente' ? 'O servidor pede um login recente para restaurar. Saia da conta, entre de novo e restaure. Nada foi alterado.'
+        : tipo === 'nao_liberada' ? `${MENSAGEM_NAO_LIBERADA} Nada foi alterado.`
+          : tipo === 'cota' ? `${MENSAGEM_COTA} Nada foi alterado.`
+            : e instanceof ErroHttp && e.codigo === 'acima_do_limite' ? 'Este backup passa de 20.000 registros, o limite para restaurar na conta. Saia da conta para restaurar só neste aparelho.'
+              : 'Não consegui restaurar. Nada foi alterado.', 'erro')
+    } finally {
+      setRestaurando(false)
+    }
   }
 
   async function confirmarImport() {
@@ -131,7 +162,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         )}
         <button type="button" className="cta" style={{ marginTop: 16 }} disabled={exportando} onClick={exportar}><Icone nome="download" />Exportar backup</button>
         <p className="help">{conta
-          ? 'Salve o arquivo de backup pelo menos uma vez por semana: a sincronização não substitui o backup. Para restaurar um backup, saia da conta antes.'
+          ? 'Salve o arquivo de backup pelo menos uma vez por semana: a sincronização não substitui o backup. Com a conta conectada, restaurar troca os dados deste aparelho e da conta.'
           : 'Salve o arquivo de backup pelo menos uma vez por semana. Restaurar troca tudo o que está no aparelho pelo conteúdo do arquivo.'}</p>
         <button type="button" className="btn2" style={{ marginTop: 12, minHeight: 44 }} onClick={() => arquivo.current?.click()}><Icone nome="upload" />Restaurar de um backup</button>
         <input ref={arquivo} type="file" accept="application/json,.json" hidden onChange={escolher} aria-label="Arquivo de backup" />
@@ -190,8 +221,40 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         )}
       </Dialogo>
 
-      <Dialogo aberto={pendente !== null} aoFechar={() => setPendente(null)} titulo="Restaurar este backup?">
-        {pendente && (
+      <Dialogo aberto={pendente !== null} aoFechar={() => { if (!restaurando) setPendente(null) }} titulo="Restaurar este backup?">
+        {pendente && conta && !podeRestaurarNaConta && (
+          <>
+            <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
+            <p style={{ marginTop: 8 }} role="status">Conecte para restaurar com a sincronização ligada, ou saia da conta para restaurar só neste aparelho.</p>
+            <div className="acoes"><button type="button" className="btn2" onClick={() => setPendente(null)}>Fechar</button></div>
+          </>
+        )}
+        {pendente && conta && podeRestaurarNaConta && (
+          <>
+            <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
+            <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
+              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+            </ul>
+            <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
+            {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados serão mantidos.</p>}
+            <p style={{ marginTop: 8 }}>Agora: <span className="num">{milhar(totalAtual)}</span> {totalAtual === 1 ? 'registro' : 'registros'} neste aparelho e na conta.</p>
+            <p style={{ marginTop: 8 }}><b>{pendente.backup.schema_version < 3
+              ? 'Isto vai apagar e substituir os registros listados acima.'
+              : 'Isto vai apagar e substituir tudo.'} Isto vale para a conta e para todos os aparelhos ligados a ela.</b></p>
+            <button type="button" className="btn2" style={{ marginTop: 12 }} disabled={exportando || restaurando} onClick={exportar}><Icone nome="download" />Exportar backup antes</button>
+            <label className="field" style={{ marginTop: 12, display: 'block' }}>
+              <span className="lb">Digite SUBSTITUIR para confirmar</span>
+              <input className="fld" autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false} value={palavra} onChange={(e) => setPalavra(e.target.value)} />
+            </label>
+            <div className="acoes">
+              <button type="button" className="btn2 danger" disabled={restaurando || palavra.trim().toUpperCase() !== 'SUBSTITUIR'} onClick={() => void confirmarNaConta()}>
+                {restaurando ? <><span className="gira" />Restaurando...</> : 'Substituir meus dados'}
+              </button>
+              <button type="button" className="btn2" disabled={restaurando} onClick={() => setPendente(null)}>Cancelar</button>
+            </div>
+          </>
+        )}
+        {pendente && !conta && (
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>

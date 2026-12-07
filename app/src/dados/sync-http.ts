@@ -8,6 +8,10 @@
  * 3. `statusSessao` e `codigosSessao`: como chega "sem sessão" (SQLSTATE 42501 e token vencido).
  * 4. `statusInvalido` e `codigosInvalido`: como chega a recusa de um lote inteiro (SQLSTATE 22023).
  * 5. `codigosEmailNaoLiberado`: resposta do pedido de código para e-mail sem conta, com o cadastro desligado.
+ * 6. `codigosContaNaoLiberada`, `codigosCotaEstourada` e `codigosLoginRecente`: SQLSTATE próprios que o SQL ainda vai fixar.
+ *    Os valores abaixo são provisórios: troque aqui quando o script do banco definir os definitivos.
+ * 7. `codigosContaApagada`: resposta da renovação quando o usuário não existe mais no servidor.
+ * 8. `loginRecenteMs`: idade máxima do login para apagar os dados do servidor (o mesmo prazo que o SQL exigir).
  */
 export const SUPABASE = {
   caminhos: {
@@ -24,6 +28,14 @@ export const SUPABASE = {
   statusInvalido: [400, 422],
   codigosInvalido: ['22023'],
   codigosSemEspaco: ['53100', '53400'],
+  /** Conta fora da lista de liberadas do servidor: "Este e-mail não está liberado neste servidor." */
+  codigosContaNaoLiberada: ['MD001'],
+  /** Cota de registros por conta estourada: "O servidor recusou novos registros: limite de armazenamento atingido." */
+  codigosCotaEstourada: ['MD002', 'MD003'],
+  /** O servidor pede login recente para apagar ou substituir tudo. */
+  codigosLoginRecente: ['MD005'],
+  codigosContaApagada: ['user_not_found'],
+  loginRecenteMs: 10 * 60_000,
   statusCodigoRecusado: [400, 401, 403, 422],
   statusRenovacaoRecusada: [400, 401, 403],
   codigosEmailNaoLiberado: ['otp_disabled', 'signup_disabled', 'user_not_found', 'email_address_not_authorized'],
@@ -33,14 +45,19 @@ export const SUPABASE = {
 
 export interface ConfigServidor { url: string; chave: string }
 
-/** Endereço do projeto e chave pública vêm do build (`VITE_SUPABASE_URL` e `VITE_SUPABASE_KEY`). Sem as duas, não há sincronização. */
+/**
+ * Endereço do projeto e chave pública vêm do build (`VITE_SUPABASE_URL` e `VITE_SUPABASE_KEY`). Sem as duas, não há sincronização.
+ * Só `https://` serve: e-mail, código e tokens nunca trafegam sem TLS. A única exceção é `http://localhost` (ou 127.0.0.1) no servidor de desenvolvimento.
+ */
 export function configDoBuild(env: Record<string, unknown> = import.meta.env): ConfigServidor | null {
   const url = typeof env.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim().replace(/\/+$/, '') : ''
   const chave = typeof env.VITE_SUPABASE_KEY === 'string' ? env.VITE_SUPABASE_KEY.trim() : ''
-  return /^https?:\/\/\S+$/.test(url) && chave ? { url, chave } : null
+  const segura = /^https:\/\/[^\s/]+\S*$/.test(url)
+  const local = env.DEV === true && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?$/.test(url)
+  return (segura || local) && chave ? { url, chave } : null
 }
 
-export type TipoErroHttp = 'rede' | 'sessao' | 'limite' | 'invalido' | 'servidor' | 'codigo' | 'sem_espaco'
+export type TipoErroHttp = 'rede' | 'sessao' | 'limite' | 'invalido' | 'servidor' | 'codigo' | 'sem_espaco' | 'nao_liberada' | 'cota' | 'login_recente' | 'conta_apagada'
 
 /** Erro de qualquer chamada. A mensagem nunca leva token, e-mail nem conteúdo de registro (RN174). */
 export class ErroHttp extends Error {
@@ -62,8 +79,11 @@ export class ErroHttp extends Error {
 export interface SessaoRemota { user_id: string; email: string; access_token: string; refresh_token: string; expira_em_seg: number }
 
 export interface ClienteSync {
-  /** Pede o código por e-mail. E-mail não liberado responde igual ao liberado (RN124). */
-  pedirCodigo(email: string): Promise<void>
+  /**
+   * Pede o código por e-mail. Não lança para e-mail não liberado, e a tela trata as duas respostas do mesmo jeito (RN124).
+   * `nao_liberado` só serve ao aparelho que já tinha uma sessão dessa mesma conta: para ele, quer dizer que a conta foi apagada (RN162).
+   */
+  pedirCodigo(email: string): Promise<'enviado' | 'nao_liberado'>
   verificarCodigo(email: string, codigo: string): Promise<SessaoRemota>
   renovar(refreshToken: string): Promise<SessaoRemota>
   sair(accessToken: string): Promise<void>
@@ -89,7 +109,11 @@ export function classificarErro(contexto: Contexto, status: number, codigo: stri
   const e = (tipo: TipoErroHttp) => new ErroHttp(tipo, status, codigo, esperaSeg)
   if (status === 429) return e('limite')
   if (lista(SUPABASE.codigosSemEspaco).includes(codigo)) return e('sem_espaco')
+  if (lista(SUPABASE.codigosContaNaoLiberada).includes(codigo)) return e('nao_liberada')
+  if (lista(SUPABASE.codigosCotaEstourada).includes(codigo)) return e('cota')
+  if (contexto === 'renovar' && lista(SUPABASE.codigosContaApagada).includes(codigo)) return e('conta_apagada')
   if (contexto === 'rpc') {
+    if (lista(SUPABASE.codigosLoginRecente).includes(codigo)) return e('login_recente')
     if (lista(SUPABASE.statusSessao).includes(status) || lista(SUPABASE.codigosSessao).includes(codigo)) return e('sessao')
     if (lista(SUPABASE.codigosInvalido).includes(codigo)) return e('invalido')
     if (status >= 500 || status === 404) return e('servidor')
@@ -153,9 +177,12 @@ export function criarCliente(opcoes: ConfigServidor & { fetch?: Fetch; tempoLimi
       try {
         // `create_user: false`: o app nunca cria conta; quem libera o e-mail é o dono do servidor
         await chamar('pedir', SUPABASE.caminhos.pedirCodigo, { email, create_user: false })
+        return 'enviado'
       } catch (e) {
         // e-mail não liberado se comporta igual ao liberado, sem revelar quais existem (RN124)
-        if (e instanceof ErroHttp && e.tipo === 'invalido' && !lista(SUPABASE.codigosEmailInvalido).includes(e.codigo)) return
+        if (e instanceof ErroHttp && e.tipo === 'invalido' && !lista(SUPABASE.codigosEmailInvalido).includes(e.codigo)) {
+          return lista(SUPABASE.codigosEmailNaoLiberado).includes(e.codigo) ? 'nao_liberado' : 'enviado'
+        }
         throw e
       }
     },
