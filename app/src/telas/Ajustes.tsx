@@ -1,15 +1,17 @@
 import { useRef, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
-import { importarTabelas, registrarExport, salvarConfig, tabelasDe } from '../dados/banco'
+import { importarConfiguracao, importarTabelas, registrarExport, tabelasDe } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { primeiroDiaComDados } from '../dados/derivados'
-import { backupAtrasado, montarBackup, NOMES_TABELAS, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
+import { backupAtrasado, montarBackup, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
+import { reais } from '../dominio/dinheiro'
 import { CONFIG } from '../dominio/config'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 
 const ROTULOS: Record<string, string> = {
   checkins: 'check-ins', goals: 'metas do dia', weights: 'pesos', expenses: 'gastos', water_logs: 'registros de água', xp_events: 'eventos de XP', rest_days: 'folgas',
+  savings_deposits: 'aportes em metas', fixed_removals: 'fixos removidos do mês',
 }
 const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: CONFIG.timezone })
 
@@ -58,7 +60,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   async function confirmarImport() {
     if (!pendente) return
     try {
-      await importarTabelas(db, pendente.backup.tabelas, pendente.configuracao)
+      await importarTabelas(db, pendente.tabelas, pendente.configuracao, hoje)
       setPendente(null)
       await ctx.recarregar()
       ctx.avisar('Backup importado. Os dados deste aparelho foram substituídos.')
@@ -87,7 +89,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   async function confirmarConfig() {
     if (!configPendente) return
     try {
-      await salvarConfig(db, configPendente)
+      await importarConfiguracao(db, configPendente, hoje)
       setConfigPendente(null)
       await ctx.recarregar()
       ctx.avisar('Configuração importada.')
@@ -111,12 +113,13 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <section className="card">
         <p><b>Nome:</b> {dados.config.nome || 'não definido'}</p>
         <p><b>Agenda:</b> {agendaEstaVazia(dados.config.agenda) ? 'vazia' : 'carregada'}</p>
+        <p><b>Orçamento:</b> {dados.config.bolso ? `${dados.config.bolso.itens.length} itens e ${dados.config.bolso.metas.length} metas` : 'não importado'}</p>
         <div style={{ display: 'grid', gap: 8, marginTop: 16 }}>
           <button type="button" className="btn2" onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
           <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         </div>
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
-        <p className="help">Um arquivo JSON com nome, nomes das áreas, metas sugeridas e agenda. Ele fica só neste aparelho e entra no backup.</p>
+        <p className="help">Um arquivo JSON com nome, nomes das áreas, metas sugeridas, agenda e, na versão 2, o orçamento (renda, itens e metas de poupança). Ele fica só neste aparelho e entra no backup.</p>
       </section>
 
       <h2>Backup</h2>
@@ -133,7 +136,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           <input ref={arquivo} type="file" accept="application/json,.json" hidden onChange={escolher} aria-label="Arquivo de backup" />
         </div>
         {erro && <p className="err" role="alert">{erro}</p>}
-        <p className="help">O arquivo JSON leva a versão do formato (v{CONFIG.schemaVersion}). Importar substitui tudo o que está no aparelho. Backups da v1 continuam valendo e mantêm a configuração atual.</p>
+        <p className="help">O arquivo JSON leva a versão do formato (v{CONFIG.schemaVersion}). Importar substitui tudo o que está no aparelho. Backups da v1 e da v2 continuam valendo: a v1 mantém a configuração atual e nenhuma das duas apaga metas e aportes.</p>
       </section>
 
       <h2>Armazenamento</h2>
@@ -155,7 +158,11 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
               <li>Nome: {configPendente.nome || 'não definido'}</li>
               <li>Agenda: {agendaEstaVazia(configPendente.agenda) ? 'vazia' : 'com blocos'}</li>
               <li>{configPendente.metas_sugeridas.length} metas sugeridas</li>
+              {configPendente.bolso && (
+                <li>Orçamento: renda de {reais(configPendente.bolso.renda_mensal_cents)}, {configPendente.bolso.itens.length} itens e {configPendente.bolso.metas.length} metas</li>
+              )}
             </ul>
+            {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
             <div className="acoes">
               <button type="button" className="cta" onClick={confirmarConfig}>Importar configuração</button>
@@ -170,10 +177,13 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}, formato v{pendente.backup.schema_version}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
-              {NOMES_TABELAS.map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
-            <p><b>Isto vai apagar e substituir tudo o que está neste aparelho.</b></p>
+            {pendente.backup.schema_version < 3 && <p className="mut">Metas e aportes do aparelho serão mantidos.</p>}
+            <p><b>{pendente.backup.schema_version < 3
+              ? 'Isto vai apagar e substituir os registros listados acima neste aparelho.'
+              : 'Isto vai apagar e substituir tudo o que está neste aparelho.'}</b></p>
             <div className="acoes">
               <button type="button" className="cta" onClick={confirmarImport}>Substituir meus dados</button>
               <button type="button" className="btn2" onClick={() => setPendente(null)}>Cancelar</button>

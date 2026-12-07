@@ -6,6 +6,7 @@ import { Icone } from '../componentes/Icone'
 import { salvarNoite } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, xpDoDia } from '../dados/derivados'
+import { ehFixo } from '../dominio/bolso'
 import { CATEGORIAS_GASTO, CONFIG } from '../dominio/config'
 import { lerReais, reais } from '../dominio/dinheiro'
 import { AREAS, type WorkoutStatus } from '../dominio/tipos'
@@ -76,6 +77,8 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
     }
   }
   const total = gastos.reduce((s, g) => s + g.amount_cents, 0)
+  // fixos automáticos não aparecem na lista nem são apagados aqui (RN48), só informados
+  const fixosDoMes = dados.expenses.filter((e) => ehFixo(e) && e.day.startsWith(hoje.slice(0, 7))).reduce((s, e) => s + e.amount_cents, 0)
 
   return (
     <>
@@ -149,6 +152,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
             <p className="help">Total de hoje: <b className="num">{reais(total)}</b></p>
           </>
         ) : <div className="empty" style={{ marginTop: 12, padding: 16 }}><b style={{ fontSize: 15 }}>Sem gastos lançados</b>Sem gastos? Tudo bem, salve assim.</div>}
+        {fixosDoMes > 0 && <p className="help">Fixos já lançados este mês: <b className="num">{reais(fixosDoMes)}</b></p>}
       </div>
 
       <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}><Icone nome="check" />Salvar check-in da noite</button></div>

@@ -3,7 +3,7 @@ import { montarBackup, validarArquivoConfiguracao, validarBackup } from './backu
 import { agendaDoDia, agendaEstaVazia, personalizacaoPadrao, validarPersonalizacao } from './personalizacao'
 import type { TabelasApp } from './tipos'
 
-const vazio: TabelasApp = { checkins: [], goals: [], weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [] }
+const vazio: TabelasApp = { checkins: [], goals: [], weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [], savings_deposits: [], fixed_removals: [] }
 const agora = new Date('2026-12-07T12:00:00Z')
 const arquivo = {
   app: 'missao-diaria', tipo: 'configuracao', versao: 1, nome: 'Ana',
@@ -78,9 +78,9 @@ describe('agenda do dia', () => {
 describe('backup v1 e v2', () => {
   const config = validarArquivoConfiguracao(arquivo)
   const cfg = config.ok ? config.config : personalizacaoPadrao()
-  it('v2 leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
+  it('o backup atual (v3) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
     const b = montarBackup(vazio, agora, cfg)
-    expect(b.schema_version).toBe(2)
+    expect(b.schema_version).toBe(3)
     const r = validarBackup(JSON.parse(JSON.stringify(b)))
     expect(r.ok && r.configuracao).toEqual(cfg)
   })
@@ -93,7 +93,7 @@ describe('backup v1 e v2', () => {
       expect(r.contagem.rest_days).toBe(1)
     }
   })
-  it('recusa v2 sem configuração ou com configuração inválida', () => {
+  it('recusa v2 ou v3 sem configuração ou com configuração inválida', () => {
     const b = montarBackup(vazio, agora, cfg)
     expect(validarBackup({ ...b, configuracao: undefined }).ok).toBe(false)
     expect(validarBackup({ ...b, configuracao: { nome: 5 } }).ok).toBe(false)

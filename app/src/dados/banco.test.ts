@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { openDB } from 'idb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { abrirBanco, alternarMeta, carregarTudo, importarTabelas, salvarAgua, salvarConfig, salvarManha, salvarNoite, tabelasDe, type Banco } from './banco'
 import { somaXp } from '../dominio/xp'
@@ -71,6 +72,9 @@ describe('gravação local', () => {
     await importarTabelas(outro, { ...antes, checkins: [], goals: [], weights: [], xp_events: [] })
     expect((await carregarTudo(outro)).checkins).toHaveLength(0)
   })
+  it('banco novo já nasce com as stores de aportes e de fixos removidos', async () => {
+    expect([...db.objectStoreNames]).toEqual(expect.arrayContaining(['savings_deposits', 'fixed_removals']))
+  })
   it('banco novo traz a configuração padrão; salvar e importar guardam a configuração', async () => {
     expect((await carregarTudo(db)).config).toEqual(personalizacaoPadrao())
     const cfg = { ...personalizacaoPadrao(), nome: 'Ana' }
@@ -81,5 +85,68 @@ describe('gravação local', () => {
     expect((await carregarTudo(outro)).config.nome).toBe('Ana')
     await importarTabelas(outro, tabelasDe(await carregarTudo(db)), null) // backup v1 mantém a atual
     expect((await carregarTudo(outro)).config.nome).toBe('Ana')
+  })
+})
+
+/** Recria o banco como o app publicado o deixava: versão 2 do IndexedDB, 8 stores, sem as novas (RN58, CA85). */
+async function criarBancoV2(nome: string) {
+  const antigo = await openDB(nome, 2, {
+    upgrade(d) {
+      d.createObjectStore('checkins', { keyPath: 'id' })
+      d.createObjectStore('goals', { keyPath: 'id' }).createIndex('por_dia', 'day')
+      d.createObjectStore('weights', { keyPath: 'id' })
+      d.createObjectStore('expenses', { keyPath: 'id' }).createIndex('por_dia', 'day')
+      d.createObjectStore('water_logs', { keyPath: 'day' })
+      d.createObjectStore('xp_events', { keyPath: 'id' }).createIndex('por_dia', 'day')
+      d.createObjectStore('rest_days', { keyPath: 'day' })
+      d.createObjectStore('meta', { keyPath: 'key' })
+    },
+  })
+  const t = antigo.transaction(['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days', 'meta'], 'readwrite')
+  await t.objectStore('checkins').put({ id: '2026-12-06:morning', day: '2026-12-06', kind: 'morning', sleep_hours: 7.5, sleep_quality: null, energy: 3, workout_status: null, diet_score: null, created_at: '2026-12-06T10:00:00.000Z', updated_at: '2026-12-06T10:00:00.000Z' })
+  await t.objectStore('checkins').put({ id: '2026-12-06:night', day: '2026-12-06', kind: 'night', sleep_hours: null, sleep_quality: null, energy: null, workout_status: 'done', diet_score: 3, created_at: '2026-12-07T01:00:00.000Z', updated_at: '2026-12-07T01:00:00.000Z' })
+  await t.objectStore('goals').put({ id: '2026-12-06:1', day: '2026-12-06', position: 1, title: 'Caminhar', area_slug: 'treino', done: true, updated_at: '2026-12-06T10:00:00.000Z' })
+  await t.objectStore('weights').put({ id: '2026-12-06:manual', day: '2026-12-06', weight_kg: 72.4, source: 'manual', measured_at: '2026-12-06T10:00:00.000Z' })
+  await t.objectStore('expenses').put({ id: 'g1', day: '2026-12-06', category: 'Mercado', amount_cents: 4590, note: null, checkin_id: '2026-12-06:night' })
+  await t.objectStore('expenses').put({ id: 'g2', day: '2026-11-20', category: 'Pet', amount_cents: 1200, note: null, checkin_id: null })
+  await t.objectStore('water_logs').put({ day: '2026-12-06', bottle1: true, bottle2: true, half_cups: 0, total_ml: 3000, xp_granted: true })
+  await t.objectStore('xp_events').put({ id: 'checkin_morning:2026-12-06', day: '2026-12-06', area_slug: null, points: 10, reason: 'checkin_morning', source_id: '2026-12-06' })
+  await t.objectStore('rest_days').put({ day: '2026-12-05' })
+  await t.objectStore('meta').put({ key: 'configuracao', value: JSON.stringify({ ...personalizacaoPadrao(), nome: 'Ana' }) })
+  await t.objectStore('meta').put({ key: 'ultimo_export', value: '2026-12-01T12:00:00.000Z' })
+  await t.done
+  antigo.close()
+}
+
+describe('atualização do banco de quem já usa o app (RN58, CA85)', () => {
+  it('abre um IndexedDB v2 com dados, mantém tudo, cria as stores novas e salva o check-in da noite', async () => {
+    await criarBancoV2('legado-v2')
+    const novo = await abrirBanco('legado-v2')
+    expect(novo.version).toBeGreaterThanOrEqual(3)
+    expect([...novo.objectStoreNames]).toEqual(expect.arrayContaining(['savings_deposits', 'fixed_removals', 'checkins', 'meta']))
+    const d = await carregarTudo(novo)
+    expect(d.checkins).toHaveLength(2)
+    expect(d.goals).toHaveLength(1)
+    expect(d.weights[0].weight_kg).toBe(72.4)
+    expect(d.expenses.map((e) => e.id).sort()).toEqual(['g1', 'g2'])
+    expect(d.water_logs).toHaveLength(1)
+    expect(d.xp_events).toHaveLength(1)
+    expect(d.rest_days).toHaveLength(1)
+    expect(d.config.nome).toBe('Ana')
+    expect(d.config.bolso).toBeNull()
+    expect(d.ultimoExport).toBe('2026-12-01T12:00:00.000Z')
+    expect(d.savings_deposits).toEqual([])
+    expect(d.fixed_removals).toEqual([])
+    // salvar depois da atualização não pode quebrar (abrirTx abre todas as stores)
+    await salvarNoite(novo, { day: DIA, workout: 'rest', diet: 2, water: { bottle1: true, bottle2: false, half_cups: 1 }, goalsDone: {}, expenses: [{ category: 'Lazer', amount_cents: 3000 }] })
+    const depois = await carregarTudo(novo)
+    expect(depois.checkins).toHaveLength(3)
+    expect(depois.expenses).toHaveLength(3)
+    expect(depois.weights).toHaveLength(1)
+    novo.close()
+    // reabrir de novo na versão nova não refaz nem apaga nada
+    const outraVez = await abrirBanco('legado-v2')
+    expect((await carregarTudo(outraVez)).checkins).toHaveLength(3)
+    outraVez.close()
   })
 })

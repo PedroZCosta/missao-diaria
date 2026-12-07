@@ -1,0 +1,318 @@
+// Orçamento do próprio bolso e metas de poupança (spec bolso-e-metas, RN30 a RN55).
+// Regras puras: validação do bloco "bolso" da configuração, fórmulas, mapeamento, fixos e previsões.
+import { CONFIG } from './config'
+import { diaCurto, ehDiaValido, somarDias } from './datas'
+import { lerReais } from './dinheiro'
+import type { Expense, SavingsDeposit } from './tipos'
+
+export type ChaveOrcamento = 'alimentacao' | 'assinaturas' | 'transporte' | 'moradia' | 'saude' | 'lazer' | 'estudo' | 'outros'
+
+/** RN33: categorias do orçamento e as de gasto somadas em cada uma. A primeira é o padrão do fixo automático. */
+export const CHAVES_ORCAMENTO: Record<ChaveOrcamento, { nome: string; gastos: readonly string[] }> = {
+  alimentacao: { nome: 'Alimentação', gastos: ['Mercado', 'Restaurante'] },
+  assinaturas: { nome: 'Assinaturas', gastos: ['Assinaturas'] },
+  transporte: { nome: 'Transporte', gastos: ['Transporte'] },
+  moradia: { nome: 'Moradia e contas', gastos: ['Moradia'] },
+  saude: { nome: 'Saúde', gastos: ['Saúde'] },
+  lazer: { nome: 'Lazer e pessoal', gastos: ['Lazer'] },
+  estudo: { nome: 'Estudo e faculdade', gastos: ['Estudo'] },
+  outros: { nome: 'Outros', gastos: ['Outros'] },
+}
+export const CHAVES = Object.keys(CHAVES_ORCAMENTO) as ChaveOrcamento[]
+
+/** Gasto com categoria desconhecida (o backup aceita qualquer texto) soma em Outros. */
+export function chaveDoGasto(categoria: string): ChaveOrcamento {
+  return CHAVES.find((k) => CHAVES_ORCAMENTO[k].gastos.includes(categoria)) ?? 'outros'
+}
+
+export type Calculo =
+  | { tipo: 'fixo'; valor_cents: number; quantidade_mes: number }
+  | { tipo: 'duracao'; preco_cents: number; meses: number }
+  | { tipo: 'consumo_dia'; qtd_dia: number; tamanho_embalagem: number; preco_cents: number; dias_mes: number; unidade?: string }
+  | { tipo: 'trajeto'; km_ida_volta: number; vezes_semana: number; semanas_mes: number; custo_km_cents: number }
+
+export interface ItemBolso {
+  id: string
+  nome: string
+  categoria: ChaveOrcamento
+  pago_por: 'eu' | 'outro'
+  ativo: boolean
+  lancamento: 'manual' | 'automatico'
+  dia: number // 1 a 31; acima do último dia do mês usa o último (RN42)
+  categoria_gasto?: string
+  observacao?: string
+  calculo: Calculo
+}
+export interface MetaPoupanca {
+  id: string
+  nome: string
+  alvo_cents: number
+  guardado_inicial_cents: number
+  aporte_mensal_cents: number
+  ativa: boolean
+}
+export interface Bolso { renda_mensal_cents: number; itens: ItemBolso[]; metas: MetaPoupanca[] }
+
+/** RN32: custo mensal em número real, arredondado uma vez para centavo inteiro (meio para cima). */
+export function custoMensal(c: Calculo): number {
+  const bruto = c.tipo === 'fixo' ? c.valor_cents * c.quantidade_mes
+    : c.tipo === 'duracao' ? c.preco_cents / c.meses
+      : c.tipo === 'consumo_dia' ? (c.qtd_dia / c.tamanho_embalagem) * c.preco_cents * c.dias_mes
+        : c.km_ida_volta * c.vezes_semana * c.semanas_mes * c.custo_km_cents
+  // corta o ruído de ponto flutuante (ex.: 1666,6666667 ou 7793,9999999) antes de arredondar
+  return Math.round(Math.round(bruto * 1e6) / 1e6)
+}
+
+// ---------- validação (RN31) ----------
+
+type Reg = Record<string, unknown>
+const ehObj = (x: unknown): x is Reg => typeof x === 'object' && x !== null && !Array.isArray(x)
+const ID = /^[a-z0-9-]{1,40}$/
+const MAX = { itens: 150, metas: 20, nome: 60, observacao: 200, unidade: 20 }
+const ateDuasCasas = (x: number) => Math.abs(x * 100 - Math.round(x * 100)) < 1e-6
+
+interface Regra { inteiro?: boolean; zeroOk?: boolean; max?: number; duasCasas?: boolean; padrao?: number }
+function numero(o: Reg, campo: string, onde: string, r: Regra): number | string {
+  const v = o[campo]
+  if (v === undefined && r.padrao !== undefined) return r.padrao
+  if (typeof v === 'number' && Number.isFinite(v) && (!r.inteiro || Number.isInteger(v)) && (!r.duasCasas || ateDuasCasas(v)) &&
+    (r.zeroOk ? v >= 0 : v > 0) && (r.max === undefined || v <= r.max)) return v
+  const ate = r.max !== undefined ? ` e até ${r.max.toLocaleString('pt-BR')}` : ''
+  const casas = r.duasCasas ? ', com até 2 casas decimais' : ''
+  return `${onde ? `${onde}: ` : ''}${campo} precisa ser ${r.inteiro ? 'inteiro' : 'um número'} ${r.zeroOk ? 'maior ou igual a zero' : 'maior que zero'}${ate}${casas}.`
+}
+const nomeValido = (x: unknown): x is string => typeof x === 'string' && [...x.trim()].length >= 1 && [...x.trim()].length <= MAX.nome
+
+function lerCalculo(c: unknown, onde: string): Calculo | string {
+  if (!ehObj(c)) return `${onde}: calculo precisa ser um objeto com "tipo".`
+  const n = (campo: string, r: Regra) => numero(c, campo, onde, r)
+  const lista = (vals: (number | string)[]) => vals.find((v) => typeof v === 'string') as string | undefined
+  if (c.tipo === 'fixo') {
+    const v = [n('valor_cents', { inteiro: true }), n('quantidade_mes', { max: 100, duasCasas: true, padrao: 1 })]
+    return lista(v) ?? { tipo: 'fixo', valor_cents: v[0] as number, quantidade_mes: v[1] as number }
+  }
+  if (c.tipo === 'duracao') {
+    const v = [n('preco_cents', { inteiro: true }), n('meses', { inteiro: true, max: 120 })]
+    return lista(v) ?? { tipo: 'duracao', preco_cents: v[0] as number, meses: v[1] as number }
+  }
+  if (c.tipo === 'consumo_dia') {
+    const v = [n('qtd_dia', {}), n('tamanho_embalagem', {}), n('preco_cents', { inteiro: true }), n('dias_mes', { max: 31, duasCasas: true })]
+    const erro = lista(v)
+    if (erro) return erro
+    if (c.unidade !== undefined && (typeof c.unidade !== 'string' || c.unidade.length > MAX.unidade)) return `${onde}: unidade precisa ser um texto de até ${MAX.unidade} letras.`
+    return {
+      tipo: 'consumo_dia', qtd_dia: v[0] as number, tamanho_embalagem: v[1] as number, preco_cents: v[2] as number, dias_mes: v[3] as number,
+      ...(typeof c.unidade === 'string' ? { unidade: c.unidade } : {}),
+    }
+  }
+  if (c.tipo === 'trajeto') {
+    const v = [n('km_ida_volta', { max: 1000 }), n('vezes_semana', { max: 21 }), n('semanas_mes', { max: 5, padrao: 4.33 }), n('custo_km_cents', { duasCasas: true })]
+    return lista(v) ?? { tipo: 'trajeto', km_ida_volta: v[0] as number, vezes_semana: v[1] as number, semanas_mes: v[2] as number, custo_km_cents: v[3] as number }
+  }
+  return `${onde}: calculo.tipo precisa ser fixo, duracao, consumo_dia ou trajeto.`
+}
+
+function lerItem(b: unknown, i: number): ItemBolso | string {
+  if (!ehObj(b)) return `Item ${i + 1} é inválido.`
+  if (typeof b.id !== 'string' || !ID.test(b.id)) return `Item ${i + 1}: id precisa ter de 1 a 40 caracteres, só letras minúsculas sem acento, números e "-".`
+  const onde = `Item ${b.id}`
+  if (!nomeValido(b.nome)) return `${onde}: nome precisa ter de 1 a ${MAX.nome} caracteres.`
+  if (typeof b.categoria !== 'string' || !(CHAVES as string[]).includes(b.categoria)) return `${onde}: categoria precisa ser uma destas: ${CHAVES.join(', ')}.`
+  const categoria = b.categoria as ChaveOrcamento
+  if (b.pago_por !== 'eu' && b.pago_por !== 'outro') return `${onde}: pago_por precisa ser "eu" ou "outro".`
+  if (typeof b.ativo !== 'boolean') return `${onde}: ativo precisa ser true ou false.`
+  const lancamento = b.lancamento ?? 'manual'
+  if (lancamento !== 'manual' && lancamento !== 'automatico') return `${onde}: lancamento precisa ser "manual" ou "automatico".`
+  const dia = numero(b, 'dia', onde, { inteiro: true, max: 31, padrao: 1 })
+  if (typeof dia === 'string') return dia
+  const gastos = CHAVES_ORCAMENTO[categoria].gastos
+  if (b.categoria_gasto !== undefined && (typeof b.categoria_gasto !== 'string' || !gastos.includes(b.categoria_gasto))) {
+    return `${onde}: categoria_gasto precisa ser uma destas: ${gastos.join(', ')}.`
+  }
+  if (b.observacao !== undefined && (typeof b.observacao !== 'string' || b.observacao.length > MAX.observacao)) return `${onde}: observacao precisa ser um texto de até ${MAX.observacao} letras.`
+  const calculo = lerCalculo(b.calculo, onde)
+  if (typeof calculo === 'string') return calculo
+  if (custoMensal(calculo) > CONFIG.expenseMaxCents) return `${onde}: o custo mensal calculado passa de R$ 99.999,99.`
+  return {
+    id: b.id, nome: b.nome.trim(), categoria, pago_por: b.pago_por, ativo: b.ativo, lancamento, dia,
+    ...(typeof b.categoria_gasto === 'string' ? { categoria_gasto: b.categoria_gasto } : {}),
+    ...(typeof b.observacao === 'string' ? { observacao: b.observacao } : {}),
+    calculo,
+  }
+}
+
+function lerMeta(m: unknown, i: number): MetaPoupanca | string {
+  if (!ehObj(m)) return `Meta ${i + 1} é inválida.`
+  if (typeof m.id !== 'string' || !ID.test(m.id)) return `Meta ${i + 1}: id precisa ter de 1 a 40 caracteres, só letras minúsculas sem acento, números e "-".`
+  const onde = `Meta ${m.id}`
+  if (!nomeValido(m.nome)) return `${onde}: nome precisa ter de 1 a ${MAX.nome} caracteres.`
+  const v = [
+    numero(m, 'alvo_cents', onde, { inteiro: true }),
+    numero(m, 'guardado_inicial_cents', onde, { inteiro: true, zeroOk: true, padrao: 0 }),
+    numero(m, 'aporte_mensal_cents', onde, { inteiro: true, zeroOk: true, max: CONFIG.expenseMaxCents, padrao: 0 }),
+  ]
+  const erro = v.find((x) => typeof x === 'string')
+  if (typeof erro === 'string') return erro
+  if (m.ativa !== undefined && typeof m.ativa !== 'boolean') return `${onde}: ativa precisa ser true ou false.`
+  return { id: m.id, nome: m.nome.trim(), alvo_cents: v[0] as number, guardado_inicial_cents: v[1] as number, aporte_mensal_cents: v[2] as number, ativa: m.ativa ?? true }
+}
+
+/** Valida o bloco "bolso" inteiro; devolve a mensagem do primeiro erro (item ou meta e campo). */
+export function lerBolso(bruto: unknown): Bolso | string {
+  if (!ehObj(bruto)) return '"bolso" precisa ser um objeto.'
+  if (bruto.renda_mensal_cents === undefined) return 'renda_mensal_cents é obrigatória.'
+  const renda = numero(bruto, 'renda_mensal_cents', '', { inteiro: true, zeroOk: true, max: CONFIG.expenseMaxCents })
+  if (typeof renda === 'string') return renda
+  const itensBrutos = bruto.itens ?? []
+  if (!Array.isArray(itensBrutos) || itensBrutos.length > MAX.itens) return `"itens" precisa ser uma lista de até ${MAX.itens} itens.`
+  const metasBrutas = bruto.metas ?? []
+  if (!Array.isArray(metasBrutas) || metasBrutas.length > MAX.metas) return `"metas" precisa ser uma lista de até ${MAX.metas} metas.`
+  const itens: ItemBolso[] = []
+  for (const [i, b] of itensBrutos.entries()) {
+    const it = lerItem(b, i)
+    if (typeof it === 'string') return it
+    if (itens.some((x) => x.id === it.id)) return `id ${it.id} repetido em itens.`
+    itens.push(it)
+  }
+  const metas: MetaPoupanca[] = []
+  for (const [i, m] of metasBrutas.entries()) {
+    const mt = lerMeta(m, i)
+    if (typeof mt === 'string') return mt
+    if (metas.some((x) => x.id === mt.id)) return `id ${mt.id} repetido em metas.`
+    metas.push(mt)
+  }
+  return { renda_mensal_cents: renda, itens, metas }
+}
+
+// ---------- metas (RN49 a RN53) ----------
+
+const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+/** "2026-12" + 5 = "mai/2027" */
+export function mesMais(mes: string, n: number): string {
+  const total = +mes.slice(0, 4) * 12 + (+mes.slice(5, 7) - 1) + n
+  return `${MESES_CURTOS[total % 12]}/${Math.floor(total / 12)}`
+}
+
+const ordemAporte = (a: SavingsDeposit, b: SavingsDeposit) => a.day.localeCompare(b.day) || a.created_at.localeCompare(b.created_at)
+
+export interface EstadoMeta {
+  guardado: number
+  falta: number
+  alem: number // excedente acima do alvo
+  pct: number // 0 a 100, para a barra
+  concluida: boolean
+  aporteQueConcluiu: SavingsDeposit | null // null quando nasce concluída pela configuração
+  previsao: string | null // "mai/2027"; null sem aporte planejado ou concluída
+  aportes: SavingsDeposit[]
+}
+
+export function estadoMeta(m: MetaPoupanca, todos: SavingsDeposit[], mesAtual: string): EstadoMeta {
+  const aportes = todos.filter((a) => a.meta_id === m.id).sort(ordemAporte)
+  let guardado = m.guardado_inicial_cents
+  let aporteQueConcluiu: SavingsDeposit | null = null
+  for (const a of aportes) {
+    const antes = guardado
+    guardado += a.amount_cents
+    if (antes < m.alvo_cents && guardado >= m.alvo_cents) aporteQueConcluiu = a
+  }
+  const concluida = guardado >= m.alvo_cents
+  const falta = Math.max(0, m.alvo_cents - guardado)
+  const previsao = concluida || m.aporte_mensal_cents === 0 ? null : mesMais(mesAtual, Math.ceil(falta / m.aporte_mensal_cents))
+  return {
+    guardado, falta, alem: Math.max(0, guardado - m.alvo_cents), pct: Math.min(100, (guardado / m.alvo_cents) * 100),
+    concluida, aporteQueConcluiu, previsao, aportes,
+  }
+}
+
+/** RN55: metas cujo aporte que cruzou o alvo foi registrado neste dia (ganham o bônus de conclusão). */
+export function metasConcluidasNoDia(metas: MetaPoupanca[], aportes: SavingsDeposit[], dia: string): string[] {
+  return metas.filter((m) => estadoMeta(m, aportes, dia.slice(0, 7)).aporteQueConcluiu?.registered_day === dia).map((m) => m.id)
+}
+
+export type ResultadoAporte = { ok: true; cents: number; day: string } | { ok: false; erro: string }
+
+/** RN50: valor de R$ 0,01 até o máximo, data não futura e até 31 dias antes de hoje. */
+export function validarAporte(valor: string, data: string, hoje: string): ResultadoAporte {
+  const r = lerReais(valor)
+  if (!r.ok) return r
+  const min = somarDias(hoje, -31)
+  if (!ehDiaValido(data) || data > hoje || data < min) return { ok: false, erro: `Escolha uma data entre ${diaCurto(min)} e hoje.` }
+  return { ok: true, cents: r.cents, day: data }
+}
+
+// ---------- fixos automáticos (RN41 a RN47) ----------
+
+export const idFixo = (mes: string, itemId: string) => `fixo:${mes}:${itemId}`
+export const ehFixo = (e: Pick<Expense, 'id'>) => e.id.startsWith('fixo:')
+export const itemDoFixo = (id: string) => id.split(':')[2] ?? ''
+const ultimoDia = (mes: string) => new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).getUTCDate()
+
+export interface FixoDoMes { item: ItemBolso; id: string; dia: string; valor: number; categoria: string; devido: boolean }
+
+/** Fixos elegíveis do mês do dia lógico de hoje; `devido` quando o dia do item já chegou (RN41, RN42). */
+export function fixosDoMes(b: Bolso | null, hoje: string): FixoDoMes[] {
+  if (!b) return []
+  const mes = hoje.slice(0, 7)
+  return b.itens
+    .filter((it) => it.pago_por === 'eu' && it.ativo && it.lancamento === 'automatico')
+    .map((item) => {
+      const dia = `${mes}-${String(Math.min(item.dia, ultimoDia(mes))).padStart(2, '0')}`
+      return { item, id: idFixo(mes, item.id), dia, valor: custoMensal(item.calculo), categoria: item.categoria_gasto ?? CHAVES_ORCAMENTO[item.categoria].gastos[0], devido: hoje >= dia }
+    })
+    .filter((f) => f.valor > 0)
+    .sort((a, b) => a.dia.localeCompare(b.dia) || a.item.nome.localeCompare(b.item.nome))
+}
+
+/** RN47: automáticos do mês com um gasto manual de mesma categoria e mesmo valor. */
+export function possiveisDobros(expenses: Expense[], mes: string): Expense[] {
+  const doMes = expenses.filter((e) => e.day.startsWith(mes))
+  return doMes.filter((a) => ehFixo(a) && doMes.some((m) => !ehFixo(m) && m.category === a.category && m.amount_cents === a.amount_cents))
+}
+
+// ---------- visão do mês (RN34 a RN39) ----------
+
+const zeros = () => Object.fromEntries(CHAVES.map((k) => [k, 0])) as Record<ChaveOrcamento, number>
+
+export interface ResumoBolso {
+  renda: number
+  planejado: number
+  planejadoPorChave: Record<ChaveOrcamento, number>
+  real: number
+  realPorChave: Record<ChaveOrcamento, number>
+  aportesPlanejados: number
+  aportesNoMes: number
+  sobraPlanejada: number
+  sobraReal: number
+  metasPedemAMais: number // RN38: quanto os aportes planejados passam da sobra; 0 se cabem
+  totalEstimado: number // RN39, referência
+  morandoSozinho: number
+}
+
+export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string): ResumoBolso {
+  const planejadoPorChave = zeros()
+  const realPorChave = zeros()
+  let totalEstimado = 0
+  let moradiaInativa = 0
+  for (const it of b.itens) {
+    const custo = custoMensal(it.calculo)
+    if (it.ativo) totalEstimado += custo
+    else if (it.categoria === 'moradia') moradiaInativa += custo
+    if (it.ativo && it.pago_por === 'eu') planejadoPorChave[it.categoria] += custo
+  }
+  for (const e of expenses) if (e.day.startsWith(mes)) realPorChave[chaveDoGasto(e.category)] += e.amount_cents
+  const soma = (r: Record<ChaveOrcamento, number>) => CHAVES.reduce((s, k) => s + r[k], 0)
+  const planejado = soma(planejadoPorChave)
+  const real = soma(realPorChave)
+  const aportesPlanejados = b.metas
+    .filter((m) => m.ativa && !estadoMeta(m, aportes, mes).concluida)
+    .reduce((s, m) => s + m.aporte_mensal_cents, 0)
+  const aportesNoMes = aportes.filter((a) => a.day.startsWith(mes)).reduce((s, a) => s + a.amount_cents, 0)
+  const renda = b.renda_mensal_cents
+  return {
+    renda, planejado, planejadoPorChave, real, realPorChave, aportesPlanejados, aportesNoMes,
+    sobraPlanejada: renda - planejado - aportesPlanejados,
+    sobraReal: renda - real - aportesNoMes,
+    metasPedemAMais: Math.max(0, aportesPlanejados - (renda - planejado)),
+    totalEstimado, morandoSozinho: totalEstimado + moradiaInativa,
+  }
+}
