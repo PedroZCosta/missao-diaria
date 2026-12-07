@@ -344,7 +344,7 @@ export async function restaurarComConta(
 
 /**
  * Apaga do servidor todos os registros, a configuração e a conta (RN161). Pede login recente: sessão antiga não basta,
- * e a tela pede um código novo antes. Só desconecta o aparelho depois da confirmação do servidor (RN163); os dados locais ficam todos.
+ * e a tela pede a senha de novo antes. Só desconecta o aparelho depois da confirmação do servidor (RN163); os dados locais ficam todos.
  * `contaApagada` falso: os registros saíram, mas o servidor não conseguiu remover o e-mail da conta.
  */
 export async function apagarDoServidor(db: Banco, deps: Deps): Promise<{ contaApagada: boolean }> {

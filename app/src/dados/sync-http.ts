@@ -3,25 +3,23 @@
 
 /**
  * Pontos a confirmar com o projeto real (ver o relatório da entrega):
- * 1. `tipoVerificacao`: valor de `type` aceito em /auth/v1/verify para o código do e-mail.
+ * 1. `codigosCredencialRecusada`: resposta do login por e-mail e senha quando um dos dois não confere
+ *    (conferido: HTTP 400 com `error_code: "invalid_credentials"`, igual para e-mail sem conta e para senha errada).
  * 2. `campoCodigoErro`: campos do corpo de erro que trazem o código (Auth usa `error_code`, PostgREST usa `code`).
  * 3. `statusSessao` e `codigosSessao`: como chega "sem sessão" (SQLSTATE 42501 e token vencido).
  * 4. `statusInvalido` e `codigosInvalido`: como chega a recusa de um lote inteiro (SQLSTATE 22023).
- * 5. `codigosEmailNaoLiberado`: resposta do pedido de código para e-mail sem conta, com o cadastro desligado.
- * 6. `codigosContaNaoLiberada`, `codigosCotaEstourada` e `codigosLoginRecente`: SQLSTATE próprios que o SQL ainda vai fixar.
+ * 5. `codigosContaNaoLiberada`, `codigosCotaEstourada` e `codigosLoginRecente`: SQLSTATE próprios que o SQL ainda vai fixar.
  *    Os valores abaixo são provisórios: troque aqui quando o script do banco definir os definitivos.
- * 7. `codigosContaApagada`: resposta da renovação quando o usuário não existe mais no servidor.
- * 8. `loginRecenteMs`: idade máxima do login para apagar os dados do servidor (o mesmo prazo que o SQL exigir).
+ * 6. `codigosContaApagada`: resposta da renovação quando o usuário não existe mais no servidor.
+ * 7. `loginRecenteMs`: idade máxima do login para apagar os dados do servidor (o mesmo prazo que o SQL exigir).
  */
 export const SUPABASE = {
   caminhos: {
-    pedirCodigo: '/auth/v1/otp',
-    verificarCodigo: '/auth/v1/verify',
+    entrar: '/auth/v1/token?grant_type=password',
     renovar: '/auth/v1/token?grant_type=refresh_token',
     sair: '/auth/v1/logout?scope=local',
     rpc: '/rest/v1/rpc/',
   },
-  tipoVerificacao: 'email',
   campoCodigoErro: ['error_code', 'code'],
   statusSessao: [401],
   codigosSessao: ['42501', 'PGRST301', 'PGRST302', 'PGRST303', 'bad_jwt', 'session_not_found', 'session_expired'],
@@ -36,10 +34,9 @@ export const SUPABASE = {
   codigosLoginRecente: ['MD005'],
   codigosContaApagada: ['user_not_found'],
   loginRecenteMs: 10 * 60_000,
-  statusCodigoRecusado: [400, 401, 403, 422],
+  /** E-mail ou senha que não conferem. O servidor não diz qual dos dois, e o app também não. */
+  codigosCredencialRecusada: ['invalid_credentials'],
   statusRenovacaoRecusada: [400, 401, 403],
-  codigosEmailNaoLiberado: ['otp_disabled', 'signup_disabled', 'user_not_found', 'email_address_not_authorized'],
-  codigosEmailInvalido: ['validation_failed', 'email_address_invalid'],
   tempoLimiteMs: 20_000,
 } as const
 
@@ -47,7 +44,7 @@ export interface ConfigServidor { url: string; chave: string }
 
 /**
  * Endereço do projeto e chave pública vêm do build (`VITE_SUPABASE_URL` e `VITE_SUPABASE_KEY`). Sem as duas, não há sincronização.
- * Só `https://` serve: e-mail, código e tokens nunca trafegam sem TLS. A única exceção é `http://localhost` (ou 127.0.0.1) no servidor de desenvolvimento.
+ * Só `https://` serve: e-mail, senha e tokens nunca trafegam sem TLS. A única exceção é `http://localhost` (ou 127.0.0.1) no servidor de desenvolvimento.
  */
 export function configDoBuild(env: Record<string, unknown> = import.meta.env): ConfigServidor | null {
   const url = typeof env.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim().replace(/\/+$/, '') : ''
@@ -57,9 +54,9 @@ export function configDoBuild(env: Record<string, unknown> = import.meta.env): C
   return (segura || local) && chave ? { url, chave } : null
 }
 
-export type TipoErroHttp = 'rede' | 'sessao' | 'limite' | 'invalido' | 'servidor' | 'codigo' | 'sem_espaco' | 'nao_liberada' | 'cota' | 'login_recente' | 'conta_apagada'
+export type TipoErroHttp = 'rede' | 'sessao' | 'limite' | 'invalido' | 'servidor' | 'credencial' | 'sem_espaco' | 'nao_liberada' | 'cota' | 'login_recente' | 'conta_apagada'
 
-/** Erro de qualquer chamada. A mensagem nunca leva token, e-mail nem conteúdo de registro (RN174). */
+/** Erro de qualquer chamada. A mensagem nunca leva token, e-mail, senha nem conteúdo de registro (RN174). */
 export class ErroHttp extends Error {
   readonly tipo: TipoErroHttp
   readonly status: number
@@ -80,18 +77,17 @@ export interface SessaoRemota { user_id: string; email: string; access_token: st
 
 export interface ClienteSync {
   /**
-   * Pede o código por e-mail. Não lança para e-mail não liberado, e a tela trata as duas respostas do mesmo jeito (RN124).
-   * `nao_liberado` só serve ao aparelho que já tinha uma sessão dessa mesma conta: para ele, quer dizer que a conta foi apagada (RN162).
+   * Entra com e-mail e senha. O app nunca cria conta nem troca senha: quem cadastra é o dono do servidor, no painel.
+   * E-mail sem conta e senha errada chegam iguais (`credencial`), sem revelar quais e-mails existem (RN124). A senha não é guardada.
    */
-  pedirCodigo(email: string): Promise<'enviado' | 'nao_liberado'>
-  verificarCodigo(email: string, codigo: string): Promise<SessaoRemota>
+  entrarComSenha(email: string, senha: string): Promise<SessaoRemota>
   renovar(refreshToken: string): Promise<SessaoRemota>
   sair(accessToken: string): Promise<void>
   rpc<T>(nome: string, corpo: Record<string, unknown>, accessToken: string): Promise<T>
 }
 
 type Fetch = (entrada: string, init?: RequestInit) => Promise<Response>
-type Contexto = 'pedir' | 'verificar' | 'renovar' | 'sair' | 'rpc'
+type Contexto = 'entrar' | 'renovar' | 'sair' | 'rpc'
 
 const lista = (x: readonly (string | number)[]) => x as readonly unknown[]
 
@@ -120,7 +116,7 @@ export function classificarErro(contexto: Contexto, status: number, codigo: stri
     return e(lista(SUPABASE.statusInvalido).includes(status) ? 'invalido' : 'servidor')
   }
   if (status >= 500) return e('servidor')
-  if (contexto === 'verificar') return e(lista(SUPABASE.statusCodigoRecusado).includes(status) ? 'codigo' : 'servidor')
+  if (contexto === 'entrar' && lista(SUPABASE.codigosCredencialRecusada).includes(codigo)) return e('credencial')
   if (contexto === 'renovar') return e(lista(SUPABASE.statusRenovacaoRecusada).includes(status) ? 'sessao' : 'servidor')
   return e(lista(SUPABASE.statusInvalido).includes(status) ? 'invalido' : 'servidor')
 }
@@ -173,21 +169,8 @@ export function criarCliente(opcoes: ConfigServidor & { fetch?: Fetch; tempoLimi
   }
 
   return {
-    async pedirCodigo(email) {
-      try {
-        // `create_user: false`: o app nunca cria conta; quem libera o e-mail é o dono do servidor
-        await chamar('pedir', SUPABASE.caminhos.pedirCodigo, { email, create_user: false })
-        return 'enviado'
-      } catch (e) {
-        // e-mail não liberado se comporta igual ao liberado, sem revelar quais existem (RN124)
-        if (e instanceof ErroHttp && e.tipo === 'invalido' && !lista(SUPABASE.codigosEmailInvalido).includes(e.codigo)) {
-          return lista(SUPABASE.codigosEmailNaoLiberado).includes(e.codigo) ? 'nao_liberado' : 'enviado'
-        }
-        throw e
-      }
-    },
-    async verificarCodigo(email, codigo) {
-      return sessaoDoCorpo(await chamar('verificar', SUPABASE.caminhos.verificarCodigo, { type: SUPABASE.tipoVerificacao, email, token: codigo }))
+    async entrarComSenha(email, senha) {
+      return sessaoDoCorpo(await chamar('entrar', SUPABASE.caminhos.entrar, { email, password: senha }))
     },
     async renovar(refreshToken) {
       return sessaoDoCorpo(await chamar('renovar', SUPABASE.caminhos.renovar, { refresh_token: refreshToken }))

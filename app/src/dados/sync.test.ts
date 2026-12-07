@@ -11,11 +11,12 @@ import { MAXIMO_VERSOES, podarVersoes } from './sync-estado'
 import { configDoBuild, criarCliente, ErroHttp, SUPABASE, type ClienteSync } from './sync-http'
 import { criarServidorFalso, type ServidorFalso } from './teste/servidor-falso'
 import { montarBackup, validarArquivoConfiguracao, validarBackup } from '../dominio/backup'
-import { estadoDoIndicador, FORMATO, normalizarEmail, paraRemoto, soDigitos } from '../dominio/sync'
+import { estadoDoIndicador, FORMATO, normalizarEmail, paraRemoto } from '../dominio/sync'
 
-// Tudo fictício: e-mails, endereço do servidor, chaves e valores.
+// Tudo fictício: e-mails, senha, endereço do servidor, chaves e valores.
 const URL_FALSA = 'https://sincronizacao.exemplo.invalid'
 const EMAIL = 'ana@exemplo.com'
+const SENHA = 'senha-ficticia-de-teste'
 const CHAVE_IA = 'chave-ficticia-de-teste-7Qx1'
 const DIA = '2026-12-07'
 const T0 = Date.parse('2026-12-07T12:00:00.000Z')
@@ -49,8 +50,7 @@ async function aparelho(nome: string): Promise<Aparelho> {
   return { db, cliente, deps: { cliente, hoje: () => DIA, agora: () => Date.now(), online: () => !servidor.controle.offline } }
 }
 async function logar(a: Aparelho, email = EMAIL) {
-  await a.cliente.pedirCodigo(email)
-  return entrar(a.db, a.cliente, email, '123456', Date.now())
+  return entrar(a.db, a.cliente, email, SENHA, Date.now())
 }
 /** Entra e conclui a primeira sincronização com a escolha dada (ou a automática, quando não há pergunta). */
 async function ligar(a: Aparelho, escolha: EscolhaPrimeira = { modo: 'juntar' }, email = EMAIL) {
@@ -82,7 +82,7 @@ beforeEach(() => {
   agoraServidor = T0
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(T0)
-  servidor = criarServidorFalso({ agora: () => agoraServidor, liberados: [EMAIL, 'bia@exemplo.com'] })
+  servidor = criarServidorFalso({ agora: () => agoraServidor, senha: SENHA, liberados: [EMAIL, 'bia@exemplo.com'] })
 })
 afterEach(() => vi.useRealTimers())
 
@@ -117,38 +117,48 @@ describe('sem conta e sem configuração do servidor', () => {
 })
 
 describe('login e sessão', () => {
-  it('e-mail é normalizado ou recusado sem chamada, e o código colado fica só com os dígitos', () => {
+  it('e-mail é normalizado ou recusado sem chamada', () => {
     expect(normalizarEmail(' Fulano@Exemplo.com ')).toBe('fulano@exemplo.com')
     expect(normalizarEmail('fulano')).toBeNull()
     expect(normalizarEmail('a b@c.com')).toBeNull()
     expect(normalizarEmail(`${'a'.repeat(250)}@b.com`)).toBeNull()
-    expect(soDigitos('123 456')).toBe('123456')
-    expect(soDigitos('12-34\n56 78')).toBe('123456')
   })
-  it('código errado é recusado, o certo cria a sessão, e e-mail não liberado se comporta igual ao liberado', async () => {
+  it('senha errada é recusada, a certa cria a sessão numa chamada só, e e-mail sem conta recebe a mesma recusa', async () => {
     const a = await aparelho('iPhone')
-    await a.cliente.pedirCodigo(EMAIL)
-    await expect(entrar(a.db, a.cliente, EMAIL, '000000', Date.now())).rejects.toMatchObject({ tipo: 'codigo' })
+    await expect(entrar(a.db, a.cliente, EMAIL, 'senha-errada', Date.now())).rejects.toMatchObject({ tipo: 'credencial', status: 400, codigo: 'invalid_credentials' })
     expect(await lerSessao(a.db)).toBeNull()
-    const s = await entrar(a.db, a.cliente, EMAIL, '123456', Date.now())
-    expect(s).toMatchObject({ email: EMAIL, user_id: servidor.idDe(EMAIL) })
-    // não lança e a tela trata igual; a resposta só serve ao aparelho que já tinha sessão dessa conta
-    await expect(a.cliente.pedirCodigo('estranho@exemplo.com')).resolves.toBe('nao_liberado')
-    await expect(a.cliente.pedirCodigo(EMAIL)).resolves.toBe('enviado')
-    await expect(a.cliente.verificarCodigo('estranho@exemplo.com', '123456')).rejects.toMatchObject({ tipo: 'codigo' })
+    servidor.controle.pedidos.length = 0
+    const s = await entrar(a.db, a.cliente, EMAIL, SENHA, Date.now())
+    expect(s).toMatchObject({ email: EMAIL, user_id: servidor.idDe(EMAIL), entrou_em: Date.now() })
+    expect(servidor.controle.pedidos).toEqual([{ caminho: '/auth/v1/token', autorizado: false }])
+    // sem revelar quais e-mails existem: a recusa é igual à da senha errada
+    await expect(a.cliente.entrarComSenha('estranho@exemplo.com', SENHA)).rejects.toMatchObject({ tipo: 'credencial', status: 400, codigo: 'invalid_credentials' })
   })
-  it('limite de envio, servidor fora e falta de rede viram erros distintos, sem texto do servidor', async () => {
+  it('a senha nunca é guardada: depois de entrar, de reautenticar e de falhar, ela não aparece em nada do banco nem na mensagem de erro', async () => {
     const a = await aparelho('iPhone')
-    servidor.controle.limiteDeEnvio = true
-    await expect(a.cliente.pedirCodigo(EMAIL)).rejects.toMatchObject({ tipo: 'limite', status: 429, esperaSeg: 180 })
-    servidor.controle.limiteDeEnvio = false
+    const erro = await entrar(a.db, a.cliente, EMAIL, 'senha-errada', Date.now()).catch((e: unknown) => e)
+    expect(String((erro as Error).message)).not.toContain('senha-errada')
+    await ligar(a)
+    await reautenticar(a.db, a.cliente, EMAIL, SENHA, Date.now())
+    for (const loja of a.db.objectStoreNames) {
+      const tudo = JSON.stringify(await a.db.getAll(loja))
+      expect(tudo).not.toContain(SENHA)
+      expect(tudo).not.toContain('senha-errada')
+    }
+  })
+  it('limite de tentativas, servidor fora e falta de rede viram erros distintos, sem texto do servidor', async () => {
+    const a = await aparelho('iPhone')
+    servidor.controle.limiteDeLogin = true
+    await expect(a.cliente.entrarComSenha(EMAIL, SENHA)).rejects.toMatchObject({ tipo: 'limite', status: 429, esperaSeg: 180 })
+    servidor.controle.limiteDeLogin = false
     servidor.controle.falha = 503
-    await expect(a.cliente.pedirCodigo(EMAIL)).rejects.toMatchObject({ tipo: 'servidor' })
+    await expect(a.cliente.entrarComSenha(EMAIL, SENHA)).rejects.toMatchObject({ tipo: 'servidor' })
     servidor.controle.falha = null
     servidor.controle.offline = true
-    const erro = await a.cliente.pedirCodigo(EMAIL).catch((e: unknown) => e)
+    const erro = await entrar(a.db, a.cliente, EMAIL, SENHA, Date.now()).catch((e: unknown) => e)
     expect(erro).toBeInstanceOf(ErroHttp)
     expect((erro as ErroHttp).tipo).toBe('rede')
+    expect(await lerSessao(a.db)).toBeNull()
   })
   it('token vencido é renovado sozinho e o ciclo continua (uma renovação só, mesmo com chamadas ao mesmo tempo)', async () => {
     const a = await aparelho('iPhone')
@@ -810,10 +820,14 @@ describe('backup com conta, apagar do servidor e o que acontece nos outros apare
     servidor.controle.pedidos.length = 0
     await expect(apagarDoServidor(a.db, a.deps)).rejects.toMatchObject({ tipo: 'login_recente' })
     expect(servidor.controle.pedidos).toHaveLength(0)
-    // código novo: errado não vale, o certo troca a sessão por uma recente da mesma conta
-    await a.cliente.pedirCodigo(EMAIL)
-    await expect(reautenticar(a.db, a.cliente, EMAIL, '000000', Date.now())).rejects.toMatchObject({ tipo: 'codigo' })
-    await reautenticar(a.db, a.cliente, EMAIL, '123456', Date.now())
+    // senha de novo: a errada não vale (e a sessão antiga continua), a certa troca a sessão por uma recente da mesma conta
+    const antes = await lerSessao(a.db)
+    await expect(reautenticar(a.db, a.cliente, EMAIL, 'senha-errada', Date.now())).rejects.toMatchObject({ tipo: 'credencial' })
+    expect(await lerSessao(a.db)).toEqual(antes)
+    // login de outra conta também não vale como confirmação
+    await expect(reautenticar(a.db, a.cliente, 'bia@exemplo.com', SENHA, Date.now())).rejects.toMatchObject({ tipo: 'credencial' })
+    expect(await lerSessao(a.db)).toEqual(antes)
+    await reautenticar(a.db, a.cliente, EMAIL, SENHA, Date.now())
     expect((await carregarTudo(a.db)).sync.entrouEm).toBe(Date.now())
     await manha(a, 8) // alteração esperando na hora de apagar
     const local = await retrato(a)
@@ -828,11 +842,16 @@ describe('backup com conta, apagar do servidor e o que acontece nos outros apare
     expect(servidor.controle.pedidos).toHaveLength(0)
   })
 
-  it('o servidor também pode exigir o login recente: o erro dele pede o código novo, e nada é apagado', async () => {
-    servidor.controle.loginRecente = { funcoes: ['sync_apagar_tudo'], ms: -1, sqlstate: SUPABASE.codigosLoginRecente[0] }
-    await expect(apagarDoServidor(a.db, a.deps)).rejects.toMatchObject({ tipo: 'login_recente' })
+  it('o servidor também pode exigir o login recente: o erro dele pede a senha de novo, nada é apagado, e com a senha confirmada o apagamento conclui', async () => {
+    servidor.controle.loginRecente = { funcoes: ['sync_apagar_tudo'], ms: 10 * MIN, sqlstate: SUPABASE.codigosLoginRecente[0] }
+    // o relógio do aparelho diz "recente", mas para o servidor a sessão já é antiga
+    agoraServidor += 11 * MIN
+    await expect(apagarDoServidor(a.db, a.deps)).rejects.toMatchObject({ tipo: 'login_recente', codigo: SUPABASE.codigosLoginRecente[0] })
     expect(servidor.vivos(EMAIL).length).toBeGreaterThan(0)
     expect((await carregarTudo(a.db)).sync.conta).toBe(EMAIL)
+    await reautenticar(a.db, a.cliente, EMAIL, SENHA, Date.now())
+    expect(await apagarDoServidor(a.db, a.deps)).toEqual({ contaApagada: true })
+    expect(servidor.linhas(EMAIL)).toHaveLength(0)
   })
 
   it('falha no meio do apagamento: a conta continua conectada e repetir conclui (RN163)', async () => {
@@ -868,14 +887,15 @@ describe('backup com conta, apagar do servidor e o que acontece nos outros apare
     expect(servidor.controle.pedidos).toHaveLength(0)
   })
 
-  it('se a sessão do outro aparelho caiu junto com a conta, ele fica em "sessão expirada" e o pedido de código revela que a conta não existe mais', async () => {
+  it('se a sessão do outro aparelho caiu junto com a conta, ele fica em "sessão expirada" sem perder nada, e entrar de novo é recusado como credencial', async () => {
     await manha(b, 9)
     await apagarDoServidor(a.db, a.deps)
     expect((await sync(b)).estado).toBe('sessao_expirada')
     expect(servidor.linhas(EMAIL)).toHaveLength(0)
     expect((await carregarTudo(b.db)).checkins[0].sleep_hours).toBe(9)
-    // é com esta resposta que a tela desconecta o aparelho e mostra "A conta foi apagada em outro aparelho."
-    await expect(b.cliente.pedirCodigo(EMAIL)).resolves.toBe('nao_liberado')
+    // com senha, o servidor não distingue conta apagada de senha errada
+    await expect(entrar(b.db, b.cliente, EMAIL, SENHA, Date.now())).rejects.toMatchObject({ tipo: 'credencial' })
+    expect((await carregarTudo(b.db)).checkins[0].sleep_hours).toBe(9)
   })
 
   it('conta não liberada e cota estourada: erro próprio, registros salvos no aparelho e a fila esperando', async () => {

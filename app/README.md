@@ -23,6 +23,6 @@ Sem configuração, o app não fala com servidor nenhum. Para ligar a sincroniza
 | `VITE_SUPABASE_URL` | endereço do seu projeto Supabase |
 | `VITE_SUPABASE_KEY` | chave pública do projeto (a `sb_publishable_...`, nunca a secreta) |
 
-Em desenvolvimento, copie `.env.example` para `.env.local` e preencha. Sem as duas, a seção "Sincronização" não aparece em Ajustes e nada muda no app. Com elas, o login é por e-mail com código de 6 dígitos e os dados seguem o protocolo de `src/dados/sync.ts`. Tudo o que depende do Supabase fica em `src/dados/sync-http.ts`.
+Em desenvolvimento, copie `.env.example` para `.env.local` e preencha. Sem as duas, a seção "Sincronização" não aparece em Ajustes e nada muda no app. Com elas, o login é por e-mail e senha (o usuário é criado por você no painel do Supabase, em Authentication; o app não cria conta, não troca nem recupera senha, e nunca guarda a senha) e os dados seguem o protocolo de `src/dados/sync.ts`. Tudo o que depende do Supabase fica em `src/dados/sync-http.ts`.
 
 Regras e fórmulas ficam em `src/dominio/` (ajustáveis em `config.ts`). Modelo de dados segue `docs/arquitetura.md`.

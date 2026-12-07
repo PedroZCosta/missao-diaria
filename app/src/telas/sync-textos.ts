@@ -17,9 +17,6 @@ export const ROTULOS: Record<string, string> = {
 export const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: CONFIG.timezone })
 export const milhar = (n: number) => n.toLocaleString('pt-BR')
 
-/** Validade do código do e-mail: 10 minutos, o prazo que o painel do servidor deve usar ("Email OTP Expiration" em 600 segundos). */
-export const VALIDADE_CODIGO_MS = 10 * 60_000
-export const ESPERA_REENVIO_SEG = 60
 /** Depois disto com erro e rede disponível, Hoje mostra a faixa (RN155). */
 export const ERRO_LONGO_MS = 24 * 60 * 60_000
 /** Depois disto sem sincronizar, Ajustes mostra a data em alerta (RN157). */
@@ -49,11 +46,11 @@ export function avisoDeRestauracao(em: string, perdidas: number): string {
 }
 
 /** Mensagem de erro do login (seção 7.8 da spec), sem código técnico. */
-export function mensagemDoLogin(e: unknown, online: boolean, codigoVencido = false): string {
+export function mensagemDoLogin(e: unknown, online: boolean): string {
   if (!(e instanceof ErroHttp)) return 'Não consegui concluir agora. Tente de novo.'
   if (e.tipo === 'rede') return online ? 'Não consegui falar com o servidor agora. Tente de novo mais tarde.' : 'Sem internet. Para entrar é preciso estar conectado.'
-  if (e.tipo === 'limite') return `Muitos códigos pedidos. Tente de novo ${e.esperaSeg ? `em ${Math.ceil(e.esperaSeg / 60)} ${Math.ceil(e.esperaSeg / 60) === 1 ? 'minuto' : 'minutos'}` : 'mais tarde'}.`
-  if (e.tipo === 'codigo') return codigoVencido ? 'Este código venceu. Peça outro.' : 'Código incorreto. Confira e tente de novo.'
+  if (e.tipo === 'limite') return `Muitas tentativas. Tente de novo ${e.esperaSeg ? `em ${Math.ceil(e.esperaSeg / 60)} ${Math.ceil(e.esperaSeg / 60) === 1 ? 'minuto' : 'minutos'}` : 'mais tarde'}.`
+  if (e.tipo === 'credencial') return 'E-mail ou senha incorretos.'
   if (e.tipo === 'nao_liberada') return MENSAGEM_NAO_LIBERADA
   if (e.tipo === 'cota') return MENSAGEM_COTA
   if (e.tipo === 'conta_apagada') return MENSAGEM_CONTA_APAGADA

@@ -243,6 +243,3 @@ export function normalizarEmail(bruto: string): string | null {
   const e = bruto.trim().toLowerCase()
   return e.length > 0 && e.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(e) ? e : null
 }
-/** Código colado com espaço, hífen ou quebra de linha: ficam só os dígitos (RN118). */
-export const TAMANHO_CODIGO = 6
-export const soDigitos = (bruto: string): string => bruto.replace(/\D/g, '').slice(0, TAMANHO_CODIGO)

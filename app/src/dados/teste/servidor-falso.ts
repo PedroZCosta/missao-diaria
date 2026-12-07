@@ -9,12 +9,11 @@ export interface LinhaFalsa {
 export interface RespostaFalsa { status: number; corpo: unknown; cabecalhos?: Record<string, string> }
 export interface OpcoesFalso {
   agora?: () => number
-  /** Código que o "e-mail" entrega. */
-  codigo?: string
-  /** E-mails com conta. Os outros recebem a recusa de cadastro desligado. */
+  /** Senha de todas as contas (fictícia). */
+  senha?: string
+  /** E-mails com conta. Os outros recebem a mesma recusa de senha errada. */
   liberados?: string[]
   validadeTokenSeg?: number
-  validadeCodigoMs?: number
 }
 
 const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'rest_days', 'savings_deposits', 'fixed_removals', 'config']
@@ -36,8 +35,7 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
   const liberados = new Set(op.liberados ?? ['ana@exemplo.com'])
   const linhas = new Map<string, LinhaFalsa>() // chave: user|tabela|id
   const contas = new Map<string, { epoca: number; epoca_em: string }>()
-  const codigos = new Map<string, { codigo: string; em: number }>()
-  // `criada` é quando o código foi verificado: a renovação mantém, como a sessão do Auth
+  // `criada` é quando a senha foi conferida: a renovação mantém, como a sessão do Auth
   const acessos = new Map<string, { user_id: string; email: string; vence: number; criada: number }>()
   const renovacoes = new Map<string, { user_id: string; email: string; criada: number }>()
   const apagados = new Set<string>()
@@ -49,8 +47,8 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
     offline: false,
     /** Status devolvido a toda chamada (503 para "servidor pausado"), ou nulo. */
     falha: null as number | null,
-    /** Pedidos de código recusados por limite de envio. */
-    limiteDeEnvio: false,
+    /** Logins recusados por limite de tentativas. */
+    limiteDeLogin: false,
     /** Motivo de recusa extra por item, para simular um registro que o servidor não aceita. */
     recusar: null as ((item: Record<string, unknown>) => string | null) | null,
     /** Atraso de cada resposta, em ms (só no `fetch`). */
@@ -231,17 +229,12 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
     } catch { /* corpo ilegível vale como vazio */ }
     const email = typeof corpo.email === 'string' ? corpo.email : ''
 
-    if (u.pathname === '/auth/v1/otp') {
-      if (controle.limiteDeEnvio) return { status: 429, corpo: { code: 429, error_code: 'over_email_send_rate_limit', msg: 'limite' }, cabecalhos: { 'Retry-After': '180' } }
-      if (!liberados.has(email) || apagados.has(idDe(email))) return { status: 422, corpo: { code: 422, error_code: 'otp_disabled', msg: 'Signups not allowed for otp' } }
-      codigos.set(email, { codigo: op.codigo ?? '123456', em: agora() })
-      return { status: 200, corpo: {} }
-    }
-    if (u.pathname === '/auth/v1/verify') {
-      const c = codigos.get(email)
-      if (corpo.type !== 'email') return { status: 400, corpo: { code: 400, error_code: 'validation_failed', msg: 'tipo' } }
-      if (!c || c.codigo !== corpo.token || agora() - c.em > (op.validadeCodigoMs ?? 3_600_000)) return { status: 403, corpo: { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' } }
-      codigos.delete(email)
+    if (u.pathname === '/auth/v1/token' && u.searchParams.get('grant_type') === 'password') {
+      if (controle.limiteDeLogin) return { status: 429, corpo: { code: 429, error_code: 'over_request_rate_limit', msg: 'limite' }, cabecalhos: { 'Retry-After': '180' } }
+      // e-mail sem conta e senha errada respondem igual, como o Auth
+      if (!liberados.has(email) || apagados.has(idDe(email)) || corpo.password !== (op.senha ?? 'senha-ficticia-de-teste')) {
+        return { status: 400, corpo: { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' } }
+      }
       return { status: 200, corpo: novaSessao(idDe(email), email) }
     }
     if (u.pathname === '/auth/v1/token') {

@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
-import { definirMeta, desconectarConta, usarVersao } from '../dados/banco-sync'
+import { definirMeta, usarVersao } from '../dados/banco-sync'
 import type { Ctx } from '../dados/contexto'
 import { exportarBackup } from '../dados/exportar'
 import { entrar, reautenticar, sair } from '../dados/sessao'
 import { apagarDoServidor, confirmarPrimeira, desistirDaPrimeira, ORDEM_CONTAGENS, sondarPrimeira, type Contagens, type EscolhaPrimeira, type Sondagem } from '../dados/sync'
 import { META_SYNC } from '../dados/sync-estado'
 import { ErroHttp, SUPABASE } from '../dados/sync-http'
-import { normalizarEmail, soDigitos, TAMANHO_CODIGO } from '../dominio/sync'
+import { normalizarEmail } from '../dominio/sync'
 import {
-  avisoDeRestauracao, DESVIO_ALERTA_MS, DIAS_SEM_SYNC_ALERTA, ESPERA_REENVIO_SEG, ICONE_ESTADO, indicadorDe, ladoDaVersao, MENSAGEM_CONTA_APAGADA, mensagemDoLogin,
-  milhar, quando, ROTULOS, rotuloDaVersao, textoDoEstado, VALIDADE_CODIGO_MS,
+  avisoDeRestauracao, DESVIO_ALERTA_MS, DIAS_SEM_SYNC_ALERTA, ICONE_ESTADO, indicadorDe, ladoDaVersao, MENSAGEM_CONTA_APAGADA, mensagemDoLogin,
+  milhar, quando, ROTULOS, rotuloDaVersao, textoDoEstado,
 } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -45,33 +45,24 @@ function ListaContagens({ c }: { c: Contagens }) {
 
 type Dlg = { tipo: 'aviso' } | { tipo: 'texto' } | { tipo: 'sair' } | { tipo: 'apagar' } | { tipo: 'versoes' } | { tipo: 'folha'; s: Sondagem; substituir?: 'so_conta' | 'so_aparelho' } | null
 
-/** Seção "Sincronização" de Ajustes: ligar, e-mail, código, primeira sincronização, estado, versões substituídas, sair e apagar do servidor (RN110 a RN163). */
+/** Seção "Sincronização" de Ajustes: ligar, e-mail e senha, primeira sincronização, estado, versões substituídas, sair e apagar do servidor (RN110 a RN163). */
 export function SecaoSync({ ctx }: { ctx: Ctx }) {
   const { db, dados } = ctx
   const s = dados.sync
   const deps = ctx.sync.deps!
   // "Ver" no aviso de conflito abre Ajustes já na lista de versões
   const [dlg, setDlg] = useState<Dlg>(ctx.sync.abrirVersoes ? { tipo: 'versoes' } : null)
-  const [passoEmail, setPassoEmail] = useState(false)
+  const [passoLogin, setPassoLogin] = useState(false)
   const [email, setEmail] = useState('')
-  const [codigo, setCodigo] = useState('')
+  const [senha, setSenha] = useState('') // só na memória da tela, até o toque em "Entrar": nunca é gravada
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [configEscolhida, setConfigEscolhida] = useState<'conta' | 'aparelho' | null>(null)
   const [palavra, setPalavra] = useState('')
-  const [forcarCodigo, setForcarCodigo] = useState(false) // o servidor pediu login recente mesmo com a sessão nova
-  const [tique, setTique] = useState(() => Date.now())
-  const campoCodigo = useRef<HTMLInputElement>(null)
+  const [forcarSenha, setForcarSenha] = useState(false) // o servidor pediu login recente mesmo com a sessão nova
+  const campoSenha = useRef<HTMLInputElement>(null)
   const trava = useRef(false) // um pedido por toque, mesmo com toque duplo (RN117)
 
-  // "esperando o código" sobrevive a fechar o app (RN121) e some quando o código vence
-  const login = s.login && tique - Date.parse(s.login.enviado_em) < VALIDADE_CODIGO_MS ? s.login : null
-  const faltam = login ? Math.max(0, ESPERA_REENVIO_SEG - Math.floor((tique - Date.parse(login.enviado_em)) / 1000)) : 0
-  useEffect(() => {
-    if (!login) return
-    const t = setInterval(() => setTique(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [login])
   const abrirVersoes = ctx.sync.abrirVersoes
   const fecharVersoes = ctx.sync.fecharVersoes
   useEffect(() => {
@@ -97,48 +88,16 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
     // primeira vez neste aparelho: o aviso vem antes do e-mail e de qualquer chamada (RN112)
     if (!s.avisoAceito) return setDlg({ tipo: 'aviso' })
     setEmail(s.conta ?? '')
-    setPassoEmail(true)
+    setSenha('')
+    setPassoLogin(true)
   }
   async function aceitarAviso() {
     setDlg(null)
     await definirMeta(db, META_SYNC.aviso, new Date().toISOString())
     await ctx.recarregar()
     setEmail(s.conta ?? '')
-    setPassoEmail(true)
-  }
-
-  const pedirCodigo = (para: string) => unico(async () => {
-    setErro('')
-    try {
-      const resposta = await deps.cliente.pedirCodigo(para)
-      if (resposta === 'nao_liberado' && s.expirada && s.vinculada && s.conta === para) {
-        // este aparelho tinha sessão desta conta e o servidor não a conhece mais: ela foi apagada em outro aparelho (RN162)
-        await desconectarConta(db, 'conta_apagada')
-        setPassoEmail(false)
-        await ctx.recarregar()
-        return ctx.avisar(MENSAGEM_CONTA_APAGADA)
-      }
-      await definirMeta(db, META_SYNC.login, JSON.stringify({ email: para, enviado_em: new Date().toISOString() }))
-      setTique(Date.now())
-      setCodigo('')
-      setPassoEmail(false)
-      await ctx.recarregar()
-      ctx.avisar('Se este e-mail estiver liberado, o código chega em instantes.')
-    } catch (e) {
-      setErro(mensagemDoLogin(e, navigator.onLine))
-    }
-  })
-  function enviarEmail() {
-    const normal = normalizarEmail(email)
-    if (!normal) return setErro('Confira o e-mail.')
-    void pedirCodigo(normal)
-  }
-  async function trocarEmail() {
-    setErro('')
-    setEmail(login?.email ?? '')
-    await definirMeta(db, META_SYNC.login, null)
-    await ctx.recarregar()
-    setPassoEmail(true)
+    setSenha('')
+    setPassoLogin(true)
   }
 
   /** Depois de entrar: compara o aparelho com a conta e só pergunta quando há o que decidir (RN126). */
@@ -154,18 +113,23 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
     setPalavra('')
     setDlg({ tipo: 'folha', s: sondagem })
   }
-  const verificar = (digitos: string) => unico(async () => {
-    if (!login || digitos.length !== TAMANHO_CODIGO) return
+  const entrarNaConta = () => unico(async () => {
+    const normal = normalizarEmail(email)
+    if (!normal) return setErro('Confira o e-mail.')
+    if (!senha) return setErro('Digite a senha.')
     setErro('')
     try {
-      await entrar(db, deps.cliente, login.email, digitos, Date.now())
+      await entrar(db, deps.cliente, normal, senha, Date.now())
     } catch (e) {
-      setCodigo('')
-      setErro(mensagemDoLogin(e, navigator.onLine, Date.now() - Date.parse(login.enviado_em) > VALIDADE_CODIGO_MS))
-      campoCodigo.current?.focus()
-      return
+      // o servidor não diz se errou o e-mail ou a senha, e a mensagem também não (RN124)
+      if (e instanceof ErroHttp && e.tipo === 'credencial') {
+        setSenha('')
+        campoSenha.current?.focus()
+      }
+      return setErro(mensagemDoLogin(e, navigator.onLine))
     }
-    setCodigo('')
+    setSenha('')
+    setPassoLogin(false)
     try {
       await compararEContinuar()
     } catch (e) {
@@ -173,13 +137,6 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
       ctx.avisar(mensagemDoLogin(e, navigator.onLine), 'erro')
     }
   })
-  function mudarCodigo(bruto: string) {
-    const digitos = soDigitos(bruto)
-    setCodigo(digitos)
-    setErro('')
-    // ao completar, verifica sozinho; o botão "Entrar" faz o mesmo (RN118)
-    if (digitos.length === TAMANHO_CODIGO) void verificar(digitos)
-  }
 
   async function concluir(sondagem: Sondagem, escolha: EscolhaPrimeira) {
     setDlg(null)
@@ -219,46 +176,40 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
       if (r?.estado !== 'ok') return ctx.avisar('Não consegui sincronizar agora. Você continua conectado.', 'erro')
     }
     const { revogada } = await sair(db, deps.cliente, { online: navigator.onLine })
-    setPassoEmail(false)
+    setPassoLogin(false)
     await ctx.recarregar()
     if (revogada) ctx.avisar('Você saiu da conta. Os dados continuam neste aparelho.')
     else ctx.avisar('Você saiu neste aparelho e os dados continuam aqui. Sem rede, a sessão não foi encerrada no servidor.', 'erro')
   })
 
-  // apagar do servidor pede login recente: com a sessão antiga, um código novo vem antes da palavra (RN161)
-  const recente = !forcarCodigo && s.entrouEm !== null && ctx.agora.getTime() - s.entrouEm < SUPABASE.loginRecenteMs
+  // apagar do servidor pede login recente: com a sessão antiga, a senha é pedida de novo antes da palavra (RN161)
+  const recente = !forcarSenha && s.entrouEm !== null && ctx.agora.getTime() - s.entrouEm < SUPABASE.loginRecenteMs
   function abrirApagar() {
     setErro('')
     setPalavra('')
-    setCodigo('')
-    setForcarCodigo(false)
+    setSenha('')
+    setForcarSenha(false)
     setDlg({ tipo: 'apagar' })
   }
-  const confirmarCodigo = (digitos: string) => unico(async () => {
-    if (!login || !s.conta || digitos.length !== TAMANHO_CODIGO) return
+  const confirmarSenha = () => unico(async () => {
+    if (!s.conta || !senha) return
     setErro('')
     try {
-      await reautenticar(db, deps.cliente, s.conta, digitos, Date.now())
-      setForcarCodigo(false)
+      await reautenticar(db, deps.cliente, s.conta, senha, Date.now())
+      setForcarSenha(false)
     } catch (e) {
       setErro(mensagemDoLogin(e, navigator.onLine))
     }
-    setCodigo('')
+    setSenha('')
     await ctx.recarregar()
   })
-  function mudarCodigoNovo(bruto: string) {
-    const digitos = soDigitos(bruto)
-    setCodigo(digitos)
-    setErro('')
-    if (digitos.length === TAMANHO_CODIGO) void confirmarCodigo(digitos)
-  }
   const apagar = () => unico(async () => {
     setErro('')
     try {
       const r = await apagarDoServidor(db, deps)
       setDlg(null)
       setPalavra('')
-      setPassoEmail(false)
+      setPassoLogin(false)
       await ctx.recarregar()
       if (r.contaApagada) ctx.avisar('Dados do servidor apagados. Este aparelho continua com tudo.')
       else ctx.avisar('Registros apagados do servidor, mas a conta com o e-mail continua lá: remova pelo painel do servidor. Este aparelho continua com tudo.', 'erro')
@@ -266,8 +217,8 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
       // só a confirmação do servidor conta: em qualquer falha, a conta continua conectada e repetir conclui (RN163)
       await ctx.recarregar()
       if (e instanceof ErroHttp && e.tipo === 'login_recente') {
-        setForcarCodigo(true)
-        setErro('Confirme com um código novo para apagar.')
+        setForcarSenha(true)
+        setErro('Confirme a senha de novo para apagar.')
       } else setErro(e instanceof ErroHttp && e.tipo === 'rede' && !navigator.onLine ? 'Sem internet. Para apagar do servidor é preciso estar conectado.' : 'Não consegui apagar tudo. Tente de novo.')
     }
   })
@@ -295,43 +246,26 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
   const versoes = [...s.substituidas].sort((a, b) => (a.em < b.em ? 1 : -1))
 
   let corpo
-  if (login && (!s.conta || s.expirada)) {
+  if (passoLogin && (!s.conta || s.expirada)) {
     corpo = (
-      <>
-        <p style={{ fontSize: 15 }}>Digite o código enviado para <b>{login.email}</b></p>
-        <label className="field" style={{ marginTop: 12, display: 'block' }}>
-          <span className="lb">Código</span>
-          <input ref={campoCodigo} className="fld num" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={24}
-            value={codigo} aria-invalid={erro ? true : undefined} onChange={(e) => mudarCodigo(e.target.value)} />
-        </label>
-        {erro && <p className="err" role="alert">{erro}</p>}
-        <button type="button" className="cta" style={{ marginTop: 12 }} disabled={ocupado || codigo.length !== TAMANHO_CODIGO} onClick={() => void verificar(codigo)}>
-          {ocupado ? <><span className="gira" />Entrando...</> : 'Entrar'}
-        </button>
-        <div className="row" style={{ marginTop: 8, gap: 8 }}>
-          <button type="button" className="ghost" style={{ paddingLeft: 0 }} disabled={faltam > 0 || ocupado} aria-label="Reenviar código" onClick={() => void pedirCodigo(login.email)}>
-            {faltam > 0 ? <span aria-hidden="true">Reenviar em 0:{String(faltam).padStart(2, '0')}</span> : 'Reenviar'}
-          </button>
-          <button type="button" className="ghost" onClick={() => void trocarEmail()}>Trocar e-mail</button>
-        </div>
-        <p className="help">Não chegou? Veja o spam. Use o código do e-mail mais recente. No iPhone, use o código: o link abre no Safari e não no app instalado.</p>
-      </>
-    )
-  } else if (passoEmail && (!s.conta || s.expirada)) {
-    corpo = (
-      <>
+      <form onSubmit={(e) => { e.preventDefault(); void entrarNaConta() }}>
         <label className="field" style={{ marginTop: 4, display: 'block' }}>
           <span className="lb">Seu e-mail</span>
-          <input className="fld" type="email" inputMode="email" autoComplete="email" autoCorrect="off" autoCapitalize="none" spellCheck={false}
-            value={email} aria-invalid={erro ? true : undefined} onChange={(e) => { setEmail(e.target.value); setErro('') }}
-            onKeyDown={(e) => { if (e.key === 'Enter') enviarEmail() }} />
+          <input className="fld" type="email" name="email" inputMode="email" autoComplete="username" autoCorrect="off" autoCapitalize="none" spellCheck={false}
+            value={email} aria-invalid={erro ? true : undefined} onChange={(e) => { setEmail(e.target.value); setErro('') }} />
+        </label>
+        <label className="field" style={{ marginTop: 12, display: 'block' }}>
+          <span className="lb">Senha</span>
+          <input ref={campoSenha} className="fld" type="password" name="password" autoComplete="current-password"
+            value={senha} aria-invalid={erro ? true : undefined} onChange={(e) => { setSenha(e.target.value); setErro('') }} />
         </label>
         {erro && <p className="err" role="alert">{erro}</p>}
-        <button type="button" className="cta" style={{ marginTop: 12 }} disabled={ocupado} onClick={enviarEmail}>
-          {ocupado ? <><span className="gira" />Enviando...</> : 'Enviar código'}
+        <button type="submit" className="cta" style={{ marginTop: 12 }} disabled={ocupado}>
+          {ocupado ? <><span className="gira" />Entrando...</> : 'Entrar'}
         </button>
-        <button type="button" className="btn2" style={{ marginTop: 8 }} onClick={() => { setPassoEmail(false); setErro('') }}>Cancelar</button>
-      </>
+        <button type="button" className="btn2" style={{ marginTop: 8 }} onClick={() => { setPassoLogin(false); setSenha(''); setErro('') }}>Cancelar</button>
+        <p className="help">A conta e a senha são criadas pelo dono do servidor, no painel. O app não cria conta nem troca senha.</p>
+      </form>
     )
   } else if (!s.conta) {
     corpo = (
@@ -412,7 +346,7 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <h2 id="sincronizacao">Sincronização</h2>
-      <section className="card" style={{ paddingTop: s.conta && !passoEmail ? 4 : undefined }}>
+      <section className="card" style={{ paddingTop: s.conta && !passoLogin ? 4 : undefined }}>
         {corpo}
         <button type="button" className="ghost" style={{ marginTop: 8, paddingLeft: 0 }} onClick={() => setDlg({ tipo: 'texto' })}>O que sai do aparelho</button>
       </section>
@@ -453,25 +387,17 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
             <p className="help">Para voltar a sincronizar depois, o e-mail precisa ser liberado de novo no servidor.</p>
             <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => void exportarAntes()}><Icone nome="download" />Exportar backup antes</button>
             {!recente && (
-              <div style={{ marginTop: 16 }}>
-                <p><b>Confirme que é você.</b> Por segurança, apagar pede um código novo, enviado para {s.conta}.</p>
-                {login && login.email === s.conta ? (
-                  <>
-                    <label className="field" style={{ marginTop: 12, display: 'block' }}>
-                      <span className="lb">Código</span>
-                      <input className="fld num" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={24}
-                        value={codigo} onChange={(e) => mudarCodigoNovo(e.target.value)} />
-                    </label>
-                    <button type="button" className="ghost" style={{ paddingLeft: 0 }} disabled={faltam > 0 || ocupado} aria-label="Reenviar código" onClick={() => void pedirCodigo(login.email)}>
-                      {faltam > 0 ? <span aria-hidden="true">Reenviar em 0:{String(faltam).padStart(2, '0')}</span> : 'Reenviar'}
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="btn2" style={{ marginTop: 8 }} disabled={ocupado} onClick={() => void pedirCodigo(s.conta ?? '')}>
-                    {ocupado ? <><span className="gira" />Enviando...</> : 'Enviar código'}
-                  </button>
-                )}
-              </div>
+              <form style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); void confirmarSenha() }}>
+                <p><b>Confirme que é você.</b> Por segurança, apagar pede de novo a senha de {s.conta}.</p>
+                <input type="email" name="email" autoComplete="username" value={s.conta ?? ''} readOnly hidden />
+                <label className="field" style={{ marginTop: 12, display: 'block' }}>
+                  <span className="lb">Senha</span>
+                  <input className="fld" type="password" name="password" autoComplete="current-password" value={senha} onChange={(e) => { setSenha(e.target.value); setErro('') }} />
+                </label>
+                <button type="submit" className="btn2" style={{ marginTop: 8 }} disabled={ocupado || !senha}>
+                  {ocupado ? <><span className="gira" />Confirmando...</> : 'Confirmar senha'}
+                </button>
+              </form>
             )}
             <label className="field" style={{ marginTop: 16, display: 'block' }}>
               <span className="lb">Digite APAGAR para confirmar</span>

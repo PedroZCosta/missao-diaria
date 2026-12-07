@@ -351,7 +351,7 @@ export async function registrarResultado(db: Banco, erro: TipoErroSync | null, a
 export async function desconectarConta(db: Banco, nota: 'conta_apagada' | null): Promise<void> {
   const tx = abrirTx(db)
   const meta = tx.objectStore('meta')
-  for (const chave of [META_SYNC.sessao, META_SYNC.usuario, META_SYNC.email, META_SYNC.cursor, META_SYNC.epoca, META_SYNC.ultima, META_SYNC.login,
+  for (const chave of [META_SYNC.sessao, META_SYNC.usuario, META_SYNC.email, META_SYNC.cursor, META_SYNC.epoca, META_SYNC.ultima,
     META_SYNC.recusados, META_SYNC.invalidos, META_SYNC.nota]) await meta.delete(chave)
   for (const p of await tx.objectStore('sync_pendentes').getAll()) if (p.excluido) await tx.objectStore('sync_pendentes').delete([p.tabela, p.id])
   if (nota) await por(tx, META_SYNC.nota, JSON.stringify(nota satisfies NotaSync))
