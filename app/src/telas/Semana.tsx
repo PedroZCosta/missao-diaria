@@ -1,8 +1,12 @@
+import { useState } from 'react'
 import { Icone } from '../componentes/Icone'
 import type { Ctx } from '../dados/contexto'
 import { diasAtivos, pesosPorDia, sequenciaDe } from '../dados/derivados'
-import { diasEntre, diaCurto, nomeMes, segundaDaSemana, somarDias } from '../dominio/datas'
+import { diasEntre, diaCurto, nomeMes, somarDias } from '../dominio/datas'
+import { reais } from '../dominio/dinheiro'
+import { horasEMinutos, limitesDaSemana, resumoDaSemana, semanaInicial, type QualSemana } from '../dominio/semana'
 import { formatarKg, mediaMovel7, type PontoPeso } from '../dominio/peso'
+import { CONFIG } from '../dominio/config'
 import { ehFolga } from '../dominio/sequencia'
 import { nivelDoXp, xpPorArea } from '../dominio/xp'
 import { AREAS, AREA_SLUGS } from '../dominio/tipos'
@@ -30,22 +34,38 @@ function GraficoPeso({ pontos, hoje }: { pontos: PontoPeso[]; hoje: string }) {
     return r
   }
   const linha = (l: PontoPeso[]) => l.map((p) => `${x(p.dia).toFixed(1)},${y(p.kg).toFixed(1)}`).join(' ')
+  const kgs = vis.map((p) => p.kg)
+  const area = (t: PontoPeso[]) => `${linha(t)} ${x(t[t.length - 1].dia).toFixed(1)},${H - 20} ${x(t[0].dia).toFixed(1)},${H - 20}`
+  const ult = vis[vis.length - 1]
   const resumo = `Peso nos últimos ${JANELA} dias: ${vis.length} registros, último ${formatarKg(vis[vis.length - 1].kg)} quilos`
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={resumo}>
-      {[0, 1, 2].map((k) => <line key={k} x1={pad} x2={W - pad} y1={pad + (k * (H - 20 - pad)) / 2} y2={pad + (k * (H - 20 - pad)) / 2} stroke="#2f3441" strokeDasharray="3 4" />)}
-      {trechos(medias).map((t, i) => t.length > 1 && <polyline key={i} points={linha(t)} fill="none" stroke="#5eead4" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />)}
-      {vis.map((p) => <circle key={p.dia} cx={x(p.dia)} cy={y(p.kg)} r="3.5" fill="#f2f4f8" stroke="#0f1115" strokeWidth="1.5" />)}
-      <text x={pad} y={H - 3} fill="#a9b0be" fontSize="11">{diaCurto(ini)}</text>
-      <text x={W - pad} y={H - 3} fill="#a9b0be" fontSize="11" textAnchor="end">hoje</text>
+      <defs>
+        <linearGradient id="peso-area" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="var(--ac)" stopOpacity="0.22" /><stop offset="1" stopColor="var(--ac)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {[0, 1, 2].map((k) => <line key={k} x1={pad + 24} x2={W - pad} y1={pad + (k * (H - 20 - pad)) / 2} y2={pad + (k * (H - 20 - pad)) / 2} stroke="var(--line)" />)}
+      <text x={pad} y={pad + 4} fill="var(--mu2)" fontSize="11" fontFamily="var(--font-num)">{formatarKg(Math.max(...kgs))}</text>
+      <text x={pad} y={H - 20} fill="var(--mu2)" fontSize="11" fontFamily="var(--font-num)">{formatarKg(Math.min(...kgs))}</text>
+      {trechos(medias).map((t, i) => t.length > 1 && <polygon key={`a${i}`} points={area(t)} fill="url(#peso-area)" />)}
+      {trechos(medias).map((t, i) => t.length > 1 && <polyline key={i} points={linha(t)} fill="none" stroke="var(--ac)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />)}
+      {vis.map((p) => p !== ult && <circle key={p.dia} cx={x(p.dia)} cy={y(p.kg)} r="3" fill="var(--mu)" />)}
+      <circle cx={x(ult.dia)} cy={y(ult.kg)} r="5" fill="var(--tx)" stroke="var(--bg)" strokeWidth="2" />
+      <text x={pad + 24} y={H - 3} fill="var(--mu)" fontSize="11">{diaCurto(ini)}</text>
+      <text x={W - pad} y={H - 3} fill="var(--mu)" fontSize="11" textAnchor="end">hoje</text>
     </svg>
   )
 }
 
+const ROTULOS = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D']
+const NOMES = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo']
+const vezes = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+
 export function Semana({ ctx }: { ctx: Ctx }) {
   const { dados, hoje } = ctx
-  const seg = segundaDaSemana(hoje)
-  const dom = somarDias(seg, 6)
+  const [qual, setQual] = useState<QualSemana>(() => semanaInicial(hoje))
+  const { seg, dom } = limitesDaSemana(hoje, qual)
   const dias = Array.from({ length: 7 }, (_, i) => somarDias(seg, i))
   const ativos = diasAtivos(dados)
   const folgas = new Set(dados.rest_days.map((r) => r.day))
@@ -59,48 +79,85 @@ export function Semana({ ctx }: { ctx: Ctx }) {
   const mediaAtual = medias[medias.length - 1]
   const sem14 = pesos.find((p) => p.dia >= somarDias(hoje, -13))
   const variacao = ultimo && sem14 && sem14.dia !== ultimo.dia ? ultimo.kg - sem14.kg : null
-  const rotulos = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D']
-  const nomes = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo']
+  const r = resumoDaSemana(dados, pesos, seg, hoje)
   const mesIni = nomeMes(seg), mesFim = nomeMes(dom)
   const periodo = mesIni === mesFim ? `${+seg.slice(8)} a ${+dom.slice(8)} de ${mesIni}` : `${+seg.slice(8)} de ${mesIni} a ${+dom.slice(8)} de ${mesFim}`
+  const vazio = <span className="vazio">sem registro</span>
+  const pesoTexto = r.pesoVariacao === null || r.pesoVariacao === 0
+    ? null
+    : `${formatarKg(Math.abs(r.pesoVariacao))} kg a ${r.pesoVariacao < 0 ? 'menos' : 'mais'} que a semana anterior`
 
   return (
     <>
-      <header className="top">
-        <div className="sp"><h1>Semana</h1><p className="sub">{periodo}</p></div>
-        <span className="pill" style={{ color: 'var(--ac)' }}><Icone nome="bolt" /><span className="num">{xpSemana}</span> XP</span>
+      <header className="top" style={{ flexWrap: 'wrap', alignItems: 'center', rowGap: 0 }}>
+        <h1 className="sp">Semana</h1>
+        <div className="segctl" role="group" aria-label="Qual semana">
+          <button type="button" aria-pressed={qual === 'esta'} onClick={() => setQual('esta')}>Esta semana</button>
+          <button type="button" aria-pressed={qual === 'passada'} onClick={() => setQual('passada')}>Semana passada</button>
+        </div>
+        <p className="sub" style={{ width: '100%' }}>{periodo}</p>
       </header>
 
-      <section className="card">
-        <div className="row">
-          <span style={{ color: '#fdba74' }}><Icone nome="flame" /></span>
-          <div className="sp"><b style={{ fontSize: 20 }} className="num">{seq.atual} {seq.atual === 1 ? 'dia seguido' : 'dias seguidos'}</b><div className="sub">Recorde: {seq.recorde} {seq.recorde === 1 ? 'dia' : 'dias'}</div></div>
-          <span className="pill" aria-label={`${seq.escudos} escudos guardados`}><Icone nome="shield" /><span className="num">{seq.escudos}/2</span></span>
+      <section className="card dest" aria-label="Resumo da semana">
+        <div className="row" style={{ marginBottom: 12 }}>
+          <b className="sp">Resumo</b>
+          <span className="xp num" style={{ ['--c' as string]: 'var(--ac)' }}><Icone nome="bolt" />{xpSemana} XP</span>
         </div>
         <div className="week" role="list" aria-label="Dias da semana">
           {dias.map((d, i) => {
             const on = ativos.has(d), hojeAqui = d === hoje, futuro = d > hoje, folga = ehFolga(d, folgas)
-            const estado = hojeAqui ? 'hoje' : futuro ? 'ainda não chegou' : on ? 'check-in feito' : folga ? 'folga' : 'sem check-in'
+            const perdido = !on && !folga && d < hoje
+            const estado = futuro ? 'ainda não chegou' : on ? 'check-in feito' : folga ? 'folga' : hojeAqui ? 'hoje, sem check-in ainda' : 'sem check-in'
             return (
-              <div key={d} className={`wd ${on ? 'on' : ''} ${folga && !on ? 'folga' : ''} ${hojeAqui ? 'today' : ''}`} role="listitem" aria-label={`${nomes[i]}, ${estado}`}>
-                {rotulos[i]}<i>{on ? <Icone nome="check" /> : hojeAqui ? '·' : ''}</i>
+              <div key={d} className={`wd ${on ? 'on' : ''} ${folga && !on ? 'folga' : ''} ${perdido ? 'perdido' : ''} ${futuro ? 'fut' : ''} ${hojeAqui ? 'today' : ''}`}
+                role="listitem" aria-label={`${NOMES[i]}, ${estado}`}>
+                {ROTULOS[i]}<i>{on ? <Icone nome="check" /> : ''}</i>
               </div>
             )
           })}
         </div>
-        <p className="help">Círculo tracejado é folga. Folga não quebra a sequência.</p>
+        {ativos.size === 0 ? (
+          <p className="help">Faça o primeiro check-in para ver sua semana aqui.</p>
+        ) : (
+          <div className="linhas">
+            <div className="ln"><span>Check-ins</span><b className="num">{r.checkins} de 7 dias</b></div>
+            <div className="ln"><span>Treino</span><b className="num">{r.treino === null ? vazio : vezes(r.treino, 'vez', 'vezes')}</b></div>
+            <div className="ln"><span>Dieta no plano</span><b className="num">{r.dietaNoPlano === null ? vazio : vezes(r.dietaNoPlano, 'dia', 'dias')}</b></div>
+            <div className="ln"><span>Água {CONFIG.waterGoalMl / 1000} L</span><b className="num">{r.agua3L === null ? vazio : vezes(r.agua3L, 'dia', 'dias')}</b></div>
+            <div className="ln"><span>Sono médio</span><b className="num">{r.sonoMedio === null ? vazio : horasEMinutos(r.sonoMedio)}</b></div>
+            <div className="ln"><span>Peso</span><b className="num">{r.pesoMedio === null ? vazio : <>{formatarKg(r.pesoMedio)} kg de média{pesoTexto && <small>{pesoTexto}</small>}</>}</b></div>
+            <div className="ln"><span>Gastos</span><b className="num">{r.gastos === null ? vazio : reais(r.gastos)}</b></div>
+          </div>
+        )}
       </section>
+      <p className="row help" style={{ gap: 6 }}>
+        <span style={{ color: 'var(--fogo)', display: 'inline-flex' }}><Icone nome="flame" /></span>
+        <span>Sequência <b className="num">{vezes(seq.atual, 'dia', 'dias')}</b> · recorde <span className="num">{seq.recorde}</span> · escudos <span className="num">{seq.escudos} de {CONFIG.shieldMax}</span></span>
+      </p>
+
+      <h2>Peso</h2>
+      {ultimo ? (
+        <section className="card">
+          <div className="row">
+            <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 16, fontWeight: 500, fontFamily: 'var(--font)' }}> kg</small></span>
+            <span className="sp" />
+            {variacao !== null && <span className="pill good num" style={{ fontSize: 13 }}>{variacao <= 0 ? '▼' : '▲'} {formatarKg(Math.abs(variacao))} kg em 14 dias</span>}
+          </div>
+          <p className="help" style={{ marginTop: 2 }}>Média de 7 dias (linha). Último: {formatarKg(ultimo.kg)} kg em {diaCurto(ultimo.dia)} (pontos).</p>
+          <GraficoPeso pontos={pesos} hoje={hoje} />
+        </section>
+      ) : <div className="empty"><Icone nome="week" /><b>Sem pesos ainda</b>Registre o peso no check-in da manhã e o gráfico aparece aqui.</div>}
 
       <h2>Níveis por área</h2>
-      <section className="card" style={{ paddingTop: 4, paddingBottom: 4 }}>
+      <section className="card" style={{ paddingTop: 2, paddingBottom: 2 }}>
         {[...AREA_SLUGS, 'geral' as const].map((k) => {
           const n = nivelDoXp(total[k])
           const nome = k === 'geral' ? 'Geral' : dados.config.areas[k]
           return (
-            <div key={k} className="area" style={{ ['--c' as string]: k === 'geral' ? 'var(--ac)' : AREAS[k].cor }}>
-              <div className="lv" aria-label={`Nível ${n.nivel}`}><div><small>NV</small>{n.nivel}</div></div>
+            <div key={k} className={`area ${daSemana[k] === 0 ? 'zero' : ''}`} style={{ ['--c' as string]: k === 'geral' ? 'var(--ac)' : AREAS[k].cor }}>
+              <div className="lv" aria-hidden="true"><div><small>NV</small>{n.nivel}</div></div>
               <div className="sp">
-                <div className="row"><b className="sp">{nome}</b><span className="xp num">+{daSemana[k]} XP</span></div>
+                <div className="row"><b className="sp">{nome}<span className="sr">, nível {n.nivel}</span></b><span className="xp num">+{daSemana[k]} XP</span></div>
                 <div className="bar" style={{ margin: '8px 0 4px' }}><i style={{ width: `${(n.xpNoNivel / n.xpParaProximo) * 100}%` }} /></div>
                 <small className="mut num">{n.xpNoNivel} de {n.xpParaProximo} XP para o nível {n.nivel + 1}</small>
               </div>
@@ -109,19 +166,6 @@ export function Semana({ ctx }: { ctx: Ctx }) {
         })}
       </section>
       <p className="help">O XP nunca diminui por dia perdido. Geral reúne check-ins e peso.</p>
-
-      <h2>Peso</h2>
-      {ultimo ? (
-        <section className="card">
-          <div className="row">
-            <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 16, fontWeight: 500 }}> kg</small></span>
-            <span className="sp" />
-            {variacao !== null && <span className="pill good">{variacao <= 0 ? '▼' : '▲'} {formatarKg(Math.abs(variacao))} kg em 14 dias</span>}
-          </div>
-          <p className="help" style={{ marginTop: 0 }}>Média de 7 dias (linha). Último: {formatarKg(ultimo.kg)} kg em {diaCurto(ultimo.dia)} (pontos).</p>
-          <GraficoPeso pontos={pesos} hoje={hoje} />
-        </section>
-      ) : <div className="empty"><b>Sem pesos ainda</b>Registre o peso no check-in da manhã e o gráfico aparece aqui.</div>}
     </>
   )
 }

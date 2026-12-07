@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  chaveDoGasto, custoMensal, estadoMeta, fixosDoMes, lerBolso, metasConcluidasNoDia, possiveisDobros, resumoDoMes, validarAporte,
+  chaveDoGasto, custoMensal, estadoMeta, fixosDoMes, lerBolso, metasConcluidasNoDia, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte,
   type Bolso, type Calculo, type ItemBolso, type MetaPoupanca,
 } from './bolso'
 import { validarArquivoConfiguracao } from './backup'
@@ -197,5 +197,31 @@ describe('XP de poupança (RN55)', () => {
     const com = eventosXpDoDia({ ...dia, goals: [...metas, ...metas.slice(0, 13)].map((g, i) => ({ ...g, id: `${i}` })) as never, aportes: 1 })
     expect(somaXp(base)).toBe(195)
     expect(somaXp(com)).toBe(400) // 26 x 15 = 390 + 10 do aporte (corte no teto)
+  })
+})
+
+describe('sobra prevista no fim do mês (M5)', () => {
+  const doExemplo = (validarArquivoConfiguracao(exemplo) as { ok: true; config: { bolso: Bolso } }).config.bolso
+  const noite = (id: string, day: string, category: string, cents: number): Expense => ({ ...gasto(id, day, category, cents), checkin_id: `${day}:night` })
+  it('exemplo público em 7/12: 3.000,00 − 568,90 − 350,00 = 2.081,10', () => {
+    const dias = ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']
+    const gastos = [
+      ...dias.flatMap((d, i) => [noite(`m${i}`, d, 'Mercado', 5000), noite(`t${i}`, d, 'Transporte', 1000)]),
+      gasto('fixo:2026-12:natacao', '2026-12-05', 'Saúde', 9900),
+    ]
+    const r = resumoDoMes(doExemplo, gastos, [], '2026-12')
+    expect(r.real).toBe(33900)
+    expect(r.planejado).toBe(45050)
+    expect(r.aportesPlanejados).toBe(35000)
+    expect(sobraPrevista(r)).toBe(208110)
+  })
+  it('aporte do mês acima do planejado conta pelo valor guardado', () => {
+    const r = resumoDoMes(doExemplo, [], [aporte('a', '2026-12-02', 50000)], '2026-12')
+    expect(sobraPrevista(r)).toBe(300000 - 45050 - 50000)
+  })
+  it('fica negativa quando o real passa da renda', () => {
+    const b: Bolso = { renda_mensal_cents: 100000, metas: [], itens: [item('a', 'moradia', 'eu', true, 80000)] }
+    const r = resumoDoMes(b, [gasto('g', '2026-12-05', 'Moradia', 90000), gasto('h', '2026-12-06', 'Lazer', 30000)], [], '2026-12')
+    expect(sobraPrevista(r)).toBe(-20000)
   })
 })
