@@ -47,17 +47,15 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
   })
   const dif = atual.total - antes.total
   return (
-    <>
+    <div className="grade">
+      <div className="coluna">
+      <h2 className="so-pc">Resumo do mês</h2>
       <section className="card" style={{ marginBottom: 16 }}>
         <b>Orçamento e metas</b>
         <p className="help">Importe sua configuração em Ajustes para ver orçamento e metas.</p>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => ctx.irPara('ajustes')}><Icone nome="gear" />Abrir Ajustes</button>
       </section>
-      {atual.total === 0 ? (
-        <div className="empty">
-          <b>Sem gastos neste mês</b>Lance os gastos no check-in da noite, por categoria.
-        </div>
-      ) : (
+      {atual.total > 0 && (
         <>
           <section className="card">
             <span className="mut" style={{ fontSize: 14 }}>Total do mês</span>
@@ -68,6 +66,19 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
               : 'Sem gastos no mês anterior para comparar.'}</p>
           </section>
           <LancadosHoje ctx={ctx} />
+        </>
+      )}
+      </div>
+      <div className="coluna">
+      {atual.total === 0 ? (
+        <>
+          <h2 className="so-pc">Por categoria</h2>
+          <div className="empty">
+            <b>Sem gastos neste mês</b>Lance os gastos no check-in da noite, por categoria.
+          </div>
+        </>
+      ) : (
+        <>
           <h2>Por categoria</h2>
           <section className="card">
             <div className="row" style={{ gap: 16 }}>
@@ -95,7 +106,8 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
           </section>
         </>
       )}
-    </>
+      </div>
+    </div>
   )
 }
 
@@ -148,6 +160,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
 
   return (
     <>
+      <div className="grade tres">
+      <div className="coluna">
+      <h2 className="so-pc">Resumo do mês</h2>
       <section className="card dest">
         <div className="destaque">
           <small>Sobra prevista no fim do mês</small>
@@ -186,6 +201,8 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         </div>
       ))}
 
+      </div>
+      <div className="coluna">
       {bolso.metas.length + fora.length > 0 && <h2>Metas</h2>}
       {ativas.map((m) => <CartaoMeta key={m.id} ctx={ctx} meta={m} podeGuardar abrir={setDlg} />)}
       {pausadas.length > 0 && <h2>Pausadas</h2>}
@@ -202,6 +219,8 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         )
       })}
 
+      </div>
+      <div className="coluna">
       <h2>Por categoria</h2>
       <section className="card" style={{ paddingTop: 8, paddingBottom: 8 }}>
         {categorias.length === 0 && <p className="mut">Nenhum item seu no plano e nenhum gasto neste mês.</p>}
@@ -253,6 +272,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         <div className="row" style={{ marginTop: 4 }}><span className="sp mut">Morando sozinho</span><b className="num">{reais(r.morandoSozinho)}</b></div>
         <p className="help">Soma os itens ativos de qualquer pagador; morando sozinho inclui também a moradia que hoje está inativa. Não entra no gasto real nem na sobra.</p>
       </section>
+
+      </div>
+      </div>
 
       <Dialogo aberto={dlg !== null} aoFechar={fechar} titulo={
         dlg?.tipo === 'fixo' ? (dlg.remover ? 'Remover este fixo?' : dlg.gasto.note ?? 'Fixo do mês')

@@ -98,6 +98,9 @@ export function Semana({ ctx }: { ctx: Ctx }) {
         <p className="sub" style={{ width: '100%' }}>{periodo}</p>
       </header>
 
+      <div className="grade tres">
+      <div className="coluna">
+      <h2 className="so-pc">{qual === 'esta' ? 'Esta semana' : 'Semana passada'}</h2>
       <section className="card dest" aria-label="Resumo da semana">
         <div className="row" style={{ marginBottom: 12 }}>
           <b className="sp">Resumo</b>
@@ -135,6 +138,8 @@ export function Semana({ ctx }: { ctx: Ctx }) {
         <span>Sequência <b className="num">{vezes(seq.atual, 'dia', 'dias')}</b> · recorde <span className="num">{seq.recorde}</span> · escudos <span className="num">{seq.escudos} de {CONFIG.shieldMax}</span></span>
       </p>
 
+      </div>
+      <div className="coluna">
       <h2>Peso</h2>
       {ultimo ? (
         <section className="card">
@@ -148,6 +153,8 @@ export function Semana({ ctx }: { ctx: Ctx }) {
         </section>
       ) : <div className="empty"><Icone nome="week" /><b>Sem pesos ainda</b>Registre o peso no check-in da manhã e o gráfico aparece aqui.</div>}
 
+      </div>
+      <div className="coluna">
       <h2>Níveis por área</h2>
       <section className="card" style={{ paddingTop: 2, paddingBottom: 2 }}>
         {[...AREA_SLUGS, 'geral' as const].map((k) => {
@@ -166,6 +173,8 @@ export function Semana({ ctx }: { ctx: Ctx }) {
         })}
       </section>
       <p className="help">O XP nunca diminui por dia perdido. Geral reúne check-ins e peso.</p>
+      </div>
+      </div>
     </>
   )
 }

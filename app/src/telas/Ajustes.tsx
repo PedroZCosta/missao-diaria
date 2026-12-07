@@ -145,6 +145,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           ? 'Seus dados ficam só neste aparelho.'
           : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA do Google.'}</p></div></header>
 
+      <div className="grade tres">
+      <div className="coluna">
       {ctx.sync.deps && <SecaoSync ctx={ctx} />}
 
       <h2>Backup</h2>
@@ -169,6 +171,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         {erro && <p className="err" role="alert">{erro}</p>}
       </section>
 
+      </div>
+      <div className="coluna">
       <h2>Configuração</h2>
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv"><span>Nome</span><b>{dados.config.nome || 'não definido'}</b></div>
@@ -182,6 +186,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 
       <SecaoFalar ctx={ctx} />
 
+      </div>
+      <div className="coluna">
       <h2>Armazenamento</h2>
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv">
@@ -198,6 +204,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
         <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1, da v2 e da v3 continuam valendo (a v1 mantém a configuração atual, e nem ela nem a v2 apagam metas e valores guardados). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
+      </div>
+      </div>
 
       <Dialogo aberto={configPendente !== null} aoFechar={() => setConfigPendente(null)} titulo="Importar esta configuração?">
         {configPendente && (

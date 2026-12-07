@@ -249,6 +249,7 @@ export default function App() {
       )}
       {!checkin && (
         <nav className="nav" aria-label="Navegação principal">
+          <div className="marca" aria-hidden="true"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="32" height="32" />Missão Diária</div>
           {ABAS.map((a) => (
             <button key={a.tela} type="button" aria-current={tela === a.tela ? 'page' : undefined} onClick={() => irPara(a.tela)}>
               <span className="ni"><Icone nome={a.icone} /></span>{a.nome}

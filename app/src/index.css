@@ -382,3 +382,66 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
 .banner.duas{flex-wrap:wrap;row-gap:0}
 .banner.duas .sp{flex:1 1 70%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* Só no computador: ficam fora da tela no celular */
+.so-pc,.marca{display:none}
+/* ---------- Computador (1024 px ou mais): menu lateral, conteúdo em grade, diálogo no centro ---------- */
+@media (min-width:1024px){
+  :root{--menu-w:232px;--pc-pad:40px}
+  .phone{max-width:none;flex-direction:row}
+  /* menu lateral: um botão por aba, a lista cresce para baixo sem mudar o CSS */
+  .nav{position:static;order:-1;flex:none;width:var(--menu-w);height:100%;flex-direction:column;gap:var(--sp1);overflow-y:auto;background:var(--s1);backdrop-filter:none;-webkit-backdrop-filter:none;border-top:0;border-right:1px solid var(--line);padding:var(--sp5) var(--sp3)}
+  .marca{display:flex;align-items:center;gap:var(--sp3);padding:0 var(--sp3) var(--sp5);font-size:17px;font-weight:780;letter-spacing:-.2px}
+  .marca img{border-radius:9px;flex:none}
+  .nav button{flex:none;min-height:48px;flex-direction:row;justify-content:flex-start;gap:var(--sp3);padding:0 var(--sp3);font-size:15px;transition:background var(--dur-ui),color var(--dur-ui)}
+  .nav .ni{width:auto;height:auto;border-radius:0}
+  .nav .ni .ico{width:22px;height:22px}
+  .nav button:active .ni,.nav button[aria-current=page] .ni{background:none}
+  .nav button:active{background:var(--s3)}
+  .nav button[aria-current=page]{background:var(--ac-soft)}
+  /* conteúdo: usa a largura até o teto de 1240 px */
+  /* o percentual do padding mede a .phone inteira, por isso o menu sai da conta */
+  .screen,.screen.combarra{padding:var(--sp6) max(var(--pc-pad),calc((100% - var(--menu-w) - 1240px)/2)) 48px;scrollbar-width:thin;scrollbar-color:var(--s3) transparent}
+  .top{margin-bottom:var(--sp5);align-items:center}
+  .top .sp .sub{max-width:72ch}
+  .xpdia .bar{max-width:220px}
+  .acaobar{display:none}
+  h2.so-pc{display:block}
+  .cta.so-pc{display:flex;width:auto;min-height:48px;padding:0 20px;font-size:16px;flex:none;margin-left:var(--sp2)}
+  .grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp5);align-items:start}
+  .grade.tres{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+  .coluna{min-width:0}
+  .coluna>h2:first-child{margin-top:var(--sp2)}
+  .screen>.falar,.screen>.banner{max-width:760px}
+  .screen>.btn2{width:auto;min-width:280px;margin-top:var(--sp5)!important}
+  /* aviso: canto de baixo, para não cobrir o cabeçalho; no check-in sobe, porque embaixo fica o botão de salvar */
+  .toast{left:auto;right:var(--sp5);top:auto;bottom:var(--sp5);width:min(440px,calc(100% - 2*var(--sp5)))}
+  .toast:not(.on){transform:translateY(120%)}
+  .toast:has(+.screen.ck){top:var(--sp5);bottom:auto}
+  .toast:not(.on):has(+.screen.ck){transform:translateY(-120%)}
+  /* check-ins e telas sem menu (carregando, erro): coluna central confortável */
+  .screen.ck,.phone>.screen:only-child{padding:var(--sp6) max(var(--pc-pad),calc((100% - 600px)/2)) calc(56px + 48px)}
+  .savebar{left:50%;right:auto;width:min(600px,calc(100% - 2*var(--pc-pad)));transform:translateX(-50%);padding:var(--sp3) 0 var(--sp5)}
+  /* diálogo: no centro da tela, não mais folha do rodapé */
+  dialog{margin:auto;max-width:520px;max-height:min(86dvh,760px);border:1px solid var(--line-strong);border-radius:var(--r-lg);padding:var(--sp5)}
+  dialog::before{display:none}
+  dialog[open]{animation-name:surge}
+  @keyframes surge{from{transform:scale(.97);opacity:0}to{transform:none;opacity:1}}
+}
+/* mouse: retorno ao passar o ponteiro (o foco de teclado já vem do :focus-visible global) */
+@media (min-width:1024px) and (hover:hover){
+  .nav button:hover{background:var(--s2);color:var(--tx)}
+  .nav button[aria-current=page]:hover{background:var(--ac-soft);color:var(--ac)}
+  .goal:hover,.sc:hover{border-color:var(--line-strong);background:var(--s2)}
+  .goal[aria-checked=true]:hover{background:color-mix(in srgb,var(--c) 16%,var(--s1))}
+  .bot:hover,.chip:not([disabled]):hover,.opt:hover,.sbtn:not([disabled]):hover,.btn2:not([disabled]):hover,.back:hover{border-color:var(--mu2);background:var(--s3)}
+  .bot[aria-checked=true]:hover{border-color:var(--agua);background:color-mix(in srgb,var(--agua) 22%,var(--s1))}
+  .chip[aria-pressed=true]:hover,.chip[aria-checked=true]:hover,.opt[aria-checked=true]:hover{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 24%,var(--s1))}
+  .btn2.danger:not([disabled]):hover{border-color:var(--er);background:color-mix(in srgb,var(--er) 12%,var(--s2))}
+  .cta:not([disabled]):hover,.fbtn:not([disabled]):hover{background:var(--ac-press)}
+  .ghost:not([disabled]):hover,.detalhes summary:hover{background:color-mix(in srgb,var(--ac) 10%,transparent)}
+  .detalhes summary{border-radius:var(--r-sm)}
+  .segctl button:not([aria-pressed=true]):hover{color:var(--tx);background:var(--s3)}
+  button.leg:hover{background:var(--s2)}
+  .syncico:hover{background:var(--s2);color:var(--tx)}
+  .gin .tr:hover{background:var(--s2);color:var(--tx)}
+}

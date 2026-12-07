@@ -12,6 +12,7 @@ import { CONFIG } from '../dominio/config'
 import { dataLonga, horaLocal, minutosDoDiaLogico } from '../dominio/datas'
 import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
 import { ehFolga } from '../dominio/sequencia'
+import { checkinPendente } from '../dominio/sugestoes'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
 import { AREAS } from '../dominio/tipos'
 import { ERRO_LONGO_MS, ICONE_ESTADO, indicadorDe, NOME_ESTADO } from './sync-textos'
@@ -30,6 +31,8 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite'
   const manha = dados.checkins.find((c) => c.id === `${hoje}:morning`)
   const noite = dados.checkins.find((c) => c.id === `${hoje}:night`)
+  // no computador o check-in pendente fica no cabeçalho; no celular é a barra fixa do App (M1)
+  const pendente = checkinPendente(Boolean(manha), Boolean(noite), hora)
   // hora em que o check-in foi feito (`created_at`): `updated_at` muda ao restaurar um backup ou sincronizar
   const horaDe = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: CONFIG.timezone }) : '')
   const folgaDeclarada = dados.rest_days.some((r) => r.day === hoje)
@@ -107,6 +110,11 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
           </button>
         )}
         <span className="pill fire"><Icone nome="flame" /><span className="sr">Sequência:</span><span className="num">{seq.atual}</span> {seq.atual === 1 ? 'dia' : 'dias'}</span>
+        {pendente && (
+          <button type="button" className="cta so-pc" onClick={() => ctx.irPara(pendente)}>
+            <Icone nome={pendente === 'manha' ? 'sun' : 'moon'} />{pendente === 'manha' ? 'Fazer check-in da manhã' : 'Fazer check-in da noite'}
+          </button>
+        )}
       </header>
 
       {faixaSync && (
@@ -128,6 +136,8 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </div>
       )}
 
+      <div className="grade">
+      <div className="coluna">
       <h2>Água</h2>
       <Agua estado={aguaDe(dados, hoje)} aoMudar={mudarAgua} />
 
@@ -146,6 +156,8 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </div>
       )}
 
+      </div>
+      <div className="coluna">
       <h2>Agenda de hoje</h2>
       {agenda ? (
         <>
@@ -186,6 +198,8 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         {folgaDeclarada ? 'Hoje é folga' : folga ? 'Domingo é folga padrão' : 'Declarar folga hoje'}
       </button>
       <p className="help">Folga não quebra nem soma sequência.</p>
+      </div>
+      </div>
     </>
   )
 }
