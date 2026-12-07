@@ -109,7 +109,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
     <>
       <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">{dados.falar.estado === 'sem_chave'
         ? 'Seus dados ficam só neste aparelho.'
-        : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA.'}</p></div></header>
+        : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA do Google.'}</p></div></header>
 
       <h2>Backup</h2>
       <section className="card dest">
@@ -209,20 +209,22 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 function OQueSai() {
   return (
     <>
-      <p style={{ marginTop: 8 }}>Para entender a frase, o app envia para a IA, pela internet:</p>
+      <p style={{ marginTop: 8 }}>Para entender a frase, o app envia para a IA do Google (Gemini), pela internet:</p>
       <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
         <li>a frase que você ditar ou digitar (ela pode ter seu peso, sono e gastos de hoje);</li>
         <li>a data de hoje e os nomes das categorias, das áreas e das metas de hoje.</li>
       </ul>
       <p>Não envia: seu histórico, pesos anteriores, orçamento, renda, metas de poupança nem o backup.</p>
-      <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O uso é cobrado na sua conta da IA. Prefira uma chave só para este app, com limite de gasto baixo.</p>
+      <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a frase e a resposta para melhorar os produtos dele.</b> Revisores humanos podem ler esse conteúdo, sem ligação com sua conta nem com a chave. O próprio Google pede para não enviar dado sensível ou pessoal no nível gratuito.</p>
+      <p style={{ marginTop: 8 }}>Se isso incomoda, ative o faturamento no projeto da chave (no nível pago o Google diz que não usa o conteúdo para melhorar produtos) ou preencha à mão.</p>
+      <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O nível gratuito tem limite de uso por minuto e por dia. Prefira uma chave só para este app, restrita à API do Gemini.</p>
     </>
   )
 }
 
 const ESTADO_CHAVE = { ativa: 'ativa', nao_testada: 'não testada', recusada: 'recusada' } as const
 
-/** Seção "Falar" (RN64 a RN67, RN72): colar, salvar e testar, mascarar e remover a chave da API. */
+/** Seção "Falar" (RN64 a RN67, RN72): colar, salvar e testar, mascarar e remover a chave do Google AI Studio. */
 function SecaoFalar({ ctx }: { ctx: Ctx }) {
   const { db } = ctx
   const f = ctx.dados.falar
@@ -300,11 +302,12 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
   const formulario = (
     <>
       <label className="field" style={{ marginTop: 12, display: 'block' }}>
-        <span className="lb">Chave da API</span>
+        <span className="lb">Chave do Google AI Studio</span>
         <input className="fld" type={mostrar ? 'text' : 'password'} autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
           value={campo} aria-invalid={erro ? true : undefined} onChange={(e) => { setCampo(e.target.value); setErro('') }} />
       </label>
       {erro && <p className="err" role="alert">{erro}</p>}
+      <p className="help">Crie a chave de graça em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>, com sua conta do Google, e cole aqui.</p>
       <div className="row" style={{ marginTop: 8, gap: 8 }}>
         {podeColar && <button type="button" className="chip" onClick={colar}>Colar</button>}
         <button type="button" className="chip" aria-pressed={mostrar} onClick={() => setMostrar(!mostrar)}>Mostrar</button>
@@ -330,7 +333,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
                 {ESTADO_CHAVE[f.estado as keyof typeof ESTADO_CHAVE]}{f.testadaEm ? `, testada em ${quando(f.testadaEm)}` : ''}
               </b>
             </div>
-            {f.estado === 'recusada' && <p className="err">A chave foi recusada. Cole outra em "Trocar chave".</p>}
+            {f.estado === 'recusada' && <p className="err">A chave foi recusada. Cole uma chave do Google AI Studio em "Trocar chave".</p>}
             {trocando ? formulario : (
               <>
                 <button type="button" className="btn2" style={{ marginTop: 12 }} disabled={ocupado} onClick={testarDeNovo}>
@@ -343,7 +346,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
           </>
         ) : (
           <>
-            <p className="mut" style={{ fontSize: 14 }}>Dite ou digite uma frase e o app preenche o check-in. Precisa de uma chave da API, que fica só neste aparelho e não entra no backup.</p>
+            <p className="mut" style={{ fontSize: 14 }}>Dite ou digite uma frase e o app preenche o check-in. Precisa de uma chave do Google AI Studio, que fica só neste aparelho e não entra no backup.</p>
             {formulario}
           </>
         )}

@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { eventosXpDoDia } from '../dominio/xp'
 import { totalAgua, type EstadoAgua } from '../dominio/agua'
+import { validarChave } from '../dominio/falar'
 import { ehFixo, fixosDoMes, itemDoFixo, metasConcluidasNoDia, type Bolso } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
 import type {
@@ -97,6 +98,7 @@ export async function carregarTudo(db: Banco): Promise<Dados> {
 // Mora em registros próprios da store "meta", fora de "configuracao" e das TABELAS, que são o que o backup leva.
 // Por isso exportar não a inclui, e restaurar backup ou importar configuração não a apagam.
 
+// O nome do registro vem do provedor anterior e fica como está: trocar criaria um registro novo e deixaria a chave antiga órfã no aparelho.
 const META_CHAVE = 'ia_chave_anthropic'
 const META_ESTADO = 'ia_estado'
 const META_AVISO = 'ia_aviso_aceito'
@@ -115,6 +117,8 @@ async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
   try {
     lido = JSON.parse(estado?.value ?? '{}')
   } catch { /* estado ilegível vale como não testada */ }
+  // chave guardada que não passa no formato atual (a do provedor anterior, por exemplo) vale como recusada, sem chamada
+  if (!validarChave(chave.value).ok) lido = { estado: 'recusada' }
   return {
     estado: ESTADOS_CHAVE.includes(lido.estado as string) ? (lido.estado as EstadoChave) : 'nao_testada',
     final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito,

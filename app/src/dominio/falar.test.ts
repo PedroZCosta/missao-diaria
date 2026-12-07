@@ -289,7 +289,14 @@ describe('chave e pedido (RN64, RN70, RN71)', () => {
     expect(validarChave('')).toEqual(erro)
     expect(validarChave('chave com espaco no meio 123456')).toEqual(erro)
     expect(validarChave('x'.repeat(301))).toEqual(erro)
+    expect(validarChave('chave/ficticia+com=simbolos-0001')).toEqual(erro)
     expect(validarChave('  chave-ficticia-de-teste-0001\n')).toEqual({ ok: true, chave: 'chave-ficticia-de-teste-0001' })
+    // formatos de chave do Google, com valores fictícios: letras, números, hífen, sublinhado e ponto
+    expect(validarChave('AIzaFICTICIA_chave-de-teste-000000000000')).toMatchObject({ ok: true })
+    expect(validarChave('AQ.Ficticia_chave-de-teste-0000000000000000000000')).toMatchObject({ ok: true })
+  })
+  it('chave de outro serviço é recusada com a orientação de onde criar a certa', () => {
+    expect(validarChave('sk-ant-ficticia-0000000000000000')).toEqual({ ok: false, erro: 'Essa chave é de outro serviço. Cole a chave criada no Google AI Studio.' })
   })
   it('a mensagem leva só a frase, a data e o contexto mínimo da tela (CA102, CA103)', () => {
     const areas = personalizacaoPadrao().areas
@@ -306,12 +313,15 @@ describe('chave e pedido (RN64, RN70, RN71)', () => {
     expect(m.match(/<\/frase>/g)).toHaveLength(1)
     expect(m.match(/<contexto>/g)).toHaveLength(1)
   })
-  it('o pedido segue o desenho: modelo fixo, esforço baixo, esquema estático da tela, sem temperatura nem ferramentas', () => {
+  it('o pedido segue o desenho: raciocínio no mínimo, esquema estático da tela, sem modelo no corpo, sem temperatura nem ferramentas', () => {
     const p = montarPedido('noite', 'treinei', { hoje: HOJE })
-    expect(p).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 2048, output_config: { effort: 'low', format: { type: 'json_schema' } } })
-    expect(p.output_config.format.schema).toBe(ESQUEMAS.noite)
-    expect(Object.keys(p).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config', 'system'])
-    expect(p.messages).toHaveLength(1)
+    expect(p.generationConfig).toEqual({
+      maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: 'minimal' }, responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: ESQUEMAS.noite } },
+    })
+    expect(p.generationConfig.responseFormat.text.schema).toBe(ESQUEMAS.noite)
+    expect(Object.keys(p).sort()).toEqual(['contents', 'generationConfig', 'systemInstruction'])
+    expect(p.systemInstruction.parts).toHaveLength(1)
+    expect(p.contents).toEqual([{ role: 'user', parts: [{ text: montarMensagem('noite', 'treinei', { hoje: HOJE }) }] }])
   })
   it('esquemas: todo objeto fechado, com todos os campos obrigatórios, e no máximo 16 uniões por tela', () => {
     for (const esquema of Object.values(ESQUEMAS)) {

@@ -14,22 +14,25 @@ import { AREA_SLUGS, type AreaSlug, type DayGoal, type Expense, type WorkoutStat
 
 export type ResultadoChave = { ok: true; chave: string } | { ok: false; erro: string }
 
-/** Apara as pontas; vazia, com espaço no meio ou fora de 20 a 300 caracteres é recusada sem chamada. */
+/**
+ * Apara as pontas; vazia, com espaço no meio, fora de 20 a 300 caracteres ou com símbolo que chave do Google não usa é recusada sem chamada.
+ * O Google não documenta prefixo nem tamanho fixos, então só o conjunto de caracteres é conferido. Chave de outro serviço ("sk-...") também é recusada.
+ */
 export function validarChave(texto: string): ResultadoChave {
   const chave = texto.trim()
-  if (chave.length < 20 || chave.length > 300 || /\s/.test(chave)) return { ok: false, erro: 'Isso não parece uma chave. Cole de novo.' }
+  if (/^sk-/i.test(chave)) return { ok: false, erro: 'Essa chave é de outro serviço. Cole a chave criada no Google AI Studio.' }
+  if (chave.length < 20 || chave.length > 300 || !/^[\w.-]+$/.test(chave)) return { ok: false, erro: 'Isso não parece uma chave. Cole de novo.' }
   return { ok: true, chave }
 }
 export const mascararChave = (final: string) => `•••• ${final}`
 
 // ---------- erros da chamada (seção 7.6) ----------
 
-export type ErroIa = 'sem_rede' | 'tempo' | 'chave_recusada' | 'navegador_bloqueado' | 'limite' | 'indisponivel' | 'cancelado'
+export type ErroIa = 'sem_rede' | 'tempo' | 'chave_recusada' | 'limite' | 'indisponivel' | 'cancelado'
 export const MENSAGEM_ERRO: Record<ErroIa, string> = {
   sem_rede: 'Sem internet. Preencha à mão.',
   tempo: 'A IA não respondeu a tempo. Tente de novo ou preencha à mão.',
   chave_recusada: 'A chave foi recusada. Confira em Ajustes.',
-  navegador_bloqueado: 'Sua conta da IA não permite chamadas direto do navegador. Preencha à mão.',
   limite: 'A IA recusou por limite de uso ou falta de crédito. Preencha à mão.',
   indisponivel: 'Não consegui entender agora. Tente de novo ou preencha à mão.',
   cancelado: '',
