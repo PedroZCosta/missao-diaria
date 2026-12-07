@@ -23,9 +23,9 @@ const arquivo = { app: 'missao-diaria', tipo: 'configuracao', versao: 2, nome: '
 const ler = (b: unknown) => lerBolso(b) as Bolso
 const comItem = (it: Record<string, unknown>) => ({ ...bolsoBruto, itens: [{ ...bolsoBruto.itens[0], ...it }] })
 const comCalculo = (calculo: Record<string, unknown>) => comItem({ calculo })
-const gasto = (id: string, day: string, category: string, amount_cents: number): Expense => ({ id, day, category, amount_cents, note: null, checkin_id: null })
+const gasto = (id: string, day: string, category: string, amount_cents: number): Expense => ({ id, day, category, amount_cents, note: null, checkin_id: null, updated_at: `${day}T12:00:00.000Z` })
 const aporte = (id: string, day: string, amount_cents: number, registered_day = day, meta_id = 'viagem'): SavingsDeposit =>
-  ({ id, meta_id, amount_cents, day, registered_day, created_at: `${registered_day}T12:00:00.000Z` })
+  ({ id, meta_id, amount_cents, day, registered_day, created_at: `${registered_day}T12:00:00.000Z`, updated_at: `${registered_day}T12:00:00.000Z` })
 const item = (id: string, categoria: string, pago_por: 'eu' | 'outro', ativo: boolean, valor: number): ItemBolso =>
   ({ id, nome: id, categoria: categoria as ItemBolso['categoria'], pago_por, ativo, lancamento: 'manual', dia: 1, calculo: { tipo: 'fixo', valor_cents: valor, quantidade_mes: 1 } })
 const meta: MetaPoupanca = { id: 'viagem', nome: 'Viagem', alvo_cents: 100000, guardado_inicial_cents: 25000, aporte_mensal_cents: 15000, ativa: true }

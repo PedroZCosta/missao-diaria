@@ -6,8 +6,8 @@ const ck = (day: string, kind: Checkin['kind'], p: Partial<Checkin> = {}): Check
   id: `${day}:${kind}`, day, kind, sleep_hours: null, sleep_quality: null, energy: null, workout_status: null, diet_score: null,
   created_at: `${day}T10:00:00Z`, updated_at: `${day}T10:00:00Z`, ...p,
 })
-const agua = (day: string, b1: boolean, b2: boolean): WaterLog => ({ day, bottle1: b1, bottle2: b2, half_cups: 0, total_ml: 0, xp_granted: false })
-const gasto = (id: string, day: string, cents: number): Expense => ({ id, day, category: 'Mercado', amount_cents: cents, note: null, checkin_id: null })
+const agua = (day: string, b1: boolean, b2: boolean): WaterLog => ({ day, bottle1: b1, bottle2: b2, half_cups: 0, total_ml: 0, xp_granted: false, updated_at: `${day}T12:00:00.000Z` })
+const gasto = (id: string, day: string, cents: number): Expense => ({ id, day, category: 'Mercado', amount_cents: cents, note: null, checkin_id: null, updated_at: `${day}T12:00:00.000Z` })
 
 describe('qual semana abre (M4)', () => {
   it('na segunda abre a semana passada, nos outros dias esta', () => {

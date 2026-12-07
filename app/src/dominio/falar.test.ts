@@ -234,7 +234,7 @@ const BOLSO: Bolso = {
     item('gasolina', 'Gasolina', 'transporte', 'manual'), item('plano', 'Plano de saúde', 'saude', 'manual', { pago_por: 'outro' }),
   ],
 }
-const fixoNuvem: Expense = { id: 'fixo:2026-12:nuvem', day: '2026-12-05', category: 'Assinaturas', amount_cents: 1500, note: 'Nuvem de fotos', checkin_id: null }
+const fixoNuvem: Expense = { id: 'fixo:2026-12:nuvem', day: '2026-12-05', category: 'Assinaturas', amount_cents: 1500, note: 'Nuvem de fotos', checkin_id: null, updated_at: '2026-12-05T00:00:00.000Z' }
 const bolso = (r: object, expenses: Expense[] = [], cfg: Bolso | null = BOLSO) => interpretarBolso(r, { bolso: cfg, expenses, hoje: HOJE })
 
 describe('Falar no Bolso (RN99 a RN105)', () => {

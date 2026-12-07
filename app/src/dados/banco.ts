@@ -1,7 +1,9 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction, type StoreNames } from 'idb'
 import { eventosXpDoDia } from '../dominio/xp'
 import { totalAgua, type EstadoAgua } from '../dominio/agua'
 import { validarChave } from '../dominio/falar'
+import { ehDiaValido } from '../dominio/datas'
+import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS_SYNC, type Pendente, type TabelaSync } from '../dominio/sync'
 import { ehFixo, fixosDoMes, itemDoFixo, metasConcluidasNoDia, type Bolso } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
 import type {
@@ -20,21 +22,60 @@ interface Esquema extends DBSchema {
   meta: { key: string; value: { key: string; value: string } }
   savings_deposits: { key: string; value: SavingsDeposit; indexes: { por_meta: string; por_registro: string } }
   fixed_removals: { key: [string, string]; value: FixedRemoval }
+  // o que falta enviar na sincronização (uma linha por registro alterado ou apagado); não entra em backup nem em `Dados`
+  sync_pendentes: { key: [string, string]; value: Pendente }
 }
 export type Banco = IDBPDatabase<Esquema>
 const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days', 'savings_deposits', 'fixed_removals'] as const
-const TODAS = [...TABELAS, 'meta'] as const
+const TODAS = [...TABELAS, 'meta', 'sync_pendentes'] as const
 
 /**
  * Versão do IndexedDB, independente da versão do arquivo de backup (CONFIG.schemaVersion).
- * Nunca pode ser menor que a já instalada nos aparelhos (2), senão o navegador recusa abrir (VersionError).
+ * Nunca pode ser menor que a já instalada nos aparelhos (3), senão o navegador recusa abrir (VersionError).
  * Cada degrau cria só o que falta, para quem vem de qualquer versão anterior (RN58).
+ * A versão 4 não tem volta: depois dela o código antigo não abre mais o banco do aparelho.
  */
-export const VERSAO_BANCO = 3
+export const VERSAO_BANCO = 4
+
+type TxMigracao = IDBPTransaction<Esquema, ArrayLike<StoreNames<Esquema>>, 'versionchange'>
+
+/** Data de alteração de um registro gravado antes da versão 4. Nunca lança: valor ilegível cai na hora da migração. */
+function carimboLegado(tabela: TabelaSync, r: Record<string, unknown>, agoraIso: string): string {
+  if (typeof r.updated_at === 'string' && !Number.isNaN(Date.parse(r.updated_at))) return r.updated_at
+  const data = (x: unknown) => (typeof x === 'string' && !Number.isNaN(Date.parse(x)) ? new Date(x).toISOString() : null)
+  if (tabela === 'weights') return data(r.measured_at) ?? agoraIso
+  if (tabela === 'savings_deposits') return data(r.created_at) ?? agoraIso
+  if (tabela === 'fixed_removals') return data(r.removed_at) ?? agoraIso
+  // gastos, água e folgas não tinham data: meio-dia do dia do registro, igual em qualquer aparelho e acima do
+  // carimbo de fixo automático (meia-noite), para um fixo ajustado antes da migração não ser sobrescrito depois
+  if (tabela === 'expenses' || tabela === 'water_logs' || tabela === 'rest_days') return ehDiaValido(r.day) ? carimboDoDia(r.day, '12') : agoraIso
+  return agoraIso
+}
+
+/**
+ * Degrau da versão 4: carimba (`updated_at`) quem ainda não tem e marca todo registro existente como pendente de envio.
+ * Não muda nem apaga nenhum outro campo. Roda dentro da transação de troca de versão, que é atômica: se for
+ * interrompida, o banco continua na versão anterior, intacto, e a próxima abertura refaz tudo. Repetir dá o mesmo resultado.
+ */
+export async function migrarParaV4(tx: TxMigracao, agoraIso: string): Promise<void> {
+  const pendentes = tx.objectStore('sync_pendentes')
+  for (const tabela of TABELAS_SYNC) {
+    const store = tx.objectStore(tabela)
+    for (const r of await store.getAll()) {
+      const reg = r as unknown as Record<string, unknown>
+      const carimbo = carimboLegado(tabela, reg, agoraIso)
+      if (reg.updated_at !== carimbo) await store.put({ ...r, updated_at: carimbo } as never)
+      await pendentes.put({ tabela, id: idSync(tabela, reg), alterado_em: carimbo, excluido: false })
+    }
+  }
+  if (await tx.objectStore('meta').get(ID_CONFIG)) {
+    await pendentes.put({ tabela: TABELA_CONFIG, id: ID_CONFIG, alterado_em: agoraIso, excluido: false })
+  }
+}
 
 export function abrirBanco(nome = 'missao-diaria'): Promise<Banco> {
   return openDB<Esquema>(nome, VERSAO_BANCO, {
-    upgrade(db, antiga) {
+    upgrade(db, antiga, _nova, tx) {
       if (antiga < 1) {
         db.createObjectStore('checkins', { keyPath: 'id' })
         db.createObjectStore('goals', { keyPath: 'id' }).createIndex('por_dia', 'day')
@@ -52,6 +93,20 @@ export function abrirBanco(nome = 'missao-diaria'): Promise<Banco> {
         aportes.createIndex('por_registro', 'registered_day')
         db.createObjectStore('fixed_removals', { keyPath: ['mes', 'item_id'] })
       }
+      // v3 -> v4: formato da sincronização (pendências e `updated_at` em todo registro sincronizado)
+      if (antiga < 4) {
+        db.createObjectStore('sync_pendentes', { keyPath: ['tabela', 'id'] })
+        // qualquer falha desfaz a troca de versão inteira, para nunca sobrar um banco na versão 4 migrado pela metade
+        migrarParaV4(tx, new Date().toISOString()).catch(() => {
+          tx.done.catch(() => { /* quem recebe a falha é o openDB, que rejeita a abertura */ })
+          try { tx.abort() } catch { /* a transação já tinha sido desfeita */ }
+        })
+      }
+    },
+    // outra aba pediu uma versão mais nova do banco: solta a conexão para não travar a atualização dela e recarrega
+    blocking(_atual, _pedida, evento) {
+      (evento.target as IDBDatabase).close()
+      if (typeof location !== 'undefined') location.reload()
     },
   })
 }
@@ -79,7 +134,10 @@ function lerConfig(json?: string): Personalizacao {
 }
 
 export async function salvarConfig(db: Banco, c: Personalizacao): Promise<void> {
-  await db.put('meta', { key: 'configuracao', value: JSON.stringify(c) })
+  const tx = abrirTx(db)
+  await tx.objectStore('meta').put({ key: ID_CONFIG, value: JSON.stringify(c) })
+  await pendenciaDaConfig(tx)
+  await tx.done
 }
 
 export async function carregarTudo(db: Banco): Promise<Dados> {
@@ -156,14 +214,71 @@ const abrirTx = (db: Banco) => db.transaction([...TODAS], 'readwrite')
 type Tx = ReturnType<typeof abrirTx>
 const configDaTx = async (tx: Tx) => lerConfig((await tx.objectStore('meta').get('configuracao'))?.value)
 
+// ---------- formato da sincronização: carimbo e pendência em toda gravação ----------
+// Toda gravação e exclusão nas stores sincronizadas passa por `gravar` e `apagar`, na mesma transação do dado.
+// Estado do aparelho em `meta` (chaves `sync_*`): fora de `Dados`, do backup e de `importarTabelas`.
+
+const META_RELOGIO = 'sync_relogio' // último carimbo emitido ou visto
+const META_DESVIO = 'sync_desvio' // diferença medida contra a hora do servidor, em ms
+const META_USUARIO = 'sync_user_id' // conta a que o aparelho está vinculado; vazio enquanto não houver sincronização
+
+interface EstadoSyncTx { carimbo: string; vinculado: boolean }
+const estadoDasTx = new WeakMap<Tx, Promise<EstadoSyncTx>>()
+
+/** Um carimbo do relógio híbrido por transação (uma ação do usuário), já guardado como o último emitido. */
+function estadoSync(tx: Tx): Promise<EstadoSyncTx> {
+  let estado = estadoDasTx.get(tx)
+  if (!estado) {
+    estado = (async () => {
+      const meta = tx.objectStore('meta')
+      const [relogio, desvio, usuario] = await Promise.all([meta.get(META_RELOGIO), meta.get(META_DESVIO), meta.get(META_USUARIO)])
+      const carimbo = proximoCarimbo(Date.now(), Number(desvio?.value ?? 0), relogio?.value ?? null)
+      await meta.put({ key: META_RELOGIO, value: carimbo })
+      return { carimbo, vinculado: Boolean(usuario?.value) }
+    })()
+    estadoDasTx.set(tx, estado)
+  }
+  return estado
+}
+
+/** Grava o registro com `updated_at` e anota a pendência. `carimboFixo` é só para geração automática (fixos do mês). */
+async function gravar<T extends TabelaSync>(tx: Tx, tabela: T, registro: Omit<Esquema[T]['value'], 'updated_at'>, carimboFixo?: string): Promise<void> {
+  const updated_at = carimboFixo ?? (await estadoSync(tx)).carimbo
+  await tx.objectStore(tabela).put({ ...registro, updated_at } as never)
+  await tx.objectStore('sync_pendentes').put({ tabela, id: idSync(tabela, registro as Record<string, unknown>), alterado_em: updated_at, excluido: false })
+}
+
+/**
+ * Apaga o registro. Com o aparelho vinculado a uma conta, a pendência vira lápide (`excluido`), para a exclusão viajar.
+ * Sem vínculo, só some a pendência: assim a primeira sincronização nunca apaga nada em outro aparelho.
+ * A lápide mora só em `sync_pendentes`, então nenhuma leitura das telas ou dos cálculos a enxerga.
+ */
+async function apagar(tx: Tx, tabela: TabelaSync, chave: string | [string, string]): Promise<void> {
+  const store = tx.objectStore(tabela)
+  if (!(await store.get(chave as never))) return
+  await store.delete(chave as never)
+  const id = typeof chave === 'string' ? chave : chave.join(':')
+  const { carimbo, vinculado } = await estadoSync(tx)
+  if (vinculado) await tx.objectStore('sync_pendentes').put({ tabela, id, alterado_em: carimbo, excluido: true })
+  else await tx.objectStore('sync_pendentes').delete([tabela, id])
+}
+
+async function pendenciaDaConfig(tx: Tx) {
+  await tx.objectStore('sync_pendentes').put({ tabela: TABELA_CONFIG, id: ID_CONFIG, alterado_em: (await estadoSync(tx)).carimbo, excluido: false })
+}
+
 /** Grava a configuração; sem "bolso" (arquivo v1, v2 sem bolso ou backup antigo), mantém o bolso já salvo (RN30). */
 async function gravarConfig(tx: Tx, c: Personalizacao) {
   const bolso = c.bolso ?? (await configDaTx(tx)).bolso
   await tx.objectStore('meta').put({ key: 'configuracao', value: JSON.stringify({ ...c, bolso }) })
+  await pendenciaDaConfig(tx)
   return bolso
 }
 
-/** Recalcula os eventos de XP de um dia a partir do estado gravado (idempotente, RN28). */
+/**
+ * Recalcula os eventos de XP de um dia a partir do estado gravado (idempotente, RN28).
+ * XP é derivado e não sincroniza: `xp_events` e `xp_granted` são gravados direto, sem carimbo novo nem pendência.
+ */
 async function recalcularXp(tx: Tx, day: string) {
   const [morning, night, water, pesoM, pesoA] = await Promise.all([
     tx.objectStore('checkins').get(`${day}:morning`),
@@ -195,10 +310,10 @@ async function recalcularXp(tx: Tx, day: string) {
   }
 }
 
-const novoCheckin = (day: string, kind: Checkin['kind'], antigo?: Checkin): Checkin => ({
+const novoCheckin = (day: string, kind: Checkin['kind'], antigo?: Checkin): Omit<Checkin, 'updated_at'> => ({
   id: `${day}:${kind}`, day, kind,
   sleep_hours: null, sleep_quality: null, energy: null, workout_status: null, diet_score: null,
-  created_at: antigo?.created_at ?? agora(), updated_at: agora(),
+  created_at: antigo?.created_at ?? agora(),
 })
 
 export interface EntradaManha {
@@ -213,9 +328,9 @@ export interface EntradaManha {
 export async function salvarManha(db: Banco, e: EntradaManha): Promise<void> {
   const tx = abrirTx(db)
   const antigo = await tx.objectStore('checkins').get(`${e.day}:morning`)
-  await tx.objectStore('checkins').put({ ...novoCheckin(e.day, 'morning', antigo), sleep_hours: e.sleepHours, energy: e.energy })
+  await gravar(tx, 'checkins', { ...novoCheckin(e.day, 'morning', antigo), sleep_hours: e.sleepHours, energy: e.energy })
   if (e.pesoKg !== null) {
-    await tx.objectStore('weights').put({
+    await gravar(tx, 'weights', {
       id: `${e.day}:manual`, day: e.day, weight_kg: e.pesoKg, source: 'manual', measured_at: agora(),
     })
   }
@@ -225,13 +340,13 @@ export async function salvarManha(db: Banco, e: EntradaManha): Promise<void> {
     const g = e.goals[i]
     const titulo = g?.title.trim() ?? ''
     if (!titulo) {
-      await tx.objectStore('goals').delete(id)
+      await apagar(tx, 'goals', id)
       continue
     }
     const atual = await tx.objectStore('goals').get(id)
-    await tx.objectStore('goals').put({
+    await gravar(tx, 'goals', {
       id, day: e.day, position: pos, title: titulo, area_slug: g.area_slug,
-      done: atual && atual.title === titulo ? atual.done : false, updated_at: agora(),
+      done: atual && atual.title === titulo ? atual.done : false,
     })
   }
   await recalcularXp(tx, e.day)
@@ -250,18 +365,18 @@ export interface EntradaNoite {
 export async function salvarNoite(db: Banco, e: EntradaNoite): Promise<void> {
   const tx = abrirTx(db)
   const antigo = await tx.objectStore('checkins').get(`${e.day}:night`)
-  await tx.objectStore('checkins').put({ ...novoCheckin(e.day, 'night', antigo), workout_status: e.workout, diet_score: e.diet })
+  await gravar(tx, 'checkins', { ...novoCheckin(e.day, 'night', antigo), workout_status: e.workout, diet_score: e.diet })
   for (const g of await tx.objectStore('goals').index('por_dia').getAll(e.day)) {
-    if (g.id in e.goalsDone && e.goalsDone[g.id] !== g.done) await tx.objectStore('goals').put({ ...g, done: e.goalsDone[g.id], updated_at: agora() })
+    if (g.id in e.goalsDone && e.goalsDone[g.id] !== g.done) await gravar(tx, 'goals', { ...g, done: e.goalsDone[g.id] })
   }
   await gravarAgua(tx, e.day, e.water)
   // reenvio substitui os gastos do check-in (idempotente)
   const checkinId = `${e.day}:night`
   for (const x of await tx.objectStore('expenses').index('por_dia').getAll(e.day)) {
-    if (x.checkin_id === checkinId) await tx.objectStore('expenses').delete(x.id)
+    if (x.checkin_id === checkinId) await apagar(tx, 'expenses', x.id)
   }
   for (const x of e.expenses) {
-    await tx.objectStore('expenses').put({
+    await gravar(tx, 'expenses', {
       id: crypto.randomUUID(), day: e.day, category: x.category, amount_cents: x.amount_cents, note: null, checkin_id: checkinId,
     })
   }
@@ -271,7 +386,7 @@ export async function salvarNoite(db: Banco, e: EntradaNoite): Promise<void> {
 
 async function gravarAgua(tx: Tx, day: string, w: EstadoAgua) {
   const atual = await tx.objectStore('water_logs').get(day)
-  await tx.objectStore('water_logs').put({
+  await gravar(tx, 'water_logs', {
     day, bottle1: w.bottle1, bottle2: w.bottle2, half_cups: w.half_cups, total_ml: totalAgua(w), xp_granted: atual?.xp_granted ?? false,
   })
 }
@@ -287,7 +402,7 @@ export async function alternarMeta(db: Banco, id: string): Promise<void> {
   const tx = abrirTx(db)
   const g = await tx.objectStore('goals').get(id)
   if (g) {
-    await tx.objectStore('goals').put({ ...g, done: !g.done, updated_at: agora() })
+    await gravar(tx, 'goals', { ...g, done: !g.done })
     await recalcularXp(tx, g.day)
   }
   await tx.done
@@ -295,8 +410,8 @@ export async function alternarMeta(db: Banco, id: string): Promise<void> {
 
 export async function alternarFolga(db: Banco, day: string): Promise<void> {
   const tx = abrirTx(db)
-  if (await tx.objectStore('rest_days').get(day)) await tx.objectStore('rest_days').delete(day)
-  else await tx.objectStore('rest_days').put({ day })
+  if (await tx.objectStore('rest_days').get(day)) await apagar(tx, 'rest_days', day)
+  else await gravar(tx, 'rest_days', { day })
   await tx.done
 }
 
@@ -306,18 +421,18 @@ export interface EntradaGasto { category: string; amount_cents: number; note: st
 
 /** Grava todos de uma vez (tudo ou nada), com `checkin_id` nulo. Não cria check-in, não gera XP e não passa pelo `salvarNoite`. */
 export async function registrarGastos(db: Banco, day: string, lista: EntradaGasto[]): Promise<void> {
-  const tx = db.transaction('expenses', 'readwrite')
+  const tx = abrirTx(db)
   for (const g of lista) {
-    await tx.store.put({ id: crypto.randomUUID(), day, category: g.category, amount_cents: g.amount_cents, note: g.note, checkin_id: null })
+    await gravar(tx, 'expenses', { id: crypto.randomUUID(), day, category: g.category, amount_cents: g.amount_cents, note: g.note, checkin_id: null })
   }
   await tx.done
 }
 
 /** Remove um gasto lançado pelo Bolso. Fixo automático e gasto de check-in não saem por aqui. */
 export async function removerGastoAvulso(db: Banco, id: string): Promise<void> {
-  const tx = db.transaction('expenses', 'readwrite')
-  const e = await tx.store.get(id)
-  if (e && e.checkin_id === null && !ehFixo(e)) await tx.store.delete(id)
+  const tx = abrirTx(db)
+  const e = await tx.objectStore('expenses').get(id)
+  if (e && e.checkin_id === null && !ehFixo(e)) await apagar(tx, 'expenses', id)
   await tx.done
 }
 
@@ -329,6 +444,8 @@ export async function registrarExport(db: Banco, iso: string): Promise<void> {
  * Substitui pelo conteúdo do backup, numa só transação (já validado). Só limpa as tabelas que o backup traz:
  * backups v1 e v2 não apagam aportes nem marcas de fixo removido (RN57). Sem `config` (backup v1), mantém a atual.
  * Com `hoje`, recalcula o XP dos dias com aportes e lança os fixos do mês, na mesma operação.
+ * Restaurar é uma ação de agora: todo registro que entra ganha carimbo novo e pendência (o `updated_at` do arquivo,
+ * quando existe, não é usado), e o que sai passa por `apagar`, que deixa lápide se o aparelho estiver vinculado.
  */
 export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?: Personalizacao | null, hoje?: string): Promise<void> {
   const tx = abrirTx(db)
@@ -336,8 +453,17 @@ export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?
   for (const nome of TABELAS) {
     const lista = t[nome]
     if (!lista) continue
-    await tx.objectStore(nome).clear()
-    for (const r of lista) await tx.objectStore(nome).put(r as never)
+    if (nome === 'xp_events') {
+      await tx.objectStore(nome).clear()
+      for (const r of lista) await tx.objectStore(nome).put(r as never)
+      continue
+    }
+    const chegam = new Set((lista as object[]).map((r) => idSync(nome, r)))
+    for (const antigo of (await tx.objectStore(nome).getAll()) as object[]) {
+      const id = idSync(nome, antigo)
+      if (!chegam.has(id)) await apagar(tx, nome, nome === 'fixed_removals' ? [(antigo as FixedRemoval).mes, (antigo as FixedRemoval).item_id] : id)
+    }
+    for (const r of lista) await gravar(tx, nome, r as never)
   }
   if (hoje) {
     const dias = new Set((await tx.objectStore('savings_deposits').getAll()).map((a) => a.registered_day))
@@ -363,6 +489,10 @@ export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: s
 
 // ---------- fixos automáticos (RN41 a RN46) ----------
 
+/**
+ * Fixo gerado sozinho leva carimbo fixo, a meia-noite do dia de vencimento, e não a hora atual: dois aparelhos geram
+ * o mesmo registro, e um ajuste ou remoção feitos à mão (relógio normal) sempre vencem a geração automática.
+ */
 async function gerarFixosTx(tx: Tx, bolso: Bolso | null, hoje: string): Promise<number> {
   let criados = 0
   for (const f of fixosDoMes(bolso, hoje)) {
@@ -371,7 +501,7 @@ async function gerarFixosTx(tx: Tx, bolso: Bolso | null, hoje: string): Promise<
       tx.objectStore('expenses').get(f.id), tx.objectStore('fixed_removals').get([hoje.slice(0, 7), f.item.id]),
     ])
     if (existe || removido) continue
-    await tx.objectStore('expenses').put({ id: f.id, day: f.dia, category: f.categoria, amount_cents: f.valor, note: f.item.nome, checkin_id: null })
+    await gravar(tx, 'expenses', { id: f.id, day: f.dia, category: f.categoria, amount_cents: f.valor, note: f.item.nome, checkin_id: null }, carimboDoDia(f.dia, '00'))
     criados++
   }
   return criados
@@ -389,7 +519,7 @@ export async function gerarFixos(db: Banco, hoje: string): Promise<number> {
 export async function ajustarFixo(db: Banco, id: string, cents: number): Promise<void> {
   const tx = abrirTx(db)
   const e = await tx.objectStore('expenses').get(id)
-  if (e && ehFixo(e)) await tx.objectStore('expenses').put({ ...e, amount_cents: cents })
+  if (e && ehFixo(e)) await gravar(tx, 'expenses', { ...e, amount_cents: cents })
   await tx.done
 }
 
@@ -397,8 +527,8 @@ export async function ajustarFixo(db: Banco, id: string, cents: number): Promise
 export async function removerFixo(db: Banco, id: string): Promise<void> {
   if (!id.startsWith('fixo:')) return
   const tx = abrirTx(db)
-  await tx.objectStore('expenses').delete(id)
-  await tx.objectStore('fixed_removals').put({ mes: id.slice(5, 12), item_id: itemDoFixo(id), removed_at: agora() })
+  await apagar(tx, 'expenses', id)
+  await gravar(tx, 'fixed_removals', { mes: id.slice(5, 12), item_id: itemDoFixo(id), removed_at: agora() })
   await tx.done
 }
 
@@ -414,7 +544,7 @@ export interface EntradaAporte { meta_id: string; amount_cents: number; day: str
 
 export async function registrarAporte(db: Banco, e: EntradaAporte): Promise<void> {
   const tx = abrirTx(db)
-  await tx.objectStore('savings_deposits').put({ id: crypto.randomUUID(), ...e, created_at: agora() })
+  await gravar(tx, 'savings_deposits', { id: crypto.randomUUID(), ...e, created_at: agora() })
   await recalcularDiasDaMeta(tx, e.meta_id, [e.registered_day])
   await tx.done
 }
@@ -424,7 +554,7 @@ export async function desfazerAporte(db: Banco, id: string): Promise<void> {
   const tx = abrirTx(db)
   const a = await tx.objectStore('savings_deposits').get(id)
   if (a) {
-    await tx.objectStore('savings_deposits').delete(id)
+    await apagar(tx, 'savings_deposits', id)
     await recalcularDiasDaMeta(tx, a.meta_id, [a.registered_day])
   }
   await tx.done

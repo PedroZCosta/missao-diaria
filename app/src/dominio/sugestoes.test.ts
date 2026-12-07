@@ -6,7 +6,7 @@ import type { Checkin, DayGoal, Expense } from './tipos'
 const meta = (day: string, position: 1 | 2 | 3, title: string, area_slug: DayGoal['area_slug'] = 'trabalho'): DayGoal =>
   ({ id: `${day}:${position}`, day, position, title, area_slug, done: false, updated_at: `${day}T10:00:00Z` })
 const gasto = (id: string, day: string, category: string, amount_cents: number, checkin_id: string | null = `${day}:night`): Expense =>
-  ({ id, day, category, amount_cents, note: null, checkin_id })
+  ({ id, day, category, amount_cents, note: null, checkin_id, updated_at: `${day}T12:00:00.000Z` })
 const manha = (day: string, sleep_hours: number | null): Checkin => ({
   id: `${day}:morning`, day, kind: 'morning', sleep_hours, sleep_quality: null, energy: null, workout_status: null, diet_score: null,
   created_at: `${day}T09:00:00Z`, updated_at: `${day}T09:00:00Z`,

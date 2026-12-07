@@ -78,9 +78,9 @@ describe('agenda do dia', () => {
 describe('backup v1 e v2', () => {
   const config = validarArquivoConfiguracao(arquivo)
   const cfg = config.ok ? config.config : personalizacaoPadrao()
-  it('o backup atual (v3) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
+  it('o backup atual (v4) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
     const b = montarBackup(vazio, agora, cfg)
-    expect(b.schema_version).toBe(3)
+    expect(b.schema_version).toBe(4)
     const r = validarBackup(JSON.parse(JSON.stringify(b)))
     expect(r.ok && r.configuracao).toEqual(cfg)
   })
