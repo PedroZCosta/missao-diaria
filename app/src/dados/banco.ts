@@ -133,6 +133,8 @@ export interface ResumoFalar {
   avisoAceito: string | null
   /** Data do aceite do aviso do Perguntar neste aparelho, ou nulo (RN271). */
   perguntarAceito: string | null
+  /** Data do aceite do aviso que cobre a descrição dos gastos e o mês anterior, exigido só no assunto Bolso, ou nulo (RN325). */
+  perguntarBolsoAceito: string | null
 }
 
 export interface Dados extends TabelasApp {
@@ -184,6 +186,7 @@ const META_CHAVE = 'ia_chave_anthropic'
 const META_ESTADO = 'ia_estado'
 const META_AVISO = 'ia_aviso_aceito'
 const META_PERGUNTAR = 'ia_perguntar_aceito'
+const META_PERGUNTAR_BOLSO = 'ia_perguntar_bolso_aceito'
 const ESTADOS_CHAVE: readonly string[] = ['ativa', 'nao_testada', 'recusada']
 
 /** A chave é lida sob demanda, só na hora da chamada; não entra em `Dados` nem em estado de tela. */
@@ -192,10 +195,13 @@ export async function lerChaveIa(db: Banco): Promise<string | null> {
 }
 
 async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
-  const [chave, estado, aviso, perguntar] = await Promise.all([db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO), db.get('meta', META_PERGUNTAR)])
+  const [chave, estado, aviso, perguntar, doBolso] = await Promise.all([
+    db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO), db.get('meta', META_PERGUNTAR), db.get('meta', META_PERGUNTAR_BOLSO),
+  ])
   const avisoAceito = aviso?.value ?? null
   const perguntarAceito = perguntar?.value ?? null
-  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito, perguntarAceito }
+  const perguntarBolsoAceito = doBolso?.value ?? null
+  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito, perguntarAceito, perguntarBolsoAceito }
   let lido: { estado?: unknown; testada_em?: unknown } = {}
   try {
     lido = JSON.parse(estado?.value ?? '{}')
@@ -204,7 +210,7 @@ async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
   if (!validarChave(chave.value).ok) lido = { estado: 'recusada' }
   return {
     estado: ESTADOS_CHAVE.includes(lido.estado as string) ? (lido.estado as EstadoChave) : 'nao_testada',
-    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito, perguntarAceito,
+    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito, perguntarAceito, perguntarBolsoAceito,
   }
 }
 
@@ -226,18 +232,31 @@ export async function marcarChaveIa(db: Banco, estado: EstadoChave): Promise<voi
   await tx.done
 }
 
-/** Apaga a chave, o estado dela e o aceite do Perguntar (com chave nova, o aviso dele volta, RN271); o aceite do Falar e todos os registros ficam (RN67). */
+/** Apaga a chave, o estado dela e os aceites do Perguntar (com chave nova, o aviso completo volta, RN271 e RN325); o aceite do Falar e todos os registros ficam (RN67). */
 export async function apagarChaveIa(db: Banco): Promise<void> {
   const tx = db.transaction('meta', 'readwrite')
   await tx.store.delete(META_CHAVE)
   await tx.store.delete(META_ESTADO)
   await tx.store.delete(META_PERGUNTAR)
+  await tx.store.delete(META_PERGUNTAR_BOLSO)
   await tx.done
 }
 
 /** Aceite do aviso "O que vai para a IA" do Perguntar (RN271): só neste aparelho, fora de `configuracao`, das tabelas, do backup e da sincronização. */
 export async function aceitarPerguntar(db: Banco): Promise<void> {
-  await db.put('meta', { key: META_PERGUNTAR, value: agora() })
+  // o aviso completo já fala da descrição dos gastos e do mês anterior: quem o aceita não vê "O que mudou no Perguntar" (RN325)
+  const tx = db.transaction('meta', 'readwrite')
+  await tx.store.put({ key: META_PERGUNTAR, value: agora() })
+  await tx.store.put({ key: META_PERGUNTAR_BOLSO, value: agora() })
+  await tx.done
+}
+
+/**
+ * Aceite de "O que mudou no Perguntar" (RN325), para quem tinha aceitado o aviso antigo: sem ele, nenhuma chamada sai no assunto Bolso.
+ * Só neste aparelho, com a data, fora do backup e da sincronização, e apagado junto com a chave.
+ */
+export async function aceitarPerguntarBolso(db: Banco): Promise<void> {
+  await db.put('meta', { key: META_PERGUNTAR_BOLSO, value: agora() })
 }
 
 const agora = () => new Date().toISOString()
@@ -804,7 +823,8 @@ export function apagarMeta(db: Banco, original: MetaPoupanca): Promise<Resultado
 
 /**
  * "Desfazer" de criar, editar, encerrar, reabrir ou apagar (RN305): devolve a meta a `antes`, na mesma posição, regrava
- * os aportes apagados com os mesmos `id` e recalcula o XP. Devolve falso, sem gravar, se a meta já não é o `depois` da ação.
+ * os aportes apagados com os mesmos `id` e recalcula o XP. Devolve falso, sem gravar, se a meta já não é o `depois` da ação
+ * ou se a meta criada já recebeu aporte (apagar a meta deixaria os aportes sem dono).
  */
 export async function desfazerMeta(db: Banco, d: DesfazerMeta): Promise<boolean> {
   const id = d.antes?.id ?? d.depois?.id
@@ -813,7 +833,10 @@ export async function desfazerMeta(db: Banco, d: DesfazerMeta): Promise<boolean>
   try {
     const bolso = (await configDaTx(tx)).bolso
     const atual = bolso?.metas.find((m) => m.id === id) ?? null
-    const intacta = Boolean(bolso) && (d.depois ? atual !== null && mesmaMeta(atual, d.depois) : atual === null)
+    const igual = Boolean(bolso) && (d.depois ? atual !== null && mesmaMeta(atual, d.depois) : atual === null)
+    // desfazer o criar tira a meta da lista: com aporte nela, recusa
+    const comAporte = igual && d.antes === null && (await tx.objectStore('savings_deposits').index('por_meta').count(id)) > 0
+    const intacta = igual && !comAporte
     if (bolso && intacta) {
       const semEla = bolso.metas.filter((m) => m.id !== id)
       const { antes } = d

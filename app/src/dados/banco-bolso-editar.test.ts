@@ -449,6 +449,16 @@ describe('apagar meta e desfazer (RN304, RN305)', () => {
     expect(await desfazerMeta(db, editada.desfazer)).toBe(false)
     expect((await meta(db, 'notebook')).nome).toBe('Notebook de outro aparelho')
   })
+  it('desfazer o criar é recusado se a meta já recebeu aporte: a meta e o aporte ficam', async () => {
+    const nova = ok(await criarMeta(db, camposMeta({ nome: 'Nova' })))
+    await registrarAporte(db, { meta_id: nova.meta.id, amount_cents: 5000, day: '2026-12-05', registered_day: '2026-12-05' })
+    const antes = await carregarTudo(db)
+    expect(await desfazerMeta(db, nova.desfazer)).toBe(false)
+    const depois = await carregarTudo(db)
+    expect(depois.config.bolso?.metas).toEqual(antes.config.bolso?.metas)
+    expect(depois.savings_deposits).toEqual(antes.savings_deposits)
+    expect(depois.savings_deposits.filter((a) => a.meta_id === nova.meta.id)).toHaveLength(1)
+  })
 })
 
 describe('importar arquivo mantém as metas do aparelho (RN306, CA322)', () => {

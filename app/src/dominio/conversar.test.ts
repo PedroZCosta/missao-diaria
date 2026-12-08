@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { resumoDoMes, sobraPrevista, type Bolso } from './bolso'
 import {
-  ASSUNTOS, contextoDe, diasDeRotina, LIMITES_CONVERSA, limparResposta, montarPedidoConversa, PROMPT_CONVERSA, resumoDosDias, textoDoContexto, textoSeguro,
+  ASSUNTOS, contextoDe, contextoDoBolso, diasDeRotina, LIMITES_CONVERSA, limparResposta, montarPedidoConversa, PROMPT_CONVERSA, resumoDosDias, textoDoContexto, textoSeguro,
   trocasDoAssunto, trocasEnviadas, type Assunto, type EntradaConversa, type Troca,
 } from './conversar'
+import { montarPedidoBolso } from './conversar-ajustes'
 import { somarDias } from './datas'
 import { personalizacaoPadrao } from './personalizacao'
 import { limitesDaSemana, resumoDaSemana } from './semana'
@@ -90,7 +91,7 @@ describe('textoSeguro e limparResposta', () => {
     expect(textoSeguro('Prova 2026-12-18 11 91234 5678', 80)).toBe('Prova 2026-12-18 [número]')
     const e = { ...base(), expenses: [gasto('g1', '2026-12-09', 'Pix 11 91234-5678', 123456789)], events: [evento({ id: 'x', title: 'Ligar 11912345678', day: HOJE })] }
     const bolso = textoDoContexto('bolso', e)
-    expect(bolso).toContain('["2026-12-09","Pix [número]",1234567.89,false]')
+    expect(bolso).toContain('["g1","2026-12-09","qua","Pix [número]",1234567.89,null,"avulso"]')
     expect(textoDoContexto('agenda', e)).toContain(`["${HOJE}","qui","09:00","10:00","Ligar [número]"`)
     for (const a of ASSUNTOS) expect(textoDoContexto(a, e)).not.toMatch(/91234|11912345678/)
   })
@@ -230,10 +231,10 @@ describe('contexto por assunto (RN273 a RN278)', () => {
     expect(d.proximos_7_dias.linhas.map((l) => [l[2], l[3]])).toEqual([['10:00', null], ['22:30', '06:40+1']])
     expect(d.rotina[0]).toMatchObject({ quando: 'seg', desde: '2026-12-21', ate: '2027-02-01' })
   })
-  it('Bolso: só o mês corrente, em reais, com os totais de resumoDoMes e sobraPrevista (CA284, CA285)', () => {
+  it('Bolso: totais só do mês corrente, em reais, por resumoDoMes e sobraPrevista; a lista leva também o mês anterior, com descrição e identificador curto (CA284, CA285, CA344)', () => {
     const e = { ...cheia(), expenses: [gasto('g1', '2026-12-09', 'Restaurante', 3200, 'Almoço com a equipe'), gasto('g2', '2026-12-03', 'Mercado', 120850), gasto('fixo:2026-12:item-assinatura', '2026-12-05', 'Assinaturas', 3990), gasto('g0', '2026-11-30', 'Lazer', 9900)] }
     const r = resumoDoMes(BOLSO, e.expenses, e.savings_deposits, '2026-12')
-    const d = dados<Record<string, unknown> & { categorias: Tabela; lancamentos: Tabela; metas_poupanca: object[]; maiores: object[] }>('bolso', e)
+    const d = dados<Record<string, unknown> & { categorias: Tabela; lancamentos: Tabela; metas_poupanca: object[]; maiores: object[]; gasto_por_categoria: object }>('bolso', e)
     expect(d).toMatchObject({
       mes: '2026-12', dia_do_mes: 10, dias_no_mes: 31, dias_restantes: 21, renda: 4000, planejado: r.planejado / 100, gasto: 1280.4,
       aportes_planejados: 300, aportes_no_mes: 100, sobra_planejada: r.sobraPlanejada / 100, sobra_real: r.sobraReal / 100, sobra_prevista: sobraPrevista(r) / 100,
@@ -241,12 +242,21 @@ describe('contexto por assunto (RN273 a RN278)', () => {
     })
     expect(d.categorias.linhas).toHaveLength(8)
     expect(d.categorias.linhas[0]).toEqual(['Alimentação', 900, 1240.5, -340.5])
-    expect(d.lancamentos.linhas).toEqual([['2026-12-09', 'Restaurante', 32, false], ['2026-12-05', 'Assinaturas', 39.9, true], ['2026-12-03', 'Mercado', 1208.5, false]])
-    expect(d.maiores[0]).toEqual({ data: '2026-12-03', categoria: 'Mercado', valor: 1208.5 })
-    expect(d.metas_poupanca).toEqual([{ nome: 'Reserva', alvo: 6000, guardado: 2500, falta: 3500, aporte_mensal: 300, previsao: 'dez/2027', concluida: false }])
+    expect(d.lancamentos.colunas).toEqual(['ref', 'data', 'dia', 'categoria', 'valor', 'descricao', 'origem'])
+    expect(d.lancamentos.linhas).toEqual([
+      ['g1', '2026-12-09', 'qua', 'Restaurante', 32, 'Almoço com a equipe', 'avulso'], [null, '2026-12-05', 'sáb', 'Assinaturas', 39.9, null, 'fixo'],
+      ['g2', '2026-12-03', 'qui', 'Mercado', 1208.5, null, 'avulso'], ['g3', '2026-11-30', 'seg', 'Lazer', 99, null, 'avulso'],
+    ])
+    // do mês anterior vão só as linhas: nenhum total dele, e os totais prontos seguem sendo os de dezembro
+    expect(d.mes_anterior).toEqual({ mes: '2026-11', cortados: 0 })
+    expect(d.gasto_por_categoria).not.toHaveProperty('Lazer')
+    expect(d.maiores[0]).toEqual({ ref: 'g2', data: '2026-12-03', categoria: 'Mercado', valor: 1208.5 })
+    expect(d.metas_poupanca).toEqual([{ ref: 'm1', nome: 'Reserva', alvo: 6000, guardado: 2500, falta: 3500, aporte_mensal: 300, previsao: 'dez/2027', concluida: false }])
     const texto = textoDoContexto('bolso', e)
-    // item pago por outra pessoa, estimativas de referência, nomes de itens e notas não saem (RN273)
-    expect(texto).not.toMatch(/Academia X|123\.45|paga pela família|totalEstimado|morandoSozinho|Compras do mês|Assinatura de filmes|Aluguel futuro|1777|Almoço com a equipe|2026-11-30|"Lazer"/)
+    // item pago por outra pessoa, estimativas de referência e nomes de itens não saem (RN273, RN324)
+    expect(texto).not.toMatch(/Academia X|123\.45|paga pela família|totalEstimado|morandoSozinho|Compras do mês|Assinatura de filmes|Aluguel futuro|1777/)
+    // a descrição do gasto sai só no Bolso: nos outros assuntos não há gasto nem descrição
+    for (const a of ['hoje', 'semana', 'agenda'] as const) expect(textoDoContexto(a, e)).not.toMatch(/Almoço com a equipe|lancamentos|Restaurante/)
   })
   it('Bolso sem orçamento importado: só os gastos e os totais deles', () => {
     const d = dados('bolso', { ...base(), expenses: [gasto('g1', '2026-12-09', 'Restaurante', 3200)] })
@@ -289,7 +299,7 @@ describe('tetos (RN278)', () => {
     const expenses = Array.from({ length: 230 }, (_, i) => gasto(`g${i}`, `2026-12-${String(1 + (i % 10)).padStart(2, '0')}`, 'Mercado', 1000))
     const d = dados<{ lancamentos: Tabela; gasto: number; cortados: number; cortados_total: number }>('bolso', { ...base(), expenses })
     expect(d.lancamentos.linhas).toHaveLength(60)
-    expect(d.lancamentos.linhas[0][0]).toBe('2026-12-10')
+    expect(d.lancamentos.linhas[0].slice(0, 2)).toEqual(['g1', '2026-12-10'])
     expect([d.cortados, d.cortados_total, d.gasto]).toEqual([170, 1700, 2300])
   })
   it('montar o contexto de qualquer assunto com 500 eventos e 200 gastos é rápido (CA297)', () => {
@@ -401,10 +411,17 @@ describe('TRAVA: o que nunca sai do aparelho (RN273)', () => {
     ],
     bolso: { ...BOLSO, metas: [{ ...BOLSO.metas[0], nome: `Reserva ${EMAIL}` }] },
   }
-  const pedidos = ASSUNTOS.map((a) => [a, JSON.stringify(montarPedidoConversa(textoDoContexto(a, tudo as EntradaConversa), 'como estou?', [{ pergunta: 'oi', resposta: 'olá' }]))] as const)
+  const pedidos = [
+    ...ASSUNTOS.map((a) => [a, JSON.stringify(montarPedidoConversa(textoDoContexto(a, tudo as EntradaConversa), 'como estou?', [{ pergunta: 'oi', resposta: 'olá' }]))] as const),
+    // o pedido que o Bolso envia de fato, com a instrução e o esquema das propostas (Adendo 1)
+    ['bolso com ajustes', JSON.stringify(montarPedidoBolso(contextoDoBolso(tudo as EntradaConversa).texto, 'como estou?', [{ pergunta: 'oi', resposta: 'olá' }]))] as const,
+  ]
 
-  it.each(pedidos)('assunto %s: sem chave, e-mail, token, nome, identificador, carimbo, nota ou XP', (_a, corpo) => {
-    for (const segredo of [CHAVE, '7Qx1', EMAIL, 'exemplo.example', TOKEN, NOME, 'Fulano', UUID, 'ics:', 'uid-do-calendario', 'Nota secreta', 'senha', 'reuniao.example', 'docs.example', 'pwd=', 'motivo-do-xp', 'fonte-do-xp', '987654', 'meta-reserva', 'item-', 'fixo:', 'Academia X', 'paga pela família']) {
+  it.each(pedidos)('assunto %s: sem chave, e-mail, token, nome, identificador, carimbo, nota ou XP', (a, corpo) => {
+    // a descrição do gasto é a única nota que sai, e só no Bolso, já limpa (RN324)
+    if (a.startsWith('bolso')) expect(corpo).toContain('Nota secreta do gasto [e-mail]')
+    else expect(corpo).not.toContain('Nota secreta')
+    for (const segredo of [CHAVE, '7Qx1', EMAIL, 'exemplo.example', TOKEN, NOME, 'Fulano', UUID, 'ics:', 'uid-do-calendario', 'Nota secreta do evento', 'Nota secreta da', 'senha', 'reuniao.example', 'docs.example', 'pwd=', 'motivo-do-xp', 'fonte-do-xp', '987654', 'meta-reserva', 'item-', 'fixo:', 'Academia X', 'paga pela família']) {
       expect(corpo).not.toContain(segredo)
     }
     // nomes de campo que só existem nos registros, identificadores e carimbos de data e hora

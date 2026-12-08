@@ -2,6 +2,7 @@
 // Uma chamada por toque, sem reenvio automático (RN76), cortada aos 15 s no Falar (RN77) e aos 20 s no Perguntar. Nada daqui escreve no console:
 // frase, pergunta, contexto, resposta e chave não podem aparecer em log, aviso ou texto de erro (RN69).
 import { LIMITES_CONVERSA, limparResposta, MODELO_CONVERSA, montarPedidoConversa, type Troca } from '../dominio/conversar'
+import { montarPedidoBolso } from '../dominio/conversar-ajustes'
 import { validarChave, type ErroIa } from '../dominio/falar'
 import { LIMITES, MODELO_IA, montarPedido, PEDIDO_DE_TESTE, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
 import type { EstadoChave } from './banco'
@@ -112,6 +113,16 @@ export async function entender(tela: TelaFalar, frase: string, contexto: Context
 export async function perguntar(contexto: string, pergunta: string, historico: readonly Troca[], chave: string, op: OpcoesIa = {}): Promise<RespostaConversa> {
   const r = await enviar(montarPedidoConversa(contexto, pergunta, historico), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_CONVERSA.tempoMs }, MODELO_CONVERSA)
   return r.ok ? lerTexto(r.corpo) : r
+}
+
+/**
+ * Perguntar no assunto Bolso (Adendo 1): a resposta vem presa ao esquema `{ resposta, propostas }` e é lida por `lerResposta`, como no
+ * Falar. Devolve o JSON bruto, ainda não confiável: quem confere é `lerAjustes`, em dominio/conversar-ajustes. O pedido continua sem
+ * ferramentas, e daqui nada grava. Resposta cortada por tamanho, bloqueada ou fora de JSON é erro `indisponivel`.
+ */
+export async function perguntarNoBolso(contexto: string, pergunta: string, historico: readonly Troca[], chave: string, op: OpcoesIa = {}): Promise<RespostaIa> {
+  const r = await enviar(montarPedidoBolso(contexto, pergunta, historico), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_CONVERSA.tempoMs }, MODELO_CONVERSA)
+  return r.ok ? lerResposta(r.corpo) : r
 }
 
 /** Teste da chave (RN65): passou vira "ativa"; o serviço recusou vira "recusada"; sem rede, tempo ou limite fica "não testada". */

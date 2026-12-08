@@ -3,8 +3,8 @@
 // Totais e médias vêm prontos das funções de domínio; a IA não soma lista. Nada daqui tem dado pessoal.
 import { blocosDeHoje, fimDe, minutosDe, ocorrencias, textoRepeticao, type Ocorrencia } from './agenda'
 import { metaAguaBatida, totalAgua } from './agua'
-import { CHAVES, CHAVES_ORCAMENTO, ehFixo, estadoMeta, resumoDoMes, sobraPrevista, type Bolso } from './bolso'
-import { CONFIG } from './config'
+import { CHAVES, CHAVES_ORCAMENTO, ehFixo, estadoMeta, gastoEditavel, janelaDeGastos, MAX_METAS, resumoDoMes, sobraPrevista, type Bolso, type MetaPoupanca } from './bolso'
+import { CATEGORIAS_GASTO, CONFIG } from './config'
 import { localDe, minutosDoDiaLogico, nomeDia, nomeDiaCurto, somarDias } from './datas'
 import type { ErroIa } from './falar'
 import { MODELO_IA } from './falar-prompts'
@@ -12,7 +12,7 @@ import type { PontoPeso } from './peso'
 import { limitesDaSemana, resumoDaSemana, type QualSemana } from './semana'
 import { calcularSequencia, ehFolga } from './sequencia'
 import { metaSono } from './sono'
-import type { AreaBloco, AreaSlug, TabelasApp } from './tipos'
+import type { AreaBloco, AreaSlug, Expense, TabelasApp } from './tipos'
 
 export const VERSAO_PROMPT_CONVERSA = 1
 /** Constante própria: hoje é o mesmo modelo do Falar, mas pode divergir sem mexer nele. */
@@ -31,9 +31,11 @@ export const SUGESTOES_CONVERSA: Record<Assunto, string[]> = {
 /** Limites da conversa. `contexto` é o teto de caracteres do bloco de cada assunto; `trocas` é quantas trocas anteriores acompanham a pergunta. */
 export const LIMITES_CONVERSA = {
   pergunta: 300, resposta: 1200, perguntas: 10, trocas: 5, historico: 6000, tempoMs: 20_000, demoraMs: 5_000, saidaTokens: 1024,
-  contexto: { hoje: 3000, semana: 5000, agenda: 9000, bolso: 7000 },
-  titulo: 60, area: 30, nomeMeta: 40, categoria: 30,
+  contexto: { hoje: 3000, semana: 5000, agenda: 9000, bolso: 12000 },
+  titulo: 60, area: 30, nomeMeta: 40, categoria: 30, descricao: 40,
   metasDoDia: 3, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
+  // Bolso com ajustes (Adendo 1): gastos do mês anterior na lista, propostas por resposta, propostas anteriores no contexto e saída em JSON
+  lancamentosAnterior: 40, propostas: 3, propostasNoContexto: 6, saidaTokensBolso: 2048,
 } as const
 
 export const MENSAGEM_ERRO_CONVERSA: Record<ErroIa, string> = {
@@ -296,69 +298,146 @@ function dadosAgenda(e: EntradaConversa) {
   }, [proximos, adiante, rotina], LIMITES_CONVERSA.contexto.agenda, undefined, (l) => Array.isArray(l) && l[7] === true)
 }
 
-function dadosBolso(e: EntradaConversa) {
+/**
+ * Identificadores curtos de um envio do Bolso (RN317): `g1` aponta a cópia do gasto e `m1` a da meta naquele instante. Fica só na
+ * memória da folha e vale só para a resposta daquele envio; o id real nunca entra no texto enviado.
+ */
+export interface MapaRefs {
+  gastos: Map<string, Expense>
+  metas: Map<string, MetaPoupanca>
+  /** Dia lógico do envio. */
+  hoje: string
+  /** Dia 1 do mês anterior: o começo da janela de ajuste. */
+  janelaDe: string
+  /** Metas cadastradas, ativas e encerradas. */
+  totalMetas: number
+}
+
+/** O que o app conta à IA sobre uma proposta anterior da conversa: o rótulo é montado aqui, nunca pela IA. */
+export interface PropostaDaConversa { acao: string; item: string; situacao: 'pendente' | 'confirmada' | 'descartada' | 'expirada' }
+
+/**
+ * Bloco do Bolso. Os totais são do mês corrente; a lista de gastos cobre a janela de ajuste (mês corrente e anterior), com a descrição
+ * e um identificador curto por linha ajustável (RN317, RN324). A numeração é feita depois dos cortes, sobre as linhas que ficaram.
+ */
+function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { dados: object; mapa: MapaRefs } {
   const mes = e.hoje.slice(0, 7)
+  const janela = janelaDeGastos(e.hoje)
+  const mesAnterior = janela.min.slice(0, 7)
   const diaDoMes = +e.hoje.slice(8, 10)
   const diasNoMes = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).getUTCDate()
-  const doMes = e.expenses.filter((x) => x.day.startsWith(mes)).sort((a, b) => b.day.localeCompare(a.day) || b.amount_cents - a.amount_cents)
+  const ordem = (a: Expense, b: Expense) => b.day.localeCompare(a.day) || b.amount_cents - a.amount_cents
+  const doMes = e.expenses.filter((x) => x.day.startsWith(mes)).sort(ordem)
+  const doAnterior = e.expenses.filter((x) => x.day.startsWith(mesAnterior)).sort(ordem)
   const total = doMes.reduce((s, x) => s + x.amount_cents, 0)
   const categoria = (c: string) => textoSeguro(c, LIMITES_CONVERSA.categoria)
   const porCategoria: Record<string, number> = {}
   for (const x of doMes) porCategoria[categoria(x.category)] = (porCategoria[categoria(x.category)] ?? 0) + x.amount_cents
-  // sem a nota do gasto: descrição livre não sai do aparelho
-  const listados = doMes.slice(0, LIMITES_CONVERSA.lancamentos)
-  const linhas = listados.map((x) => [x.day, categoria(x.category), emReais(x.amount_cents), ehFixo(x)])
+  const atuais = doMes.slice(0, LIMITES_CONVERSA.lancamentos)
+  const passados = doAnterior.slice(0, LIMITES_CONVERSA.lancamentosAnterior)
+  let cortadosTotal = doMes.slice(LIMITES_CONVERSA.lancamentos).reduce((s, x) => s + x.amount_cents, 0)
   const b = e.bolso
   const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes) : null
-  const dados = {
-    mes, dia_do_mes: diaDoMes, dias_no_mes: diasNoMes, dias_restantes: diasNoMes - diaDoMes,
-    // só o que é do bolso do usuário: itens pagos por outra pessoa e as estimativas de referência ficam de fora, e os itens não vão pelo nome
-    ...(b && r ? {
-      renda: emReais(r.renda), planejado: emReais(r.planejado), gasto: emReais(r.real),
-      aportes_planejados: emReais(r.aportesPlanejados), aportes_no_mes: emReais(r.aportesNoMes),
-      sobra_planejada: emReais(r.sobraPlanejada), sobra_real: emReais(r.sobraReal), sobra_prevista: emReais(sobraPrevista(r)),
-      metas_pedem_a_mais: emReais(r.metasPedemAMais),
-      categorias: {
-        colunas: ['categoria', 'planejado', 'gasto', 'saldo'],
-        linhas: CHAVES.map((k) => [CHAVES_ORCAMENTO[k].nome, emReais(r.planejadoPorChave[k]), emReais(r.realPorChave[k]), emReais(r.planejadoPorChave[k] - r.realPorChave[k])]),
+  const ativas = b ? b.metas.filter((m) => m.ativa).slice(0, LIMITES_CONVERSA.metasPoupanca) : []
+  const mapa: MapaRefs = { gastos: new Map(), metas: new Map(), hoje: e.hoje, janelaDe: janela.min, totalMetas: b?.metas.length ?? 0 }
+  ativas.forEach((m, i) => mapa.metas.set(`m${i + 1}`, { ...m }))
+
+  const montar = () => {
+    // só o gasto variável dentro da janela ganha identificador (o que a tela deixa editar); fixo automático vai com null
+    const refDe = new Map<string, string>()
+    mapa.gastos.clear()
+    for (const x of [...atuais, ...passados]) {
+      if (!gastoEditavel(x, e.hoje)) continue
+      const ref = `g${refDe.size + 1}`
+      refDe.set(x.id, ref)
+      mapa.gastos.set(ref, { ...x })
+    }
+    const origem = (x: Expense) => (ehFixo(x) ? 'fixo' : x.checkin_id !== null ? 'checkin' : 'avulso')
+    return {
+      mes, dia_do_mes: diaDoMes, dias_no_mes: diasNoMes, dias_restantes: diasNoMes - diaDoMes,
+      // só o que é do bolso do usuário: itens pagos por outra pessoa e as estimativas de referência ficam de fora, e os itens não vão pelo nome
+      ...(b && r ? {
+        renda: emReais(r.renda), planejado: emReais(r.planejado), gasto: emReais(r.real),
+        aportes_planejados: emReais(r.aportesPlanejados), aportes_no_mes: emReais(r.aportesNoMes),
+        sobra_planejada: emReais(r.sobraPlanejada), sobra_real: emReais(r.sobraReal), sobra_prevista: emReais(sobraPrevista(r)),
+        metas_pedem_a_mais: emReais(r.metasPedemAMais),
+        categorias: {
+          colunas: ['categoria', 'planejado', 'gasto', 'saldo'],
+          linhas: CHAVES.map((k) => [CHAVES_ORCAMENTO[k].nome, emReais(r.planejadoPorChave[k]), emReais(r.realPorChave[k]), emReais(r.planejadoPorChave[k] - r.realPorChave[k])]),
+        },
+        metas_poupanca: ativas.map((m, i) => {
+          const s = estadoMeta(m, e.savings_deposits, mes)
+          return {
+            ref: `m${i + 1}`, nome: textoSeguro(m.nome, LIMITES_CONVERSA.nomeMeta), alvo: emReais(m.alvo_cents), guardado: emReais(s.guardado), falta: emReais(s.falta),
+            aporte_mensal: emReais(m.aporte_mensal_cents), previsao: s.previsao, concluida: s.concluida,
+          }
+        }),
+      } : { orcamento: 'sem orçamento importado', gasto: emReais(total) }),
+      gasto_por_categoria: Object.fromEntries(Object.entries(porCategoria).map(([c, v]) => [c, emReais(v)])),
+      gasto_medio_por_dia: r2(emReais(total) / diaDoMes),
+      ajustes: {
+        hoje: e.hoje, janela: { de: janela.min, ate: janela.max }, categorias_de_gasto: [...CATEGORIAS_GASTO], valor_maximo: emReais(CONFIG.expenseMaxCents),
+        teto_propostas: LIMITES_CONVERSA.propostas, metas_cadastradas: mapa.totalMetas, teto_metas: MAX_METAS,
       },
-      metas_poupanca: b.metas.filter((m) => m.ativa).slice(0, LIMITES_CONVERSA.metasPoupanca).map((m) => {
-        const s = estadoMeta(m, e.savings_deposits, mes)
-        return {
-          nome: textoSeguro(m.nome, LIMITES_CONVERSA.nomeMeta), alvo: emReais(m.alvo_cents), guardado: emReais(s.guardado), falta: emReais(s.falta),
-          aporte_mensal: emReais(m.aporte_mensal_cents), previsao: s.previsao, concluida: s.concluida,
-        }
-      }),
-    } : { orcamento: 'sem orçamento importado', gasto: emReais(total) }),
-    gasto_por_categoria: Object.fromEntries(Object.entries(porCategoria).map(([c, v]) => [c, emReais(v)])),
-    gasto_medio_por_dia: r2(emReais(total) / diaDoMes),
-    lancamentos: { colunas: ['data', 'categoria', 'valor', 'fixo'], linhas },
-    maiores: [...doMes].sort((x, y) => y.amount_cents - x.amount_cents).slice(0, LIMITES_CONVERSA.maiores).map((x) => ({ data: x.day, categoria: categoria(x.category), valor: emReais(x.amount_cents) })),
-    cortados: doMes.length - listados.length,
-    cortados_total: emReais(doMes.slice(LIMITES_CONVERSA.lancamentos).reduce((s, x) => s + x.amount_cents, 0)),
+      // a descrição do gasto sai do aparelho só neste assunto, limpa como os outros textos livres (RN324)
+      // a do gasto fixo é o nome do item do orçamento, que não sai: vai null
+      lancamentos: {
+        colunas: ['ref', 'data', 'dia', 'categoria', 'valor', 'descricao', 'origem'],
+        linhas: [...atuais, ...passados].map((x) => [
+          refDe.get(x.id) ?? null, x.day, nomeDiaCurto(x.day), categoria(x.category), emReais(x.amount_cents),
+          ehFixo(x) || x.note === null ? null : textoSeguro(x.note, LIMITES_CONVERSA.descricao) || null, origem(x),
+        ]),
+      },
+      // do mês anterior vão só as linhas, sem total nem orçamento (RN324)
+      mes_anterior: { mes: mesAnterior, cortados: doAnterior.length - passados.length },
+      maiores: [...doMes].sort((x, y) => y.amount_cents - x.amount_cents).slice(0, LIMITES_CONVERSA.maiores)
+        .map((x) => ({ ref: refDe.get(x.id) ?? null, data: x.day, categoria: categoria(x.category), valor: emReais(x.amount_cents) })),
+      propostas_da_conversa: propostas.slice(-LIMITES_CONVERSA.propostasNoContexto),
+      cortados: doMes.length - atuais.length,
+      cortados_total: r2(emReais(cortadosTotal)),
+    }
   }
-  return cortarAteCaber(dados, [linhas], LIMITES_CONVERSA.contexto.bolso, (l) => {
-    dados.cortados_total = r2(dados.cortados_total + ((l as unknown[])[2] as number))
-  })
+  // corte por tamanho: saem primeiro as linhas mais antigas do mês anterior, depois as do mês corrente; a cada corte a numeração é refeita
+  for (;;) {
+    const dados = montar()
+    if (JSON.stringify(dados).length <= LIMITES_CONVERSA.contexto.bolso || (!atuais.length && !passados.length)) return { dados, mapa }
+    if (passados.length) passados.pop()
+    else cortadosTotal += (atuais.pop() as Expense).amount_cents
+  }
 }
 
-const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: dadosHoje, semana: dadosSemana, agenda: dadosAgenda, bolso: dadosBolso }
+const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: dadosHoje, semana: dadosSemana, agenda: dadosAgenda, bolso: (e) => montarBolso(e).dados }
 
 /** Contexto de um assunto: a linha `agora` e só o bloco daquele assunto (RN274). Nunca leva o bloco de outro. */
 export function contextoDe(assunto: Assunto, e: EntradaConversa) {
+  return envelope(assunto, e, MONTADORES[assunto](e))
+}
+
+function envelope(assunto: Assunto, e: EntradaConversa, dados: object) {
   const local = localDe(e.agora)
   return {
     v: 1, assunto, agora: `${local.dia} ${local.hora}`, dia_semana: nomeDia(local.dia).toLowerCase(),
     // de madrugada, antes da virada, o dia do app ainda é o anterior
     ...(e.hoje === local.dia ? {} : { dia_do_app: e.hoje }),
-    dados: MONTADORES[assunto](e),
+    dados,
   }
 }
 
+// nenhum dado fecha o bloco: `<` e `>` já saíram dos textos livres, e o que sobrar vai escapado
+const emTexto = (contexto: object) => JSON.stringify(contexto).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+
 /** O texto exato que vai no bloco de dados do pedido. "Ver o que vai" mostra este mesmo texto (RN272). */
 export function textoDoContexto(assunto: Assunto, e: EntradaConversa): string {
-  // nenhum dado fecha o bloco: `<` e `>` já saíram dos textos livres, e o que sobrar vai escapado
-  return JSON.stringify(contextoDe(assunto, e)).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+  return emTexto(contextoDe(assunto, e))
+}
+
+/**
+ * Contexto do Bolso para um envio com ajustes: o mesmo texto de `textoDoContexto('bolso', e)`, mais o que aconteceu com as propostas
+ * da conversa, e o mapa dos identificadores curtos daquele texto. "Ver o que vai" mostra este texto.
+ */
+export function contextoDoBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefs } {
+  const { dados, mapa } = montarBolso(e, propostas)
+  return { texto: emTexto(envelope('bolso', e, dados)), mapa }
 }
 
 // ---------- pedido ----------

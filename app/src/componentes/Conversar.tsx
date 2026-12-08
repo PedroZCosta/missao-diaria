@@ -1,11 +1,17 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import { aceitarPerguntar, lerChaveIa, marcarChaveIa } from '../dados/banco'
+import {
+  aceitarPerguntar, aceitarPerguntarBolso, apagarGasto, criarMeta, desfazerGasto, desfazerMeta, editarGasto, editarMeta, encerrarMeta, lancarGasto, lerChaveIa, marcarChaveIa,
+} from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { pesosPorDia } from '../dados/derivados'
-import { perguntar, type RespostaConversa } from '../dados/ia'
+import { perguntar, perguntarNoBolso, type RespostaConversa } from '../dados/ia'
 import {
-  ASSUNTOS, LIMITES_CONVERSA, MENSAGEM_ERRO_CONVERSA, NOME_ASSUNTO, SUGESTOES_CONVERSA, textoDoContexto, trocasDoAssunto, type Assunto, type EntradaConversa, type Troca,
+  ASSUNTOS, contextoDoBolso, LIMITES_CONVERSA, MENSAGEM_ERRO_CONVERSA, NOME_ASSUNTO, SUGESTOES_CONVERSA, textoDoContexto, trocasDoAssunto,
+  type Assunto, type EntradaConversa, type PropostaDaConversa, type Troca,
 } from '../dominio/conversar'
+import {
+  cartaoDe, conferirProposta, itemDaConversa, lerAjustes, SUGESTAO_DE_AJUSTE, TEXTO_AJUSTE, textoDaVencida, textoDoDesfazerRecusado, type MotivoVencida, type Proposta,
+} from '../dominio/conversar-ajustes'
 import { diaLogico } from '../dominio/datas'
 import { Dialogo } from './Dialogo'
 import { assinarRede } from './Falar'
@@ -26,7 +32,7 @@ function entradaDe({ dados }: Ctx): EntradaConversa {
   }
 }
 
-/** Texto do aviso "O que vai para a IA" (RN271), o mesmo antes da primeira pergunta e em "O que sai do aparelho" de Ajustes (RN287). */
+/** Texto do aviso "O que vai para a IA" (RN271, RN325), o mesmo antes da primeira pergunta e em "O que sai do aparelho" de Ajustes (RN287). */
 export function AvisoPerguntar() {
   return (
     <>
@@ -35,26 +41,97 @@ export function AvisoPerguntar() {
         <li>Hoje: os check-ins de hoje e de ontem, as médias de 7 dias (sono, energia, água e peso), as metas do dia, a sequência e a agenda de hoje (título, horário e área);</li>
         <li>Semana: os check-ins dos últimos 14 dias (sono, energia, treino, dieta, água, peso e metas do dia);</li>
         <li>Agenda: seus eventos dos próximos 30 dias (título, dia, horário e área);</li>
-        <li>Bolso: o mês atual (renda, orçamento por categoria, gastos por data e categoria, e metas de poupança).</li>
+        <li>Bolso: o mês atual (renda, orçamento por categoria e metas de poupança) e os gastos deste mês e do mês passado, com a descrição que você escreveu em cada um.</li>
       </ul>
-      <p>Não envia: seu nome, as notas dos eventos e dos gastos, os nomes dos itens do orçamento, o XP, os outros meses do Bolso, o backup, a conta de sincronização nem a chave. O que você escrever na pergunta vai como está. Os títulos dos eventos e das metas e os nomes das áreas e das metas de poupança vão como foram escritos.</p>
+      <p>Não envia: seu nome, as notas dos eventos, os nomes dos itens do orçamento, o XP, os meses mais antigos do Bolso, o backup, a conta de sincronização nem a chave. O que você escrever na pergunta vai como está. Os títulos dos eventos e das metas, os nomes das áreas e das metas de poupança e a descrição dos gastos vão como foram escritos.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a pergunta, o resumo e a resposta para melhorar os produtos dele,</b> e revisores humanos podem ler esse conteúdo. Se isso incomoda, ative o faturamento no projeto da chave ou não use o Perguntar.</p>
-      <p style={{ marginTop: 8 }}>A IA só responde: ela não muda nada no app. A conversa não é guardada e some ao fechar. O uso conta no limite ou na cobrança da sua conta da IA.</p>
+      <p style={{ marginTop: 8 }}>No Bolso, a IA pode propor ajustes em gastos e metas. Ela não grava nada: você vê o antes e o depois e só o seu toque em "Confirmar" grava. Nos outros assuntos, ela só responde.</p>
+      <p style={{ marginTop: 8 }}>A conversa não é guardada e some ao fechar. O uso conta no limite ou na cobrança da sua conta da IA.</p>
     </>
   )
 }
 
-interface Item { tipo: 'voce' | 'ia' | 'assunto'; texto: string; cortada?: boolean }
+interface Item { tipo: 'voce' | 'ia' | 'assunto'; texto: string; cortada?: boolean; aviso?: string | null; cartoes?: number[] }
+
+/**
+ * Cartão de uma proposta da IA (RN313 a RN316). Vive só na memória da folha, como as mensagens: nada dele vai para o banco, e fechar a
+ * folha descarta os pendentes sem gravar. `desfazer` guarda o que a função da tela devolveu ao confirmar.
+ */
+interface CartaoDaConversa {
+  id: number
+  proposta: Proposta
+  estado: 'pendente' | 'salvando' | 'feito' | 'desfeito' | 'descartada' | 'vencida'
+  nota: string
+  desfazer: (() => Promise<boolean>) | null
+  /** Quando o cartão entrou na conversa, em ms. */
+  nasceu: number
+}
+
+/**
+ * O cartão aparece quando a resposta chega, na hora em que o "Cancelar" some: um toque que já vinha para outro botão pode cair no
+ * "Confirmar". Nesse intervalo o toque é ignorado, sem mudar o visual.
+ */
+const ESPERA_DO_CONFIRMAR_MS = 700
+
+const SITUACAO: Record<CartaoDaConversa['estado'], PropostaDaConversa['situacao']> = {
+  pendente: 'pendente', salvando: 'pendente', feito: 'confirmada', desfeito: 'descartada', descartada: 'descartada', vencida: 'expirada',
+}
+
+/** O cartão é montado pelo app: o "antes" vem do registro local e o "depois" dos campos validados, nunca do texto da IA (RN313). */
+function CartaoProposta({ ctx, c, aoConfirmar, aoDescartar, aoDesfazer }: {
+  ctx: Ctx; c: CartaoDaConversa; aoConfirmar: () => void; aoDescartar: () => void; aoDesfazer: () => void
+}) {
+  const v = cartaoDe(c.proposta, { expenses: ctx.dados.expenses, savings_deposits: ctx.dados.savings_deposits, hoje: ctx.hoje })
+  const aberto = c.estado === 'pendente' || c.estado === 'salvando'
+  const invalida = c.proposta.invalida
+  return (
+    <div className={`pergcard${c.proposta.acao === 'apagar_gasto' ? ' apaga' : ''}${aberto ? '' : ' fechado'}`} role="group" aria-label={v.nome}>
+      <h5>{v.titulo}</h5>
+      <p className="pergalvo">{v.alvo}</p>
+      {v.mudancas.length > 0 && (
+        <ul>
+          {v.mudancas.map((m) => (
+            <li key={m.campo}>
+              <b>{m.campo}:</b> <span aria-hidden="true">{m.antes} → {m.depois}</span><span className="sr">de {m.antes} para {m.depois}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {v.notas.map((n) => <p key={n} className="pergnota">{n}</p>)}
+      {aberto && !invalida && v.repetido && <p className="pergnota alerta"><Icone nome="alert" />{TEXTO_AJUSTE.repetido}</p>}
+      {aberto && invalida && <p className="err">{invalida.texto}</p>}
+      {c.nota && <p className={c.estado === 'vencida' ? 'pergnota' : 'err'} role="alert">{c.nota}</p>}
+      {aberto ? (
+        <div className="pergcardacoes">
+          {/* sem foco automático e fora do formulário: só o toque neste botão grava (RN314) */}
+          {!invalida && <button type="button" className="fbtn" disabled={c.estado === 'salvando'} onClick={aoConfirmar}>Confirmar</button>}
+          <button type="button" className="ghost" disabled={c.estado === 'salvando'} onClick={aoDescartar}>Descartar</button>
+        </div>
+      ) : (
+        <div className="pergcardacoes">
+          <b className="pergestado">{c.estado === 'feito' ? 'Feito.' : c.estado === 'desfeito' ? 'Desfeito.' : c.estado === 'descartada' ? 'Descartada' : 'Vencida'}</b>
+          {c.estado === 'feito' && c.desfazer && <button type="button" className="ghost" onClick={aoDesfazer}>Desfazer</button>}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** Conteúdo da folha. Só existe com a folha aberta: fechar desmonta, e a conversa some com o estado (RN285). */
 function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFechar: () => void }) {
   const id = useId()
-  const { estado, perguntarAceito } = ctx.dados.falar
+  const { estado, perguntarAceito, perguntarBolsoAceito } = ctx.dados.falar
   const semChave = estado === 'sem_chave' || estado === 'recusada'
   const aceito = perguntarAceito !== null
   const online = useSyncExternalStore(assinarRede, () => navigator.onLine)
   const [assunto, setAssunto] = useState<Assunto>(inicial)
   const [itens, setItens] = useState<Item[]>([])
+  const [cartoes, setCartoes] = useState<CartaoDaConversa[]>([])
+  const proximoCartao = useRef(1)
+  // cartões com gravação em curso ou já gravados: o toque duplo em "Confirmar" grava uma vez só (RN314)
+  const travados = useRef(new Set<number>())
+  // cartões com "Desfazer" em curso: o toque duplo desfaz uma vez só
+  const desfazendo = useRef(new Set<number>())
   const [trocas, setTrocas] = useState<Troca[]>([])
   const [texto, setTexto] = useState('')
   const [pendente, setPendente] = useState<string | null>(null)
@@ -81,12 +158,18 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
   // a conversa desce para a mensagem nova
   useEffect(() => {
     log.current?.scrollTo(0, log.current.scrollHeight)
-  }, [itens, pendente, demorando, vendo])
+  }, [itens, pendente, demorando, vendo, cartoes.length])
   // no computador o cursor vai para o campo, ao abrir e depois de cada resposta; no celular não, para o teclado não esconder as sugestões (RN288)
   useEffect(() => {
     if (aceito && ehLargo()) campo.current?.focus()
   }, [aceito, vendo, itens])
 
+  // quem aceitou o aviso antigo precisa do aceite novo antes do primeiro envio no Bolso; os outros assuntos seguem (RN325)
+  const faltaAceiteBolso = assunto === 'bolso' && perguntarBolsoAceito === null
+  /** O que aconteceu com as propostas da conversa, contado à IA no envio seguinte; cartão inválido não conta. */
+  const situacoes = () => cartoes.filter((c) => !c.proposta.invalida).map((c) => itemDaConversa(c.proposta, SITUACAO[c.estado]))
+  /** O texto exato do bloco de dados do assunto: é o que "Ver o que vai" mostra e o que o envio leva. */
+  const oQueVai = (a: Assunto) => (a === 'bolso' ? contextoDoBolso(entradaDe(ctx), situacoes()).texto : textoDoContexto(a, entradaDe(ctx)))
   const tamanho = texto.trim().length
   const longa = tamanho > LIMITES_CONVERSA.pergunta
   const cheia = trocas.length >= LIMITES_CONVERSA.perguntas
@@ -97,7 +180,7 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
 
   async function enviar(bruto: string) {
     const pergunta = bruto.trim()
-    if (!livre || emCurso.current || !pergunta || pergunta.length > LIMITES_CONVERSA.pergunta) return // uma chamada por vez (RN282)
+    if (!livre || faltaAceiteBolso || emCurso.current || !pergunta || pergunta.length > LIMITES_CONVERSA.pergunta) return // uma chamada por vez (RN282)
     const controle = new AbortController()
     emCurso.current = controle
     setPendente(pergunta)
@@ -106,10 +189,27 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
     setDemorando(false)
     const relogio = window.setTimeout(() => setDemorando(true), LIMITES_CONVERSA.demoraMs)
     let r: RespostaConversa
+    let propostas: Proposta[] = []
+    let aviso: string | null = null
     try {
       const chave = await lerChaveIa(ctx.db)
       // só as trocas do assunto marcado acompanham a pergunta: depois de trocar de assunto, as anteriores ficam na tela e não são reenviadas
-      r = chave ? await perguntar(textoDoContexto(assunto, entradaDe(ctx)), pergunta, trocasDoAssunto(trocas, assunto), chave, { sinal: controle.signal }) : { ok: false, erro: 'chave_recusada' }
+      const historico = trocasDoAssunto(trocas, assunto)
+      if (!chave) r = { ok: false, erro: 'chave_recusada' }
+      else if (assunto !== 'bolso') r = await perguntar(textoDoContexto(assunto, entradaDe(ctx)), pergunta, historico, chave, { sinal: controle.signal })
+      else {
+        // só no Bolso a resposta pode trazer propostas (RN309). O mapa dos identificadores curtos vale só para esta resposta (RN317)
+        const entrada = entradaDe(ctx)
+        const { texto: contexto, mapa } = contextoDoBolso(entrada, situacoes())
+        const bruto = await perguntarNoBolso(contexto, pergunta, historico, chave, { sinal: controle.signal })
+        if (!bruto.ok) r = bruto
+        else {
+          const lido = lerAjustes(bruto.dados, mapa, entrada.bolso)
+          r = lido.texto ? { ok: true, texto: lido.texto, cortada: lido.cortada } : { ok: false, erro: 'indisponivel' }
+          propostas = lido.propostas
+          aviso = lido.aviso
+        }
+      }
     } catch {
       r = { ok: false, erro: 'indisponivel' }
     }
@@ -128,8 +228,72 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
       }
       return
     }
-    setItens((l) => [...l, { tipo: 'voce', texto: pergunta }, { tipo: 'ia', texto: r.texto, cortada: r.cortada }])
+    // cada proposta conferida vira um cartão embaixo do texto; nada é gravado aqui (RN311)
+    const nasceu = new Date().getTime()
+    const novos = propostas.map((proposta): CartaoDaConversa => ({ id: proximoCartao.current++, proposta, estado: 'pendente', nota: '', desfazer: null, nasceu }))
+    if (novos.length) setCartoes((l) => [...l, ...novos])
+    setItens((l) => [...l, { tipo: 'voce', texto: pergunta }, { tipo: 'ia', texto: r.texto, cortada: r.cortada, aviso, cartoes: novos.map((c) => c.id) }])
     setTrocas((l) => [...l, { pergunta, resposta: r.texto, assunto }])
+  }
+
+  const mudarCartao = (id: number, mudanca: Partial<CartaoDaConversa>) => setCartoes((l) => l.map((c) => (c.id === id ? { ...c, ...mudanca } : c)))
+
+  /**
+   * "Confirmar" (RN312, RN314, RN322): grava esta proposta, e só ela, pelas mesmas funções da tela, que releem o alvo e validam de novo
+   * dentro da transação, com o `hoje` do toque. O que não passa vira "Vencida", sem gravar; nunca existe "aplicar mesmo assim".
+   */
+  async function confirmar(c: CartaoDaConversa) {
+    const p = c.proposta
+    if (c.estado !== 'pendente' || p.invalida || travados.current.has(c.id)) return
+    if (new Date().getTime() - c.nasceu <ESPERA_DO_CONFIRMAR_MS) return // toque que vinha para outro botão: não grava
+    travados.current.add(c.id)
+    mudarCartao(c.id, { estado: 'salvando', nota: '' })
+    let vencida: MotivoVencida | null
+    let desfazer: CartaoDaConversa['desfazer'] = null
+    try {
+      const hoje = diaLogico(new Date())
+      const conferida = conferirProposta(p, { expenses: ctx.dados.expenses, bolso: ctx.dados.config.bolso, hoje })
+      vencida = conferida.ok ? null : conferida.motivo
+      if (vencida === null && (p.acao === 'lancar_gasto' || p.acao === 'editar_gasto' || p.acao === 'apagar_gasto')) {
+        const r = p.acao === 'lancar_gasto' ? await lancarGasto(ctx.db, p.campos, hoje)
+          : p.acao === 'editar_gasto' ? await editarGasto(ctx.db, p.antes, p.campos, hoje) : await apagarGasto(ctx.db, p.antes, hoje)
+        if (r.estado === 'ok') desfazer = () => desfazerGasto(ctx.db, r.antes, r.depois)
+        else vencida = r.estado === 'sumiu' ? 'sumiu' : r.estado === 'fora' ? 'dia_fora_da_janela' : 'mudou'
+      } else if (vencida === null && (p.acao === 'criar_meta' || p.acao === 'editar_meta' || p.acao === 'encerrar_meta')) {
+        const r = p.acao === 'criar_meta' ? await criarMeta(ctx.db, p.campos)
+          : p.acao === 'editar_meta' ? await editarMeta(ctx.db, p.antes, p.campos) : await encerrarMeta(ctx.db, p.antes)
+        if (r.estado === 'ok') desfazer = () => desfazerMeta(ctx.db, r.desfazer)
+        else vencida = r.estado === 'sumiu' || r.estado === 'sem_orcamento' ? 'sumiu' : r.estado === 'limite' ? 'limite_metas' : r.estado === 'invalido' ? 'nome_repetido' : 'mudou'
+      }
+    } catch {
+      // falhou ao gravar: nada mudou, o cartão continua pendente e pode ser tentado de novo
+      travados.current.delete(c.id)
+      mudarCartao(c.id, { estado: 'pendente', nota: TEXTO_AJUSTE.falhaAoSalvar })
+      return
+    }
+    // o banco já respondeu: o cartão fecha aqui e segue travado. Reler a tela é à parte, e a falha dela não reabre o "Confirmar"
+    mudarCartao(c.id, vencida === null ? { estado: 'feito', nota: '', desfazer } : { estado: 'vencida', nota: textoDaVencida(p, vencida) })
+    await ctx.recarregar().catch(() => undefined)
+  }
+
+  /** "Desfazer" (RN316): o mesmo desfazer da tela, disponível enquanto a folha estiver aberta. Não sobrescreve o que mudou depois. */
+  async function desfazer(c: CartaoDaConversa) {
+    const acao = c.desfazer
+    if (c.estado !== 'feito' || !acao || desfazendo.current.has(c.id)) return
+    desfazendo.current.add(c.id)
+    mudarCartao(c.id, { desfazer: null, nota: '' })
+    let ok: boolean
+    try {
+      ok = await acao()
+    } catch {
+      // falhou ao desfazer: nada mudou, o botão volta e pode ser tentado de novo
+      desfazendo.current.delete(c.id)
+      mudarCartao(c.id, { desfazer: acao, nota: 'Não consegui desfazer. Tente de novo.' })
+      return
+    }
+    // desfeito ou recusado, o botão não volta: a trava fica. A falha ao reler a tela não devolve o "Desfazer"
+    mudarCartao(c.id, ok ? { estado: 'desfeito' } : { nota: textoDoDesfazerRecusado(c.proposta) })
+    await ctx.recarregar().catch(() => undefined)
   }
 
   function cancelar() {
@@ -147,21 +311,23 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
     // o histórico reenviado zera aqui: `trocasDoAssunto` só deixa ir o que foi perguntado no assunto marcado, e `trocas` segue contando o teto
     // com a conversa em andamento, a troca deixa uma linha; duas trocas seguidas ficam com a última
     if (itens.length) setItens([...(ultimo.tipo === 'assunto' ? itens.slice(0, -1) : itens), { tipo: 'assunto', texto: `Assunto: ${NOME_ASSUNTO[a]}` }])
-    if (vendo !== null) setVendo(textoDoContexto(a, entradaDe(ctx)))
+    // sem o aceite novo, o resumo do Bolso nem é montado para mostrar
+    if (vendo !== null) setVendo(a === 'bolso' && perguntarBolsoAceito === null ? null : oQueVai(a))
   }
 
   function recomecar() {
     setItens([])
+    setCartoes([])
     setTrocas([])
     setTexto('')
     setErro(null)
   }
 
-  async function aceitar() {
+  async function aceitar(soDoBolso = false) {
     if (aceitando) return
     setAceitando(true)
     try {
-      await aceitarPerguntar(ctx.db)
+      await (soDoBolso ? aceitarPerguntarBolso : aceitarPerguntar)(ctx.db)
       await ctx.recarregar()
     } catch {
       ctx.avisar('Não consegui guardar o aceite. Tente de novo.', 'erro')
@@ -170,16 +336,21 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
     }
   }
 
-  const conversa = itens.map((m, i) => (m.tipo === 'assunto'
-    ? <p key={i} className="pergdiv">{m.texto}</p>
-    : (
+  const conversa = itens.flatMap((m, i) => (m.tipo === 'assunto'
+    ? [<p key={i} className="pergdiv">{m.texto}</p>]
+    : [
       <div key={i} className={`pergmsg ${m.tipo}`}>
         <b>{m.tipo === 'voce' ? 'Você' : 'IA'}</b>
         {/* texto puro: nada da resposta é interpretado como HTML, marcação ou link (RN283) */}
         <p>{m.texto}</p>
         {m.cortada && <small>A resposta foi cortada.</small>}
-      </div>
-    )))
+        {m.aviso && <small>{m.aviso}</small>}
+      </div>,
+      ...cartoes.filter((c) => m.cartoes?.includes(c.id)).map((c) => (
+        <CartaoProposta key={`c${c.id}`} ctx={ctx} c={c} aoConfirmar={() => void confirmar(c)} aoDescartar={() => mudarCartao(c.id, { estado: 'descartada', nota: '' })}
+          aoDesfazer={() => void desfazer(c)} />
+      )),
+    ]))
 
   return (
     <div className="perg">
@@ -209,6 +380,20 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
             <button type="button" className="btn2" onClick={aoFechar}>Agora não</button>
           </div>
         </>
+      ) : faltaAceiteBolso ? (
+        <>
+          {itens.length > 0 && <div className="perglog" ref={log} role="log" aria-label="Conversa">{conversa}</div>}
+          <div className="pergaviso">
+            <h4>O que mudou no Perguntar</h4>
+            <p>No assunto Bolso, a IA agora pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app passa a enviar também a descrição de cada gasto e os gastos do mês passado.</p>
+            <p style={{ marginTop: 8 }}>Ela não grava nada sozinha: só o seu toque em "Confirmar" grava, e dá para desfazer.</p>
+          </div>
+          <div className="acoes">
+            <button type="button" className="cta" disabled={aceitando} onClick={() => void aceitar(true)}>Entendi</button>
+            {/* sem o aceite, o Bolso fica sem campo e nenhuma chamada sai nele; os outros assuntos seguem funcionando */}
+            <button type="button" className="btn2" onClick={() => trocar('hoje')}>Agora não</button>
+          </div>
+        </>
       ) : vendo !== null ? (
         <div className="pergver">
           <h4>O que vai agora: {NOME_ASSUNTO[assunto]}</h4>
@@ -220,7 +405,9 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
         <>
           <div className="perglog" ref={log} role="log" aria-live="polite" aria-label="Conversa">
             {itens.length === 0 && !pensando && (
-              <div className="pergvazio"><span><Icone nome="chat" /></span><b>Pergunte sobre {NOME_ASSUNTO[assunto]}.</b>A IA lê um resumo dos seus registros e responde. Ela não altera nada.</div>
+              <div className="pergvazio"><span><Icone nome="chat" /></span><b>Pergunte sobre {NOME_ASSUNTO[assunto]}.</b>{assunto === 'bolso'
+                ? 'A IA lê um resumo dos seus registros, responde e pode propor ajustes em gastos e metas. Nada muda sem o seu toque em Confirmar.'
+                : 'A IA lê um resumo dos seus registros e responde. Ela não altera nada.'}</div>
             )}
             {conversa}
             {pendente !== null && <div className="pergmsg voce"><b>Você</b><p>{pendente}</p></div>}
@@ -229,6 +416,10 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
                 {SUGESTOES_CONVERSA[assunto].map((s) => (
                   <button key={s} type="button" disabled={!livre} onClick={() => void enviar(s)}><Icone nome="chat" />{s}</button>
                 ))}
+                {/* exemplo de ajuste: só preenche o campo, não envia */}
+                {assunto === 'bolso' && (
+                  <button type="button" disabled={!livre} onClick={() => { setTexto(SUGESTAO_DE_AJUSTE); campo.current?.focus() }}><Icone nome="chat" />{SUGESTAO_DE_AJUSTE}</button>
+                )}
               </div>
             )}
           </div>
@@ -274,8 +465,9 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
           <div className="pergpe">
             <p className="fnota">
               <span className="sp">Um resumo dos seus dados deste assunto vai para a IA do Google.</span>
-              <button type="button" className="ghost" onClick={() => setVendo(textoDoContexto(assunto, entradaDe(ctx)))}>Ver o que vai</button>
+              <button type="button" className="ghost" onClick={() => setVendo(oQueVai(assunto))}>Ver o que vai</button>
             </p>
+            {assunto === 'bolso' && <p className="fnota">A IA propõe; só o seu toque em Confirmar grava.</p>}
             <p className="fnota">Os totais vêm do app. Outras contas são da IA: confira. A conversa some ao fechar.</p>
           </div>
         </>
@@ -285,8 +477,9 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
 }
 
 /**
- * Folha "Perguntar" (RN266 a RN288): conversa com a IA sobre os próprios registros. Só leitura: daqui nada grava nas tabelas, e a única
- * gravação é a data do aceite do aviso. `assunto` nulo é a folha fechada.
+ * Folha "Perguntar" (RN266 a RN288, RN309 a RN328): conversa com a IA sobre os próprios registros. Em Hoje, Semana e Agenda é só leitura.
+ * No Bolso a IA pode propor ajustes, e as únicas gravações da folha são os aceites dos avisos e o "Confirmar" e o "Desfazer" de um
+ * cartão, pelas funções da tela. `assunto` nulo é a folha fechada.
  */
 export function Conversar({ ctx, assunto, aoFechar }: { ctx: Ctx; assunto: Assunto | null; aoFechar: () => void }) {
   return (

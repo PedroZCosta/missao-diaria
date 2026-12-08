@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  abrirBanco, aceitarPerguntar, apagarChaveIa, carregarTudo, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, registrarGastos, removerGastoAvulso,
+  abrirBanco, aceitarPerguntar, aceitarPerguntarBolso, apagarChaveIa, carregarTudo, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, registrarGastos, removerGastoAvulso,
   salvarChaveIa, salvarManha, salvarNoite, tabelasDe, VERSAO_BANCO, type Banco,
 } from './banco'
 import { montarBackup, validarBackup } from '../dominio/backup'
@@ -23,7 +23,7 @@ const semCarimbo = (t: object) => JSON.parse(JSON.stringify(t, (k, v) => (k === 
 
 describe('chave do Falar (RN64 a RN68, RN72)', () => {
   it('sem chave, o Falar está desligado', async () => {
-    expect((await carregarTudo(db)).falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: null, perguntarAceito: null })
+    expect((await carregarTudo(db)).falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: null, perguntarAceito: null, perguntarBolsoAceito: null })
     expect(await lerChaveIa(db)).toBeNull()
   })
   it('guardar deixa a chave como não testada e registra o aceite do aviso uma vez só (CA104, CA105)', async () => {
@@ -68,7 +68,7 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
     const antes = await carregarTudo(db)
     await apagarChaveIa(db)
     const depois = await carregarTudo(db)
-    expect(depois.falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: antes.falar.avisoAceito, perguntarAceito: null })
+    expect(depois.falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: antes.falar.avisoAceito, perguntarAceito: null, perguntarBolsoAceito: null })
     expect(await lerChaveIa(db)).toBeNull()
     expect(tabelasDe(depois)).toEqual(tabelasDe(antes))
   })
@@ -86,6 +86,30 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
     await apagarChaveIa(db)
     await salvarChaveIa(db, CHAVE)
     expect((await carregarTudo(db)).falar.perguntarAceito).toBeNull()
+  })
+  it('aceite novo do Bolso: quem tinha o aceite antigo fica sem ele até o "Entendi"; o aviso completo novo vale pelos dois (CA346, RN325)', async () => {
+    await salvarChaveIa(db, CHAVE)
+    // aparelho que aceitou o aviso antigo: só o registro antigo existe
+    await db.put('meta', { key: 'ia_perguntar_aceito', value: '2026-12-01T12:00:00.000Z' })
+    let f = (await carregarTudo(db)).falar
+    expect([f.perguntarAceito, f.perguntarBolsoAceito]).toEqual(['2026-12-01T12:00:00.000Z', null])
+    await aceitarPerguntarBolso(db)
+    const d = await carregarTudo(db)
+    expect(d.falar.perguntarAceito).toBe('2026-12-01T12:00:00.000Z')
+    expect(Number.isNaN(Date.parse(d.falar.perguntarBolsoAceito ?? ''))).toBe(false)
+    // fora do backup e da fila de sincronização
+    expect(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))).not.toMatch(/perguntar|aceito/i)
+    expect(await db.count('sync_pendentes')).toBe(0)
+    // chave removida e outra colada: os dois aceites somem e o aviso completo novo volta
+    await apagarChaveIa(db)
+    await salvarChaveIa(db, CHAVE)
+    f = (await carregarTudo(db)).falar
+    expect([f.perguntarAceito, f.perguntarBolsoAceito]).toEqual([null, null])
+    // aparelho que nunca aceitou: o aviso completo novo já cobre o Bolso
+    await aceitarPerguntar(db)
+    f = (await carregarTudo(db)).falar
+    expect(f.perguntarAceito).not.toBeNull()
+    expect(f.perguntarBolsoAceito).not.toBeNull()
   })
   it('TRAVA: a chave não aparece em lugar nenhum do backup exportado (CA99, RN68)', async () => {
     await salvarManha(db, { day: DIA, pesoKg: 80, sleepHours: 8, energy: 4, goals: [] })

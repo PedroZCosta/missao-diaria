@@ -413,6 +413,22 @@ dialog:has(.perg) h3{flex:none;padding-right:84px}
 .pergmsg.ia{align-self:flex-start;background:var(--s2);border:1px solid var(--line);border-bottom-left-radius:6px}
 .pergmsg.ia b{color:var(--ac)}
 .pergdiv{align-self:center;font-size:12px;font-weight:650;color:var(--mu);padding:3px 12px;border-radius:var(--r-pill);background:var(--s2);border:1px solid var(--line)}
+.pergcard{align-self:stretch;display:grid;gap:6px;padding:12px 14px;border-radius:var(--r-md);background:var(--bg);border:1.5px solid color-mix(in srgb,var(--ac) 45%,var(--line));font-size:15px;line-height:1.4;overflow-wrap:anywhere;animation:folha var(--dur-ui) var(--ease-saida)}
+.pergcard.apaga{border-color:color-mix(in srgb,var(--er) 55%,var(--line))}
+.pergcard.fechado{border-color:var(--line);background:var(--s2)}
+.pergcard h5{font-size:13px;font-weight:750;text-transform:uppercase;letter-spacing:.5px;color:var(--ac)}
+.pergcard.apaga h5{color:var(--er)}
+.pergcard.fechado h5{color:var(--mu)}
+.pergalvo{font-weight:650}
+.pergcard ul{list-style:none;display:grid;gap:2px}
+.pergcard li b{font-weight:650;color:var(--mu)}
+.pergnota{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mu)}
+.pergnota.alerta{color:var(--alerta)}
+.pergnota .ico{width:16px;height:16px;flex:none}
+.pergcard .err{margin-top:0}
+.pergcardacoes{display:flex;align-items:center;gap:var(--sp2);min-height:44px}
+.pergcardacoes .fbtn{min-width:44px;padding:0 var(--sp4)}
+.pergestado{font-weight:750;margin-right:auto}
 .pergpensa{font-size:14px;line-height:20px;min-height:44px;color:var(--tx)}
 .pergpensa .gira{color:var(--ac)}
 .pergerro{display:flex;align-items:center;gap:var(--sp2);padding:0}
