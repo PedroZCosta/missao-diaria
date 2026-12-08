@@ -11,7 +11,7 @@ import { ErroHttp, SUPABASE } from '../dados/sync-http'
 import { normalizarEmail } from '../dominio/sync'
 import {
   avisoDeRestauracao, DESVIO_ALERTA_MS, DIAS_SEM_SYNC_ALERTA, ICONE_ESTADO, indicadorDe, ladoDaVersao, MENSAGEM_CONTA_APAGADA, mensagemDoLogin,
-  milhar, quando, ROTULOS, rotuloDaVersao, textoDoEstado,
+  milhar, quando, resumoDosRecusados, ROTULOS, rotuloDaVersao, textoDoEstado,
 } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -311,7 +311,7 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
         {s.recusados.length > 0 && (
           <p className="err" role="status">
             {s.recusados.length === 1 ? '1 registro não pôde ser enviado' : `${s.recusados.length} registros não puderam ser enviados`}
-            {`: ${s.recusados.slice(0, 3).map((r) => `${ROTULOS[r.tabela] ?? 'configuração'}${r.dia ? ` de ${r.dia.length === 10 ? dataCurta(r.dia) : r.dia}` : ''}`).join(', ')}. `}
+            {`: ${resumoDosRecusados(s.recusados)}. `}
             Eles continuam neste aparelho e no backup.
           </p>
         )}

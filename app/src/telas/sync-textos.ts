@@ -5,7 +5,7 @@ import { ErroHttp } from '../dados/sync-http'
 import type { Progresso } from '../dados/sync'
 import type { VersaoSubstituida } from '../dados/sync-estado'
 import { CONFIG } from '../dominio/config'
-import { diaCurto } from '../dominio/datas'
+import { dataCompleta, diaCurto } from '../dominio/datas'
 import { reais } from '../dominio/dinheiro'
 import { litros } from '../dominio/agua'
 import { estadoDoIndicador, type Conteudo, type EstadoIndicador, type TipoErroSync } from '../dominio/sync'
@@ -13,6 +13,22 @@ import { estadoDoIndicador, type Conteudo, type EstadoIndicador, type TipoErroSy
 export const ROTULOS: Record<string, string> = {
   checkins: 'check-ins', goals: 'metas do dia', weights: 'pesos', expenses: 'gastos', water_logs: 'registros de água', xp_events: 'eventos de XP', rest_days: 'folgas',
   savings_deposits: 'valores guardados em metas', fixed_removals: 'fixos removidos do mês', events: 'eventos da agenda',
+}
+/**
+ * Registros recusados no envio, cada tabela uma vez só: "eventos da agenda (3), gastos de 05/12/2026".
+ * Com um registro só na tabela vai o dia dele; com vários, a contagem.
+ */
+export function resumoDosRecusados(recusados: { tabela: string; dia: string | null }[]): string {
+  const porTabela = new Map<string, (string | null)[]>()
+  for (const r of recusados) {
+    const rotulo = ROTULOS[r.tabela] ?? 'configuração'
+    porTabela.set(rotulo, [...(porTabela.get(rotulo) ?? []), r.dia])
+  }
+  return [...porTabela].map(([rotulo, dias]) => {
+    if (dias.length > 1) return `${rotulo} (${milhar(dias.length)})`
+    const dia = dias[0]
+    return `${rotulo}${dia ? ` de ${dia.length === 10 ? dataCompleta(dia) : dia}` : ''}`
+  }).join(', ')
 }
 export const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: CONFIG.timezone })
 export const milhar = (n: number) => n.toLocaleString('pt-BR')

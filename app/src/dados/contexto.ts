@@ -27,6 +27,8 @@ export interface Ctx {
   avisar: (texto: string, tipo?: 'ok' | 'erro') => void
   /** Aviso com um botão, por 8 segundos (o "Desfazer" da agenda). Tocar no botão fecha o aviso e roda a ação. */
   avisarComAcao: (texto: string, rotulo: string, aoTocar: () => void) => void
+  /** Fecha o aviso com botão, se houver um na tela: sair da aba Bolso encerra o "Desfazer" (RN294). */
+  dispensarAcao: () => void
   /** `ditar`: abre o check-in "pronto para ditar", com o campo do Falar em foco; vale só para essa abertura (RN259). */
   irPara: (t: Tela, ditar?: boolean) => void
   /** Lê e apaga a marca "pronto para ditar" deixada pelo microfone do Hoje: só a primeira leitura devolve verdadeiro. */

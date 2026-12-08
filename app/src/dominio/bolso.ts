@@ -1,8 +1,9 @@
 // Orçamento do próprio bolso e metas de poupança (spec bolso-e-metas, RN30 a RN55).
 // Regras puras: validação do bloco "bolso" da configuração, fórmulas, mapeamento, fixos e previsões.
-import { CONFIG } from './config'
-import { diaCurto, ehDiaValido, somarDias } from './datas'
-import { lerReais } from './dinheiro'
+import { CATEGORIAS_GASTO, CONFIG } from './config'
+import { diaCurto, ehDiaValido, mudarMes, somarDias } from './datas'
+import { ERRO_VALOR, lerCentavos, lerReais } from './dinheiro'
+import { LIMITES } from './falar-prompts'
 import type { Expense, SavingsDeposit } from './tipos'
 
 export type ChaveOrcamento = 'alimentacao' | 'assinaturas' | 'transporte' | 'moradia' | 'saude' | 'lazer' | 'estudo' | 'outros'
@@ -324,4 +325,113 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
 export function sobraPrevista(r: ResumoBolso): number {
   const gastos = CHAVES.reduce((s, k) => s + Math.max(r.planejadoPorChave[k], r.realPorChave[k]), 0)
   return r.renda - gastos - Math.max(r.aportesPlanejados, r.aportesNoMes)
+}
+
+// ---------- editar gastos na tela (Adendo 1, RN289 a RN296) ----------
+
+/** RN290: do dia 1 do mês anterior ao de hoje até hoje (dia lógico). */
+export function janelaDeGastos(hoje: string): { min: string; max: string } {
+  return { min: `${mudarMes(hoje, -1).slice(0, 7)}-01`, max: hoje }
+}
+
+/** RN290: editável é o gasto variável (não fixo) com o dia dentro da janela. */
+export function gastoEditavel(e: Pick<Expense, 'id' | 'day'>, hoje: string): boolean {
+  const j = janelaDeGastos(hoje)
+  return !ehFixo(e) && e.day >= j.min && e.day <= j.max
+}
+
+/** RN289: gastos do mês, do dia mais recente para o mais antigo e, no mesmo dia, do gravado por último para o primeiro. */
+export function listaDeGastos(expenses: Expense[], mes: string): Expense[] {
+  return expenses.filter((e) => e.day.startsWith(mes)).sort((a, b) => b.day.localeCompare(a.day) || b.updated_at.localeCompare(a.updated_at))
+}
+
+/** O que a folha "Editar gasto" (e a conversa com a IA) informa: textos como digitados. */
+export interface CamposGasto { valor: string; categoria: string; descricao: string; dia: string }
+export type GastoValidado = Pick<Expense, 'amount_cents' | 'category' | 'note' | 'day'>
+export type ErrosGasto = Partial<Record<keyof CamposGasto, string>>
+export type ResultadoGasto = { ok: true; gasto: GastoValidado } | { ok: false; erros: ErrosGasto }
+
+/**
+ * RN291: valor de R$ 0,01 ao máximo, categoria da lista (ou a `categoriaAtual` de um gasto antigo, se não foi trocada),
+ * descrição de uma linha com até 80 caracteres (vazia vira nulo) e dia dentro da janela, nunca futuro.
+ */
+export function validarGasto(c: CamposGasto, hoje: string, categoriaAtual?: string): ResultadoGasto {
+  const erros: ErrosGasto = {}
+  const valor = lerReais(c.valor)
+  if (!valor.ok) erros.valor = valor.erro
+  if (!(CATEGORIAS_GASTO as readonly string[]).includes(c.categoria) && c.categoria !== categoriaAtual) erros.categoria = 'Escolha a categoria.'
+  const descricao = c.descricao.replace(/\s+/g, ' ').trim()
+  const letras = [...descricao].length
+  if (letras > LIMITES.descricao) erros.descricao = `${letras} de ${LIMITES.descricao}. Encurte a descrição.`
+  const j = janelaDeGastos(hoje)
+  if (!ehDiaValido(c.dia) || c.dia < j.min || c.dia > j.max) erros.dia = `Escolha um dia entre ${diaCurto(j.min)} e hoje.`
+  if (!valor.ok || Object.keys(erros).length) return { ok: false, erros }
+  return { ok: true, gasto: { amount_cents: valor.cents, category: c.categoria, note: descricao || null, day: c.dia } }
+}
+
+// ---------- criar e editar metas na tela (Adendo 1, RN298 a RN305) ----------
+
+/** RN299: o alvo e o já guardado aceitam mais que um gasto (entrada de apartamento). */
+export const ALVO_MAX_CENTS = 999_999_999
+export const MAX_METAS = MAX.metas
+export const ERRO_LIMITE_METAS = `Você já tem ${MAX.metas} metas. Apague uma para criar outra.`
+
+/** O que a folha de meta (e a conversa com a IA) informa: textos como digitados. Vazio em "já guardado" e "por mês" vale zero. */
+export interface CamposMeta { nome: string; alvo: string; guardado: string; mensal: string }
+export type MetaValidada = Pick<MetaPoupanca, 'nome' | 'alvo_cents' | 'guardado_inicial_cents' | 'aporte_mensal_cents'>
+export type ErrosMeta = Partial<Record<keyof CamposMeta, string>>
+export type ResultadoMeta = { ok: true; meta: MetaValidada } | { ok: false; erros: ErrosMeta }
+
+/** Nome sem diferenciar maiúsculas nem acentos, para achar repetido ("viagem" e "Viagem"). */
+export const nomeSemAcento = (nome: string) => nome.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+/** RN299: mesmos limites do arquivo (RN31), nome único entre as `outras` metas. `idAtual` é a própria meta, na edição. */
+export function validarMeta(c: CamposMeta, metas: MetaPoupanca[], idAtual?: string): ResultadoMeta {
+  const erros: ErrosMeta = {}
+  const nome = c.nome.replace(/\s+/g, ' ').trim()
+  if (!nomeValido(nome)) erros.nome = `O nome precisa ter de 1 a ${MAX.nome} caracteres.`
+  else if (metas.some((m) => m.id !== idAtual && nomeSemAcento(m.nome) === nomeSemAcento(nome))) erros.nome = 'Já existe uma meta com este nome.'
+  const alvo = lerCentavos(c.alvo)
+  if (alvo === null) erros.alvo = ERRO_VALOR
+  else if (alvo <= 0) erros.alvo = 'O valor alvo precisa ser maior que zero.'
+  else if (alvo > ALVO_MAX_CENTS) erros.alvo = 'O valor alvo máximo é R$ 9.999.999,99.'
+  const guardado = c.guardado.trim() ? lerCentavos(c.guardado) : 0
+  if (guardado === null) erros.guardado = ERRO_VALOR
+  else if (guardado > ALVO_MAX_CENTS) erros.guardado = 'O valor máximo é R$ 9.999.999,99.'
+  const mensal = c.mensal.trim() ? lerCentavos(c.mensal) : 0
+  if (mensal === null) erros.mensal = ERRO_VALOR
+  else if (mensal > CONFIG.expenseMaxCents) erros.mensal = 'O valor máximo é R$ 99.999,99.'
+  if (alvo === null || guardado === null || mensal === null || Object.keys(erros).length) return { ok: false, erros }
+  return { ok: true, meta: { nome, alvo_cents: alvo, guardado_inicial_cents: guardado, aporte_mensal_cents: mensal } }
+}
+
+/**
+ * RN300: id no formato do arquivo (`[a-z0-9-]`, até 40), feito do nome e de um trecho aleatório, para nunca repetir
+ * o de uma meta apagada. `aleatorio` vem de quem grava (o domínio é puro).
+ */
+export function idDeMeta(nome: string, aleatorio: string): string {
+  const base = nomeSemAcento(nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '')
+  const fim = aleatorio.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)
+  return base ? `${base}-${fim}` : `meta-${fim}`
+}
+
+export const mesmaMeta = (a: MetaPoupanca, b: MetaPoupanca) =>
+  a.id === b.id && a.nome === b.nome && a.alvo_cents === b.alvo_cents && a.guardado_inicial_cents === b.guardado_inicial_cents &&
+  a.aporte_mensal_cents === b.aporte_mensal_cents && a.ativa === b.ativa
+
+/** RN302: o que a edição fez com a conclusão. `xp` diz se os 50 XP entraram (concluiu por aporte) ou saíram (tinha concluído por aporte). */
+export type EfeitoMeta = { tipo: 'concluiu' | 'reabriu'; xp: boolean } | null
+export function efeitoNaMeta(antes: MetaPoupanca, depois: MetaPoupanca, aportes: SavingsDeposit[]): EfeitoMeta {
+  const a = estadoMeta(antes, aportes, '2000-01') // o mês só serve à previsão, que aqui não é usada
+  const d = estadoMeta(depois, aportes, '2000-01')
+  if (!a.concluida && d.concluida) return { tipo: 'concluiu', xp: d.aporteQueConcluiu !== null }
+  if (a.concluida && !d.concluida) return { tipo: 'reabriu', xp: a.aporteQueConcluiu !== null }
+  return null
+}
+
+/** Textos do aviso depois de salvar a meta (seção A7 do adendo). */
+export function mensagemDaEdicao(efeito: EfeitoMeta): string {
+  if (efeito?.tipo === 'concluiu') return efeito.xp ? 'Meta concluída! +50 XP' : 'Meta concluída.'
+  if (efeito?.tipo === 'reabriu') return efeito.xp ? 'Meta reaberta. Os 50 XP da conclusão saíram.' : 'Meta reaberta.'
+  return 'Meta atualizada.'
 }

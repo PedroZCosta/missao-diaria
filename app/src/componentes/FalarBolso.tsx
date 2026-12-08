@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
-import { registrarGastos, removerGastoAvulso } from '../dados/banco'
+import { registrarGastos } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
-import { ehFixo } from '../dominio/bolso'
 import { CATEGORIAS_GASTO } from '../dominio/config'
 import { lerReais, reais } from '../dominio/dinheiro'
 import { erroDaLinha, interpretarBolso, type LinhaGasto, type NaoEntrou } from '../dominio/falar'
@@ -10,10 +9,6 @@ import type { Expense } from '../dominio/tipos'
 import { Dialogo } from './Dialogo'
 import { Falar, ListaNaoEntrou } from './Falar'
 import { Icone } from './Icone'
-
-/** Gastos de hoje lançados pelo Bolso: sem check-in e que não são fixos automáticos (RN100). */
-export const gastosDoBolsoHoje = (expenses: Expense[], hoje: string) =>
-  expenses.filter((e) => e.day === hoje && e.checkin_id === null && !ehFixo(e))
 
 /** Retrato dos gastos do mês: muda quando chega, de outro aparelho, um gasto que a folha aberta deveria considerar. */
 const retratoDosGastos = (expenses: Expense[], hoje: string) =>
@@ -29,7 +24,10 @@ interface Folha {
   mexida: boolean
 }
 
-/** Falar no Bolso: a frase só aceita gastos e abre a folha "Conferir gastos"; nada grava antes de "Lançar" (RN99 a RN101). */
+/**
+ * Falar no Bolso: a frase só aceita gastos e abre a folha "Conferir gastos"; nada grava antes de "Lançar" (RN99 a RN101).
+ * O que foi lançado aparece em "Gastos do mês", na tela Bolso, com editar e apagar (RN297).
+ */
 export function FalarBolso({ ctx }: { ctx: Ctx }) {
   const { dados, hoje } = ctx
   const [aberta, setFolha] = useState<Folha | null>(null)
@@ -132,55 +130,6 @@ export function FalarBolso({ ctx }: { ctx: Ctx }) {
           </button>
           <button type="button" className="btn2" onClick={fechar}>Cancelar</button>
         </div>
-      </Dialogo>
-    </>
-  )
-}
-
-/** "Lançados hoje pelo Bolso": lista com "Remover" (com confirmação), que é o desfazer do lançamento (RN102). */
-export function LancadosHoje({ ctx }: { ctx: Ctx }) {
-  const lista = gastosDoBolsoHoje(ctx.dados.expenses, ctx.hoje)
-  const [alvo, setAlvo] = useState<Expense | null>(null)
-  const [salvando, setSalvando] = useState(false)
-
-  async function remover(e: Expense) {
-    if (salvando) return
-    setSalvando(true)
-    try {
-      await removerGastoAvulso(ctx.db, e.id)
-      await ctx.recarregar()
-      setAlvo(null)
-      ctx.avisar(`Gasto de ${reais(e.amount_cents)} removido.`)
-    } catch {
-      ctx.avisar('Não consegui remover. Tente de novo.', 'erro')
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  if (!lista.length && !alvo) return null
-  return (
-    <>
-      <h2>Lançados hoje pelo Bolso</h2>
-      <section className="card" style={{ padding: '4px 16px' }}>
-        {lista.map((e) => (
-          <div key={e.id} className="leg">
-            <span className="nm">{e.note ?? e.category}<br /><small className="mut">{e.category}</small></span>
-            <b className="num">{reais(e.amount_cents)}</b>
-            <button type="button" className="ghost" aria-label={`Remover ${e.note ?? e.category}, ${reais(e.amount_cents)}`} onClick={() => setAlvo(e)}>Remover</button>
-          </div>
-        ))}
-      </section>
-      <Dialogo aberto={alvo !== null} aoFechar={() => setAlvo(null)} titulo="Remover este gasto?">
-        {alvo && (
-          <>
-            <p className="mut">{alvo.note ?? alvo.category}: {reais(alvo.amount_cents)} em {alvo.category}. Ele sai do gasto do mês.</p>
-            <div className="acoes">
-              <button type="button" className="btn2 danger" disabled={salvando} onClick={() => void remover(alvo)}>Remover gasto</button>
-              <button type="button" className="btn2" onClick={() => setAlvo(null)}>Cancelar</button>
-            </div>
-          </>
-        )}
       </Dialogo>
     </>
   )

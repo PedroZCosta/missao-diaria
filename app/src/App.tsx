@@ -69,6 +69,13 @@ export default function App() {
   const avisar = useCallback((texto: string, tipo: 'ok' | 'erro' = 'ok') => mostrar({ texto, tipo }), [mostrar])
   const avisarComAcao = useCallback((texto: string, rotulo: string, aoTocar: () => void) =>
     mostrar({ texto, tipo: 'ok', acao: { rotulo, aoTocar: () => { setAviso(null); aoTocar() } } }), [mostrar])
+  const dispensarAcao = useCallback(() => setAviso((a) => (a?.acao ? null : a)), [])
+  // o aviso com botão não some enquanto o foco está nele (teclado ou leitor de tela, RN308); ao sair, o tempo recomeça
+  const segurarAviso = useCallback(() => clearTimeout(timer.current), [])
+  const soltarAviso = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setAviso(null), 4200)
+  }, [])
 
   useEffect(() => {
     abrirBanco().then(async (b) => {
@@ -224,7 +231,7 @@ export default function App() {
   }
 
   const ctx: Ctx = {
-    db, dados, hoje, agora, persistente, recarregar, avisar, avisarComAcao, irPara, consumirDitar,
+    db, dados, hoje, agora, persistente, recarregar, avisar, avisarComAcao, dispensarAcao, irPara, consumirDitar,
     sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
   }
   const checkin = tela === 'manha' || tela === 'noite'
@@ -247,7 +254,7 @@ export default function App() {
 
   return (
     <div className="phone">
-      <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite">
+      <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite" onFocus={segurarAviso} onBlur={soltarAviso}>
         {aviso && (
           <>
             <span className="ti"><Icone nome={aviso.tipo === 'erro' ? 'alert' : 'check'} /></span>

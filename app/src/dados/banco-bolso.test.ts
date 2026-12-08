@@ -179,7 +179,8 @@ describe('backup atual e importação de v1 e v2 (RN56, RN57)', () => {
   it('meta que sai da configuração mantém os aportes (CA71)', async () => {
     await importarConfiguracao(db, cfg(), '2026-12-07')
     await registrarAporte(db, { meta_id: 'viagem', amount_cents: 10000, day: '2026-12-07', registered_day: '2026-12-07' })
-    await importarConfiguracao(db, cfg({ ...arquivo, bolso: { ...arquivo.bolso, metas: [] } }), '2026-12-07')
+    // o arquivo de configuração não troca mais as metas do aparelho (RN306); elas saem por um backup restaurado ou pela sincronização
+    await importarTabelas(db, {}, cfg({ ...arquivo, bolso: { ...arquivo.bolso, metas: [] } }), '2026-12-07')
     const d = await carregarTudo(db)
     expect(d.config.bolso?.metas).toEqual([])
     expect(d.savings_deposits).toHaveLength(1)

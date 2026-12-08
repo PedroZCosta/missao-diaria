@@ -217,10 +217,11 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
               <li>Agenda: {agendaEstaVazia(configPendente.agenda) ? 'vazia' : 'com blocos'}</li>
               <li>{configPendente.metas_sugeridas.length} metas sugeridas</li>
               {configPendente.bolso && (
-                <li>Orçamento: renda de {reais(configPendente.bolso.renda_mensal_cents)}, {configPendente.bolso.itens.length} itens e {configPendente.bolso.metas.length} metas</li>
+                <li>Orçamento: renda de {reais(configPendente.bolso.renda_mensal_cents)}, {configPendente.bolso.itens.length} itens{!dados.config.bolso && ` e ${configPendente.bolso.metas.length} metas`}</li>
               )}
             </ul>
             {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
+            {configPendente.bolso && dados.config.bolso && <p className="mut">As metas do aparelho serão mantidas. Agora elas são editadas no Bolso.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
             {conta && <p className="mut">Vale para todos os aparelhos da conta.</p>}
             <div className="acoes">
