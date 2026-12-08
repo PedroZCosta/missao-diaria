@@ -14,9 +14,11 @@ export interface OpcoesFalso {
   /** E-mails com conta. Os outros recebem a mesma recusa de senha errada. */
   liberados?: string[]
   validadeTokenSeg?: number
+  /** Tabelas lógicas aceitas além das da migração 001. Sem `events` aqui, o servidor se comporta como antes da migração 002 e recusa os eventos. */
+  tabelasExtras?: string[]
 }
 
-const TABELAS = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'rest_days', 'savings_deposits', 'fixed_removals', 'config']
+const TABELAS_001 = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'rest_days', 'savings_deposits', 'fixed_removals', 'config']
 const CINCO_MIN = 5 * 60_000
 const CARIMBO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/
 
@@ -32,6 +34,7 @@ const ehObjeto = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 export function criarServidorFalso(op: OpcoesFalso = {}) {
   const agora = op.agora ?? (() => Date.now())
   const iso = (ms: number) => new Date(ms).toISOString()
+  const TABELAS = [...TABELAS_001, ...(op.tabelasExtras ?? [])]
   const liberados = new Set(op.liberados ?? ['ana@exemplo.com'])
   const linhas = new Map<string, LinhaFalsa>() // chave: user|tabela|id
   const contas = new Map<string, { epoca: number; epoca_em: string }>()

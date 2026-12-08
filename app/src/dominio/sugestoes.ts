@@ -83,3 +83,14 @@ export function checkinPendente(manhaFeita: boolean, noiteFeita: boolean, hora: 
   if (!manhaFeita) return 'manha'
   return null
 }
+
+export interface MicrofoneDoHoje { destino: 'manha' | 'noite'; nome: string; semRede: boolean }
+
+/**
+ * Microfone do Hoje, ao lado do botão do check-in pendente (RN257 a RN264): mesmo destino do botão, só com o Falar ligado
+ * (chave ativa ou não testada). Sem internet continua lá, esmaecido, e abre o check-in sem foco no campo.
+ */
+export function microfoneDoHoje(pendente: 'manha' | 'noite' | null, estadoChave: 'ativa' | 'nao_testada' | 'recusada' | 'sem_chave', online: boolean): MicrofoneDoHoje | null {
+  if (!pendente || estadoChave === 'sem_chave' || estadoChave === 'recusada') return null
+  return { destino: pendente, nome: `Falar o check-in da ${pendente === 'manha' ? 'manhã' : 'noite'}${online ? '' : ', sem internet'}`, semRede: !online }
+}

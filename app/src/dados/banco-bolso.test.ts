@@ -134,7 +134,7 @@ describe('backup atual e importação de v1 e v2 (RN56, RN57)', () => {
     await registrarAporte(db, { meta_id: 'viagem', amount_cents: 10000, day: '2026-12-10', registered_day: '2026-12-10' })
     const d = await carregarTudo(db)
     const bk = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-10T12:00:00Z'), d.config)))
-    expect(bk.schema_version).toBe(4)
+    expect(bk.schema_version).toBe(5)
     const r = validarBackup(bk)
     if (!r.ok) throw new Error(r.erro)
     const vazio = await abrirBanco('bolso-vazio')
@@ -143,9 +143,9 @@ describe('backup atual e importação de v1 e v2 (RN56, RN57)', () => {
     expect(semCarimbo(tabelasDe(depois))).toEqual(semCarimbo(tabelasDe(d)))
     expect(depois.config).toEqual(d.config)
   })
-  it('recusa backup v5 (CA82)', () => {
-    expect(validarBackup({ app: 'missao-diaria', schema_version: 5, exported_at: '2026-12-07T00:00:00Z', tabelas: {} }))
-      .toEqual({ ok: false, erro: 'O backup é de uma versão mais nova (5). Atualize o app antes de importar.' })
+  it('recusa backup de versão mais nova que a do app (CA82)', () => {
+    expect(validarBackup({ app: 'missao-diaria', schema_version: 6, exported_at: '2026-12-07T00:00:00Z', tabelas: {} }))
+      .toEqual({ ok: false, erro: 'O backup é de uma versão mais nova (6). Atualize o app antes de importar.' })
   })
   it('backup v2 mantém aportes e bolso do aparelho, recalcula XP e lança fixos (CA83)', async () => {
     await importarConfiguracao(db, cfg(), '2026-12-07')
@@ -179,7 +179,8 @@ describe('backup atual e importação de v1 e v2 (RN56, RN57)', () => {
   it('meta que sai da configuração mantém os aportes (CA71)', async () => {
     await importarConfiguracao(db, cfg(), '2026-12-07')
     await registrarAporte(db, { meta_id: 'viagem', amount_cents: 10000, day: '2026-12-07', registered_day: '2026-12-07' })
-    await importarConfiguracao(db, cfg({ ...arquivo, bolso: { ...arquivo.bolso, metas: [] } }), '2026-12-07')
+    // o arquivo de configuração não troca mais as metas do aparelho (RN306); elas saem por um backup restaurado ou pela sincronização
+    await importarTabelas(db, {}, cfg({ ...arquivo, bolso: { ...arquivo.bolso, metas: [] } }), '2026-12-07')
     const d = await carregarTudo(db)
     expect(d.config.bolso?.metas).toEqual([])
     expect(d.savings_deposits).toHaveLength(1)

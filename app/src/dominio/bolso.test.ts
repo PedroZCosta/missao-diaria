@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  chaveDoGasto, custoMensal, estadoMeta, fixosDoMes, lerBolso, metasConcluidasNoDia, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte,
-  type Bolso, type Calculo, type ItemBolso, type MetaPoupanca,
+  ALVO_MAX_CENTS, chaveDoGasto, custoMensal, efeitoNaMeta, estadoMeta, fixosDoMes, gastoEditavel, idDeMeta, janelaDeGastos, lerBolso, listaDeGastos, mensagemDaEdicao,
+  metasConcluidasNoDia, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte, validarGasto, validarMeta,
+  type Bolso, type Calculo, type CamposGasto, type CamposMeta, type ItemBolso, type MetaPoupanca,
 } from './bolso'
+import { diaLogico } from './datas'
 import { validarArquivoConfiguracao } from './backup'
 import { eventosXpDoDia, somaXp } from './xp'
 import type { Expense, SavingsDeposit } from './tipos'
@@ -223,5 +225,148 @@ describe('sobra prevista no fim do mês (M5)', () => {
     const b: Bolso = { renda_mensal_cents: 100000, metas: [], itens: [item('a', 'moradia', 'eu', true, 80000)] }
     const r = resumoDoMes(b, [gasto('g', '2026-12-05', 'Moradia', 90000), gasto('h', '2026-12-06', 'Lazer', 30000)], [], '2026-12')
     expect(sobraPrevista(r)).toBe(-20000)
+  })
+})
+
+// ---------- Adendo 1: editar gastos e metas na tela ----------
+
+describe('janela e lista de gastos (RN289, RN290)', () => {
+  const g = (id: string, day: string, updated_at = `${day}T12:00:00.000Z`): Expense => ({ id, day, category: 'Lazer', amount_cents: 1000, note: null, checkin_id: null, updated_at })
+  it('vai do dia 1 do mês anterior até hoje, inclusive na virada de ano e em mês curto (CA300)', () => {
+    expect(janelaDeGastos('2026-12-07')).toEqual({ min: '2026-11-01', max: '2026-12-07' })
+    expect(janelaDeGastos('2027-01-01')).toEqual({ min: '2026-12-01', max: '2027-01-01' })
+    expect(janelaDeGastos('2027-03-31')).toEqual({ min: '2027-02-01', max: '2027-03-31' })
+  })
+  it('de madrugada ainda vale o dia lógico anterior: em 01/01 às 2h o mês passado é novembro (E5)', () => {
+    const hoje = diaLogico(new Date('2027-01-01T05:00:00Z')) // 2h em São Paulo
+    expect(hoje).toBe('2026-12-31')
+    expect(janelaDeGastos(hoje).min).toBe('2026-11-01')
+    expect(janelaDeGastos(diaLogico(new Date('2027-01-01T07:30:00Z'))).min).toBe('2026-12-01')
+  })
+  it('editável: variável dentro da janela; fixo, futuro e mais antigo que o mês passado não', () => {
+    const hoje = '2026-12-07'
+    expect(gastoEditavel(g('a', '2026-11-01'), hoje)).toBe(true)
+    expect(gastoEditavel(g('a', '2026-12-07'), hoje)).toBe(true)
+    expect(gastoEditavel(g('a', '2026-10-31'), hoje)).toBe(false)
+    expect(gastoEditavel(g('a', '2026-12-08'), hoje)).toBe(false)
+    expect(gastoEditavel(g('fixo:2026-12:streaming', '2026-12-05'), hoje)).toBe(false)
+  })
+  it('lista só o mês pedido, do dia mais recente ao mais antigo e, no dia, do gravado por último ao primeiro', () => {
+    const todos = [g('a', '2026-12-01'), g('b', '2026-12-06', '2026-12-06T10:00:00.000Z'), g('c', '2026-12-06', '2026-12-06T18:00:00.000Z'), g('d', '2026-11-30'), g('e', '2026-10-31')]
+    expect(listaDeGastos(todos, '2026-12').map((e) => e.id)).toEqual(['c', 'b', 'a'])
+    expect(listaDeGastos(todos, '2026-11').map((e) => e.id)).toEqual(['d'])
+    expect(listaDeGastos(todos, '2026-09')).toEqual([])
+  })
+})
+
+describe('validação do gasto (RN291, CA301, CA302)', () => {
+  const hoje = '2026-12-07'
+  const base: CamposGasto = { valor: '32,00', categoria: 'Restaurante', descricao: 'Almoço', dia: '2026-12-06' }
+  const erros = (c: Partial<CamposGasto>, atual?: string) => {
+    const r = validarGasto({ ...base, ...c }, hoje, atual)
+    return r.ok ? {} : r.erros
+  }
+  it('aceita e normaliza: centavos, descrição aparada e em uma linha', () => {
+    expect(validarGasto({ ...base, descricao: '  Almoço\ncom  a   equipe ' }, hoje)).toEqual({
+      ok: true, gasto: { amount_cents: 3200, category: 'Restaurante', note: 'Almoço com a equipe', day: '2026-12-06' },
+    })
+  })
+  it('valor: "0", vazio, "abc" e "100000" dão o erro do campo (E1)', () => {
+    expect(erros({ valor: '0' }).valor).toBe('O valor precisa ser maior que zero.')
+    expect(erros({ valor: '' }).valor).toBe('Digite um valor em reais, por exemplo 25,90.')
+    expect(erros({ valor: 'abc' }).valor).toBe('Digite um valor em reais, por exemplo 25,90.')
+    expect(erros({ valor: '100000' }).valor).toBe('O valor máximo é R$ 99.999,99.')
+    expect(erros({ valor: '99.999,99' })).toEqual({})
+  })
+  it('descrição: só espaços vira nulo; 80 passa, 83 mostra a contagem; emoji conta como um (E2, E3)', () => {
+    const r = validarGasto({ ...base, descricao: '   ' }, hoje)
+    expect(r.ok && r.gasto.note).toBeNull()
+    expect(erros({ descricao: 'a'.repeat(80) })).toEqual({})
+    expect(erros({ descricao: '🍕'.repeat(80) })).toEqual({})
+    expect(erros({ descricao: 'a'.repeat(83) }).descricao).toBe('83 de 80. Encurte a descrição.')
+    const tags = validarGasto({ ...base, descricao: '<b>"pão"</b>' }, hoje)
+    expect(tags.ok && tags.gasto.note).toBe('<b>"pão"</b>')
+  })
+  it('dia: futuro, de dois meses atrás e inválido dão o erro com o começo da janela (E4)', () => {
+    for (const dia of ['2026-12-08', '2026-10-31', '2026-02-30', '']) expect(erros({ dia }).dia).toBe('Escolha um dia entre 01/11 e hoje.')
+    expect(erros({ dia: '2026-11-01' })).toEqual({})
+    expect(erros({ dia: hoje })).toEqual({})
+  })
+  it('categoria antiga fora da lista só vale enquanto for a do próprio gasto (E10)', () => {
+    expect(erros({ categoria: 'Pet' }).categoria).toBe('Escolha a categoria.')
+    expect(erros({ categoria: 'Pet' }, 'Pet')).toEqual({})
+    expect(erros({ categoria: 'Mercado' }, 'Pet')).toEqual({})
+    expect(erros({ categoria: '' }).categoria).toBe('Escolha a categoria.')
+  })
+  it('devolve todos os erros de uma vez, cada um no seu campo', () => {
+    expect(Object.keys(erros({ valor: 'x', dia: '2026-12-25', descricao: 'a'.repeat(81) })).sort()).toEqual(['descricao', 'dia', 'valor'])
+  })
+})
+
+describe('validação da meta (RN299, CA314)', () => {
+  const viagem: MetaPoupanca = { id: 'viagem', nome: 'Viagem', alvo_cents: 100000, guardado_inicial_cents: 0, aporte_mensal_cents: 0, ativa: true }
+  const base: CamposMeta = { nome: 'Notebook', alvo: '5.000,00', guardado: '', mensal: '' }
+  const erros = (c: Partial<CamposMeta>, idAtual?: string) => {
+    const r = validarMeta({ ...base, ...c }, [viagem], idAtual)
+    return r.ok ? {} : r.erros
+  }
+  it('aceita com já guardado e por mês vazios valendo zero', () => {
+    expect(validarMeta(base, [viagem])).toEqual({ ok: true, meta: { nome: 'Notebook', alvo_cents: 500000, guardado_inicial_cents: 0, aporte_mensal_cents: 0 } })
+  })
+  it('nome: vazio e 61 caracteres recusados; 60 e emoji aceitos', () => {
+    expect(erros({ nome: '   ' }).nome).toBe('O nome precisa ter de 1 a 60 caracteres.')
+    expect(erros({ nome: 'a'.repeat(61) }).nome).toBe('O nome precisa ter de 1 a 60 caracteres.')
+    expect(erros({ nome: 'a'.repeat(60) })).toEqual({})
+    expect(erros({ nome: 'Férias 🏖️' })).toEqual({})
+  })
+  it('nome repetido sem diferenciar maiúsculas nem acentos; a própria meta não conta (E20)', () => {
+    for (const nome of ['viagem', 'VIAGEM', ' Viágem ']) expect(erros({ nome }).nome).toBe('Já existe uma meta com este nome.')
+    expect(erros({ nome: 'viagem' }, 'viagem')).toEqual({})
+  })
+  it('alvo: zero e acima do teto recusados; R$ 300.000,00 e o teto aceitos (E21)', () => {
+    expect(erros({ alvo: '0' }).alvo).toBe('O valor alvo precisa ser maior que zero.')
+    expect(erros({ alvo: '10.000.000,00' }).alvo).toBe('O valor alvo máximo é R$ 9.999.999,99.')
+    expect(erros({ alvo: '' }).alvo).toBe('Digite um valor em reais, por exemplo 25,90.')
+    expect(erros({ alvo: '300.000,00' })).toEqual({})
+    const r = validarMeta({ ...base, alvo: '9.999.999,99' }, [])
+    expect(r.ok && r.meta.alvo_cents).toBe(ALVO_MAX_CENTS)
+  })
+  it('já guardado e guardar por mês: zero vale, texto não, cada um com o seu teto', () => {
+    expect(erros({ guardado: '0,00', mensal: '0' })).toEqual({})
+    expect(erros({ guardado: 'abc' }).guardado).toBe('Digite um valor em reais, por exemplo 25,90.')
+    expect(erros({ guardado: '10.000.000,00' }).guardado).toBe('O valor máximo é R$ 9.999.999,99.')
+    expect(erros({ mensal: '100.000,00' }).mensal).toBe('O valor máximo é R$ 99.999,99.')
+    expect(erros({ mensal: '99.999,99' })).toEqual({})
+  })
+  it('o resultado passa na validação do arquivo de configuração (mesmos limites da RN31)', () => {
+    const r = validarMeta({ nome: 'Entrada do apê', alvo: '300.000,00', guardado: '1.500,00', mensal: '800' }, [])
+    if (!r.ok) throw new Error('era para aceitar')
+    const lido = lerBolso({ renda_mensal_cents: 0, itens: [], metas: [{ id: idDeMeta(r.meta.nome, 'a1b2c3d4-0000'), ...r.meta, ativa: true }] })
+    expect(typeof lido).toBe('object')
+  })
+})
+
+describe('id e efeito da edição de meta (RN300, RN302)', () => {
+  it('id no formato do arquivo, com até 40 caracteres, mesmo com acento, emoji ou nome longo', () => {
+    expect(idDeMeta('Notebook', 'A1B2C3D4-E5F6')).toBe('notebook-a1b2c3d4')
+    expect(idDeMeta('Férias  de Verão!', 'a1b2c3d4')).toBe('ferias-de-verao-a1b2c3d4')
+    expect(idDeMeta('🏖️', 'a1b2c3d4')).toBe('meta-a1b2c3d4')
+    for (const nome of ['x'.repeat(60), 'a b '.repeat(15), '---']) expect(idDeMeta(nome, 'a1b2c3d4-e5f6')).toMatch(/^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/)
+  })
+  const meta = (alvo: number, inicial = 0): MetaPoupanca => ({ id: 'm', nome: 'M', alvo_cents: alvo, guardado_inicial_cents: inicial, aporte_mensal_cents: 0, ativa: true })
+  const ap = (id: string, day: string): SavingsDeposit => ({ id, meta_id: 'm', amount_cents: 30000, day, registered_day: day, created_at: `${day}T10:00:00.000Z`, updated_at: `${day}T10:00:00.000Z` })
+  const aportes = [ap('a', '2026-12-01'), ap('b', '2026-12-02')]
+  it('baixar o alvo até os aportes cruzarem conclui com XP; subir de volta reabre e tira o XP (CA317)', () => {
+    expect(efeitoNaMeta(meta(100000), meta(50000), aportes)).toEqual({ tipo: 'concluiu', xp: true })
+    expect(efeitoNaMeta(meta(50000), meta(100000), aportes)).toEqual({ tipo: 'reabriu', xp: true })
+    expect(mensagemDaEdicao({ tipo: 'concluiu', xp: true })).toBe('Meta concluída! +50 XP')
+    expect(mensagemDaEdicao({ tipo: 'reabriu', xp: true })).toBe('Meta reaberta. Os 50 XP da conclusão saíram.')
+  })
+  it('o já guardado sozinho alcançando o alvo conclui sem XP; sem mudança de conclusão não há efeito (CA318)', () => {
+    expect(efeitoNaMeta(meta(100000), meta(100000, 100000), aportes)).toEqual({ tipo: 'concluiu', xp: false })
+    expect(efeitoNaMeta(meta(100000, 100000), meta(200000, 100000), aportes)).toEqual({ tipo: 'reabriu', xp: false })
+    expect(efeitoNaMeta(meta(100000), meta(90000), aportes)).toBeNull()
+    expect(mensagemDaEdicao(null)).toBe('Meta atualizada.')
+    expect(mensagemDaEdicao({ tipo: 'concluiu', xp: false })).toBe('Meta concluída.')
   })
 })

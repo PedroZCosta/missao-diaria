@@ -1,14 +1,18 @@
-// Falar: a única chamada de rede do app. POST direto do navegador para a API do Gemini (generateContent), com a chave do próprio usuário.
-// Uma chamada por toque, sem reenvio automático (RN76), cortada aos 15 s (RN77). Nada daqui escreve no console:
-// frase, resposta e chave não podem aparecer em log, aviso ou texto de erro (RN69).
+// Falar e Perguntar: as chamadas de rede à IA, pelo mesmo caminho. POST direto do navegador para a API do Gemini (generateContent), com a chave do próprio usuário.
+// Uma chamada por toque, sem reenvio automático (RN76), cortada aos 15 s no Falar (RN77) e aos 20 s no Perguntar. Nada daqui escreve no console:
+// frase, pergunta, contexto, resposta e chave não podem aparecer em log, aviso ou texto de erro (RN69).
+import { LIMITES_CONVERSA, limparResposta, MODELO_CONVERSA, montarPedidoConversa, type Troca } from '../dominio/conversar'
+import { montarPedidoBolso } from '../dominio/conversar-ajustes'
 import { validarChave, type ErroIa } from '../dominio/falar'
 import { LIMITES, MODELO_IA, montarPedido, PEDIDO_DE_TESTE, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
 import type { EstadoChave } from './banco'
 
 // A chave vai no cabeçalho x-goog-api-key, nunca na URL: endereço fica em histórico e em log de servidor.
-const URL_IA = `https://generativelanguage.googleapis.com/v1beta/models/${MODELO_IA}:generateContent`
+const urlDoModelo = (modelo: string) => `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`
 
 export type RespostaIa = { ok: true; dados: unknown } | { ok: false; erro: ErroIa }
+/** Resposta do Perguntar: texto já limpo, pronto para a tela. `cortada`: o serviço parou por tamanho ou o texto passou do teto. */
+export type RespostaConversa = { ok: true; texto: string; cortada: boolean } | { ok: false; erro: ErroIa }
 export interface OpcoesIa { fetch?: typeof fetch; sinal?: AbortSignal; tempoMs?: number }
 
 type Reg = Record<string, unknown>
@@ -48,7 +52,21 @@ export function lerResposta(corpo: unknown): RespostaIa {
   }
 }
 
-async function enviar(corpo: object, chave: string, op: OpcoesIa = {}): Promise<{ ok: true; corpo: unknown } | { ok: false; erro: ErroIa }> {
+/**
+ * Texto livre da resposta do Perguntar, pela mesma porta: sem candidato ou bloqueada vira erro, e raciocínio (`thought`) fica de fora.
+ * Parada por tamanho (MAX_TOKENS) com texto é mostrada como veio, marcada como cortada (RN280); sem texto, é erro.
+ */
+export function lerTexto(corpo: unknown): RespostaConversa {
+  const ruim: RespostaConversa = { ok: false, erro: 'indisponivel' }
+  const candidato = ehObj(corpo) && Array.isArray(corpo.candidates) ? (corpo.candidates[0] as unknown) : null
+  if (!ehObj(candidato) || (candidato.finishReason !== 'STOP' && candidato.finishReason !== 'MAX_TOKENS')) return ruim
+  if (!ehObj(candidato.content) || !Array.isArray(candidato.content.parts)) return ruim
+  const bruto = candidato.content.parts.map((p) => (ehObj(p) && p.thought !== true && typeof p.text === 'string' ? p.text : '')).join('')
+  const { texto, cortada } = limparResposta(bruto)
+  return texto ? { ok: true, texto, cortada: cortada || candidato.finishReason === 'MAX_TOKENS' } : ruim
+}
+
+async function enviar(corpo: object, chave: string, op: OpcoesIa = {}, modelo: string = MODELO_IA): Promise<{ ok: true; corpo: unknown } | { ok: false; erro: ErroIa }> {
   if (op.sinal?.aborted) return { ok: false, erro: 'cancelado' }
   // chave fora do formato (a do provedor anterior, guardada no aparelho) nem sai daqui: não vai para outro serviço
   if (!validarChave(chave).ok) return { ok: false, erro: 'chave_recusada' }
@@ -61,7 +79,7 @@ async function enviar(corpo: object, chave: string, op: OpcoesIa = {}): Promise<
   const aoCancelar = () => controle.abort()
   op.sinal?.addEventListener('abort', aoCancelar)
   try {
-    const r = await (op.fetch ?? fetch)(URL_IA, {
+    const r = await (op.fetch ?? fetch)(urlDoModelo(modelo), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -85,6 +103,25 @@ async function enviar(corpo: object, chave: string, op: OpcoesIa = {}): Promise<
 /** Interpreta uma frase. Devolve o JSON bruto da IA, ainda não confiável: a validação é de dominio/falar. */
 export async function entender(tela: TelaFalar, frase: string, contexto: ContextoFalar, chave: string, op?: OpcoesIa): Promise<RespostaIa> {
   const r = await enviar(montarPedido(tela, frase, contexto), chave, op)
+  return r.ok ? lerResposta(r.corpo) : r
+}
+
+/**
+ * Perguntar: uma pergunta sobre os registros, com o contexto do assunto (o texto de `textoDoContexto`, o mesmo de "Ver o que vai") e as
+ * trocas anteriores da conversa. Só leitura: o pedido não declara ferramentas e a resposta é só texto.
+ */
+export async function perguntar(contexto: string, pergunta: string, historico: readonly Troca[], chave: string, op: OpcoesIa = {}): Promise<RespostaConversa> {
+  const r = await enviar(montarPedidoConversa(contexto, pergunta, historico), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_CONVERSA.tempoMs }, MODELO_CONVERSA)
+  return r.ok ? lerTexto(r.corpo) : r
+}
+
+/**
+ * Perguntar no assunto Bolso (Adendo 1): a resposta vem presa ao esquema `{ resposta, propostas }` e é lida por `lerResposta`, como no
+ * Falar. Devolve o JSON bruto, ainda não confiável: quem confere é `lerAjustes`, em dominio/conversar-ajustes. O pedido continua sem
+ * ferramentas, e daqui nada grava. Resposta cortada por tamanho, bloqueada ou fora de JSON é erro `indisponivel`.
+ */
+export async function perguntarNoBolso(contexto: string, pergunta: string, historico: readonly Troca[], chave: string, op: OpcoesIa = {}): Promise<RespostaIa> {
+  const r = await enviar(montarPedidoBolso(contexto, pergunta, historico), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_CONVERSA.tempoMs }, MODELO_CONVERSA)
   return r.ok ? lerResposta(r.corpo) : r
 }
 

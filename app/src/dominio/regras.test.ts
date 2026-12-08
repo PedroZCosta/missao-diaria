@@ -9,7 +9,7 @@ import { calcularSequencia } from './sequencia'
 import { backupAtrasado, montarBackup, validarBackup } from './backup'
 import type { Checkin, DayGoal, TabelasApp } from './tipos'
 
-const vazio: TabelasApp = { checkins: [], goals: [], weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [], savings_deposits: [], fixed_removals: [] }
+const vazio: TabelasApp = { checkins: [], goals: [], weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [], savings_deposits: [], fixed_removals: [], events: [] }
 
 describe('virada do dia (RN6, CA8)', () => {
   it('00h30 de terça conta para segunda', () => {

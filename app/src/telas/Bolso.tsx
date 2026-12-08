@@ -1,24 +1,28 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
-import { FalarBolso, LancadosHoje } from '../componentes/FalarBolso'
+import { FalarBolso } from '../componentes/FalarBolso'
 import { Icone } from '../componentes/Icone'
 import { ajustarFixo, desfazerAporte, registrarAporte, removerFixo } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { gastosDoMes, xpDoDia } from '../dados/derivados'
 import {
-  CHAVES, CHAVES_ORCAMENTO, ehFixo, estadoMeta, fixosDoMes, itemDoFixo, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte,
+  CHAVES, CHAVES_ORCAMENTO, ehFixo, ERRO_LIMITE_METAS, estadoMeta, fixosDoMes, itemDoFixo, MAX_METAS, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte,
   type Bolso as BolsoCfg, type MetaPoupanca,
 } from '../dominio/bolso'
 import { diaCurto, nomeMes, somarDias } from '../dominio/datas'
 import { lerReais, reais } from '../dominio/dinheiro'
 import type { Expense, SavingsDeposit } from '../dominio/tipos'
+import { GastosDoMes } from './BolsoGastos'
+import { AVISO_META_MUDOU, FormMeta, reabrirNoCartao } from './BolsoMeta'
 
 const CORES = ['#38bdf8', '#f472b6', '#c084fc', '#fbbf24', '#34d399', '#fb7185', '#94a3b8', '#fb923c', '#a3e635']
 const dataLonga = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const paraCampo = (cents: number) => (cents > 0 ? (cents / 100).toFixed(2).replace('.', ',') : '')
 
 export function Bolso({ ctx }: { ctx: Ctx }) {
-  const { dados, hoje } = ctx
+  const { dados, hoje, dispensarAcao } = ctx
+  // sair da aba encerra o "Desfazer" de gasto e de meta (RN294, RN305)
+  useEffect(() => dispensarAcao, [dispensarAcao])
   return (
     <>
       <header className="top"><div className="sp"><h1>Bolso</h1><p className="sub" style={{ textTransform: 'capitalize' }}>{nomeMes(hoje)}</p></div></header>
@@ -47,17 +51,15 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
   })
   const dif = atual.total - antes.total
   return (
-    <>
+    <div className="grade">
+      <div className="coluna">
+      <h2 className="so-pc">Resumo do mês</h2>
       <section className="card" style={{ marginBottom: 16 }}>
         <b>Orçamento e metas</b>
         <p className="help">Importe sua configuração em Ajustes para ver orçamento e metas.</p>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => ctx.irPara('ajustes')}><Icone nome="gear" />Abrir Ajustes</button>
       </section>
-      {atual.total === 0 ? (
-        <div className="empty">
-          <b>Sem gastos neste mês</b>Lance os gastos no check-in da noite, por categoria.
-        </div>
-      ) : (
+      {atual.total > 0 && (
         <>
           <section className="card">
             <span className="mut" style={{ fontSize: 14 }}>Total do mês</span>
@@ -67,7 +69,20 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
               ? `Mês anterior: ${reais(antes.total)} (${dif <= 0 ? `${reais(-dif)} a menos` : `${reais(dif)} a mais`}).`
               : 'Sem gastos no mês anterior para comparar.'}</p>
           </section>
-          <LancadosHoje ctx={ctx} />
+        </>
+      )}
+      <GastosDoMes ctx={ctx} />
+      </div>
+      <div className="coluna">
+      {atual.total === 0 ? (
+        <>
+          <h2 className="so-pc">Por categoria</h2>
+          <div className="empty">
+            <b>Sem gastos neste mês</b>Lance os gastos no check-in da noite, por categoria.
+          </div>
+        </>
+      ) : (
+        <>
           <h2>Por categoria</h2>
           <section className="card">
             <div className="row" style={{ gap: 16 }}>
@@ -95,7 +110,8 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
           </section>
         </>
       )}
-    </>
+      </div>
+    </div>
   )
 }
 
@@ -103,6 +119,8 @@ type Dlg =
   | { tipo: 'fixo'; gasto: Expense; remover: boolean }
   | { tipo: 'guardar'; meta: MetaPoupanca }
   | { tipo: 'aportes'; metaId: string; nome: string; desfazer: SavingsDeposit | null }
+  // folha de meta: `meta` nulo é "Nova meta"; `aviso` aparece quando ela recarrega com a versão de outro aparelho (RN307)
+  | { tipo: 'meta'; meta: MetaPoupanca | null; aviso: string }
 
 /** Barra de planejado contra real: até 85% em destaque, até 100% em aviso, acima em erro com o tique do plano. */
 function Barra({ pct, rotulo, cor, grossa = false }: { pct: number; rotulo: string; cor?: string; grossa?: boolean }) {
@@ -139,7 +157,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
 
   const idsConfig = new Set(bolso.metas.map((m) => m.id))
   const ativas = bolso.metas.filter((m) => m.ativa)
-  const pausadas = bolso.metas.filter((m) => !m.ativa)
+  const encerradas = bolso.metas.filter((m) => !m.ativa)
+  // RN299: no máximo 20 metas, contando as encerradas
+  const novaMeta = () => (bolso.metas.length >= MAX_METAS ? ctx.avisar(ERRO_LIMITE_METAS, 'erro') : setDlg({ tipo: 'meta', meta: null, aviso: '' }))
   const fora = [...new Set(dados.savings_deposits.map((a) => a.meta_id))].filter((id) => !idsConfig.has(id))
   const categorias = CHAVES.filter((k) => r.planejadoPorChave[k] > 0 || r.realPorChave[k] > 0)
   const mesEstourado = r.planejado > 0 && r.real > r.planejado
@@ -148,6 +168,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
 
   return (
     <>
+      <div className="grade tres">
+      <div className="coluna">
+      <h2 className="so-pc">Resumo do mês</h2>
       <section className="card dest">
         <div className="destaque">
           <small>Sobra prevista no fim do mês</small>
@@ -172,7 +195,6 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           <p className="help">Sobra real é a renda menos o que já saiu. Sobra planejada segue só o plano.</p>
         </details>
       </section>
-      <LancadosHoje ctx={ctx} />
 
       {r.metasPedemAMais > 0 && (
         <div className="banner" role="status" style={{ marginTop: 12, marginBottom: 0 }}>
@@ -186,10 +208,18 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         </div>
       ))}
 
-      {bolso.metas.length + fora.length > 0 && <h2>Metas</h2>}
+      <GastosDoMes ctx={ctx} aoAbrirFixo={(e) => setDlg({ tipo: 'fixo', gasto: e, remover: false })} />
+
+      </div>
+      <div className="coluna">
+      <div className="h2lin">
+        <h2>Metas</h2>
+        <button type="button" className="ghost nova" onClick={novaMeta}><Icone nome="plus" />Nova meta</button>
+      </div>
+      {ativas.length === 0 && <p className="mut" style={{ fontSize: 14 }}>Nenhuma meta ativa. Toque em Nova meta para criar a primeira.</p>}
       {ativas.map((m) => <CartaoMeta key={m.id} ctx={ctx} meta={m} podeGuardar abrir={setDlg} />)}
-      {pausadas.length > 0 && <h2>Pausadas</h2>}
-      {pausadas.map((m) => <CartaoMeta key={m.id} ctx={ctx} meta={m} podeGuardar={false} abrir={setDlg} />)}
+      {encerradas.length > 0 && <h2>Encerradas</h2>}
+      {encerradas.map((m) => <CartaoMeta key={m.id} ctx={ctx} meta={m} podeGuardar={false} abrir={setDlg} />)}
       {fora.length > 0 && <h2>Fora da configuração</h2>}
       {fora.map((id) => {
         const lista = dados.savings_deposits.filter((a) => a.meta_id === id)
@@ -202,6 +232,8 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         )
       })}
 
+      </div>
+      <div className="coluna">
       <h2>Por categoria</h2>
       <section className="card" style={{ paddingTop: 8, paddingBottom: 8 }}>
         {categorias.length === 0 && <p className="mut">Nenhum item seu no plano e nenhum gasto neste mês.</p>}
@@ -254,15 +286,21 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         <p className="help">Soma os itens ativos de qualquer pagador; morando sozinho inclui também a moradia que hoje está inativa. Não entra no gasto real nem na sobra.</p>
       </section>
 
+      </div>
+      </div>
+
       <Dialogo aberto={dlg !== null} aoFechar={fechar} titulo={
         dlg?.tipo === 'fixo' ? (dlg.remover ? 'Remover este fixo?' : dlg.gasto.note ?? 'Fixo do mês')
           : dlg?.tipo === 'guardar' ? `Guardar em ${dlg.meta.nome}`
-            : dlg?.tipo === 'aportes' ? (dlg.desfazer ? 'Desfazer este valor guardado?' : `O que já guardei em ${dlg.nome}`) : ''
+            : dlg?.tipo === 'aportes' ? (dlg.desfazer ? 'Desfazer este valor guardado?' : `O que já guardei em ${dlg.nome}`)
+              : dlg?.tipo === 'meta' ? (dlg.meta ? 'Editar meta' : 'Nova meta') : ''
       }>
         {dlg?.tipo === 'fixo' && <FormFixo key={`${dlg.gasto.id}:${dlg.remover}`} ctx={ctx} gasto={dlg.gasto} remover={dlg.remover} nomeDoMes={nomeDoMes}
           aoRemover={() => setDlg({ ...dlg, remover: true })} fechar={fechar} />}
         {dlg?.tipo === 'guardar' && <FormAporte key={dlg.meta.id} ctx={ctx} meta={dlg.meta} fechar={fechar} />}
         {dlg?.tipo === 'aportes' && <ListaAportes ctx={ctx} dlg={dlg} mudar={setDlg} fechar={fechar} />}
+        {dlg?.tipo === 'meta' && <FormMeta key={dlg.meta ? `${dlg.meta.id}:${dlg.aviso}:${JSON.stringify(dlg.meta)}` : 'nova'} ctx={ctx} meta={dlg.meta} aviso={dlg.aviso}
+          trocar={(atual) => setDlg({ tipo: 'meta', meta: atual, aviso: AVISO_META_MUDOU })} fechar={fechar} />}
       </Dialogo>
     </>
   )
@@ -270,13 +308,21 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
 
 function CartaoMeta({ ctx, meta, podeGuardar, abrir }: { ctx: Ctx; meta: MetaPoupanca; podeGuardar: boolean; abrir: (d: Dlg) => void }) {
   const e = estadoMeta(meta, ctx.dados.savings_deposits, ctx.hoje.slice(0, 7))
-  const pausada = !meta.ativa
+  const encerrada = !meta.ativa
+  const [reabrindo, setReabrindo] = useState(false)
+  async function reabrir() {
+    if (reabrindo) return
+    setReabrindo(true)
+    await reabrirNoCartao(ctx, meta)
+    setReabrindo(false)
+  }
   return (
-    <section className={`card meta ${e.concluida ? 'concluida' : ''} ${pausada ? 'pausada' : ''}`}>
+    <section className={`card meta ${e.concluida ? 'concluida' : ''} ${encerrada ? 'pausada' : ''}`}>
       <div className="row">
         <b className="sp nm" style={{ fontSize: 17 }}>{meta.nome}</b>
-        {e.concluida ? <span className="selo"><Icone nome="check" />Concluída</span>
-          : pausada ? <span className="selo pausa">Pausada</span> : <span className="selo">{Math.floor(e.pct)}%</span>}
+        {e.concluida && <span className="selo"><Icone nome="check" />Concluída</span>}
+        {encerrada ? <span className="selo pausa">Encerrada</span> : !e.concluida && <span className="selo">{Math.floor(e.pct)}%</span>}
+        <button type="button" className="ghost editar" aria-label={`Editar a meta ${meta.nome}`} onClick={() => abrir({ tipo: 'meta', meta, aviso: '' })}>Editar</button>
       </div>
       <div className="valor">{reais(e.guardado)} <small>de {reais(meta.alvo_cents)}</small></div>
       <Barra grossa pct={e.pct} cor={e.concluida ? 'var(--ok)' : undefined} rotulo={`${meta.nome}: ${reais(e.guardado)} de ${reais(meta.alvo_cents)}${e.concluida ? ', concluída' : ''}`} />
@@ -287,8 +333,9 @@ function CartaoMeta({ ctx, meta, podeGuardar, abrir }: { ctx: Ctx; meta: MetaPou
       ) : (
         <p className="help" style={{ marginTop: 0 }}>Falta {reais(e.falta)} · {e.previsao ? `previsão ${e.previsao}` : 'sem previsão (sem valor mensal planejado)'}</p>
       )}
-      {(podeGuardar && !e.concluida) || e.aportes.length > 0 ? (
+      {(podeGuardar && !e.concluida) || encerrada || e.aportes.length > 0 ? (
         <div className="row" style={{ marginTop: 10, gap: 8 }}>
+          {encerrada && <button type="button" className="btn2" style={{ minHeight: 44, flex: 1 }} disabled={reabrindo} onClick={() => void reabrir()}>Reabrir</button>}
           {podeGuardar && !e.concluida && <button type="button" className="btn2" style={{ minHeight: 44, flex: 1 }} onClick={() => abrir({ tipo: 'guardar', meta })}><Icone nome="plus" />Guardar</button>}
           {e.aportes.length > 0 && <button type="button" className="ghost" onClick={() => abrir({ tipo: 'aportes', metaId: meta.id, nome: meta.nome, desfazer: null })}>Ver o que já guardei</button>}
         </div>

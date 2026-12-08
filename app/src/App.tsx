@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Conversar } from './componentes/Conversar'
 import { cronometro } from './componentes/cronometro-estado'
+import { MicHoje } from './componentes/Falar'
 import { Icone, type NomeIcone } from './componentes/Icone'
 import { abrirBanco, carregarTudo, gerarFixos, type Banco, type Dados } from './dados/banco'
 import { definirMeta } from './dados/banco-sync'
@@ -7,8 +9,10 @@ import type { Ctx, Tela } from './dados/contexto'
 import { sincronizar, type Deps, type Progresso, type ResultadoSync } from './dados/sync'
 import { META_SYNC } from './dados/sync-estado'
 import { configDoBuild, criarCliente } from './dados/sync-http'
+import type { Assunto } from './dominio/conversar'
 import { diaLogico, horaLocal } from './dominio/datas'
 import { checkinPendente } from './dominio/sugestoes'
+import { Agenda } from './telas/Agenda'
 import { Ajustes } from './telas/Ajustes'
 import { Bolso } from './telas/Bolso'
 import { CheckinManha } from './telas/CheckinManha'
@@ -20,9 +24,13 @@ import { avisoDeConflito, avisoDeRestauracao, MENSAGEM_CONTA_APAGADA } from './t
 const ABAS: { tela: Tela; nome: string; icone: NomeIcone }[] = [
   { tela: 'hoje', nome: 'Hoje', icone: 'home' },
   { tela: 'semana', nome: 'Semana', icone: 'week' },
+  { tela: 'agenda', nome: 'Agenda', icone: 'calendar' },
   { tela: 'gastos', nome: 'Bolso', icone: 'wallet' },
   { tela: 'ajustes', nome: 'Ajustes', icone: 'gear' },
 ]
+
+/** Assunto em que o Perguntar abre a partir de cada aba (RN267). Nos check-ins o botão não existe. */
+const ASSUNTO_DA_TELA: Partial<Record<Tela, Assunto>> = { hoje: 'hoje', semana: 'semana', agenda: 'agenda', gastos: 'bolso', ajustes: 'hoje' }
 
 const ERRO_FIXOS = 'Não consegui lançar os fixos do mês. Tento de novo na próxima abertura.'
 
@@ -46,6 +54,9 @@ export default function App() {
   const [agora, setAgora] = useState(() => new Date())
   const [persistente, setPersistente] = useState<boolean | null>(null)
   const [aviso, setAviso] = useState<Aviso | null>(null)
+  // folha "Perguntar": o assunto em que abriu, ou nulo com ela fechada. A conversa vive só dentro da folha (RN285).
+  const [perguntando, setPerguntando] = useState<Assunto | null>(null)
+  const fecharPerguntar = useCallback(() => setPerguntando(null), [])
   const timer = useRef<number>(0)
   const telaRef = useRef<HTMLDivElement>(null)
   const diaDosFixos = useRef('') // último dia lógico em que os fixos do mês foram conferidos
@@ -56,6 +67,15 @@ export default function App() {
     timer.current = window.setTimeout(() => setAviso(null), a.acao ? 8000 : 4200)
   }, [])
   const avisar = useCallback((texto: string, tipo: 'ok' | 'erro' = 'ok') => mostrar({ texto, tipo }), [mostrar])
+  const avisarComAcao = useCallback((texto: string, rotulo: string, aoTocar: () => void) =>
+    mostrar({ texto, tipo: 'ok', acao: { rotulo, aoTocar: () => { setAviso(null); aoTocar() } } }), [mostrar])
+  const dispensarAcao = useCallback(() => setAviso((a) => (a?.acao ? null : a)), [])
+  // o aviso com botão não some enquanto o foco está nele (teclado ou leitor de tela, RN308); ao sair, o tempo recomeça
+  const segurarAviso = useCallback(() => clearTimeout(timer.current), [])
+  const soltarAviso = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setAviso(null), 4200)
+  }, [])
 
   useEffect(() => {
     abrirBanco().then(async (b) => {
@@ -99,8 +119,16 @@ export default function App() {
     ? { cliente: CLIENTE, hoje: () => diaLogico(new Date()), online: () => navigator.onLine, aoProgresso: setProgresso }
     : null), [])
 
-  const irPara = useCallback((t: Tela) => {
+  // marca "pronto para ditar": vive só na memória, do toque no microfone do Hoje até o Falar dar foco ao campo (RN259)
+  const ditar = useRef(false)
+  const consumirDitar = useCallback(() => {
+    const v = ditar.current
+    ditar.current = false
+    return v
+  }, [])
+  const irPara = useCallback((t: Tela, comDitar = false) => {
     if (t === 'manha' || t === 'noite') cronometro.inicio = Date.now()
+    ditar.current = comDitar && (t === 'manha' || t === 'noite')
     formMexido.current = false
     setFormMudouFora(false)
     setTela(t)
@@ -203,10 +231,11 @@ export default function App() {
   }
 
   const ctx: Ctx = {
-    db, dados, hoje, agora, persistente, recarregar, avisar, irPara,
+    db, dados, hoje, agora, persistente, recarregar, avisar, avisarComAcao, dispensarAcao, irPara, consumirDitar,
     sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
   }
   const checkin = tela === 'manha' || tela === 'noite'
+  const abrirPerguntar = () => setPerguntando(ASSUNTO_DA_TELA[tela] ?? 'hoje')
   // M1: a ação mais frequente fica fixa acima da navegação, sem rolar
   const pendente = tela === 'hoje'
     ? checkinPendente(dados.checkins.some((c) => c.id === `${hoje}:morning`), dados.checkins.some((c) => c.id === `${hoje}:night`), horaLocal(agora))
@@ -215,7 +244,7 @@ export default function App() {
   const selos = aviso?.texto.match(/\+\d+ XP/g) ?? []
   const textoSemXp = aviso ? aviso.texto.replace(/\.?\s*\+\d+ XP/g, '') : ''
   const corpo = {
-    hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
+    hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, agenda: <Agenda ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
     manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />,
   }[tela]
   // um campo mexido no check-in: a partir daí, o que chegar de outro aparelho não troca o que está na tela (RN137)
@@ -225,7 +254,7 @@ export default function App() {
 
   return (
     <div className="phone">
-      <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite">
+      <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite" onFocus={segurarAviso} onBlur={soltarAviso}>
         {aviso && (
           <>
             <span className="ti"><Icone nome={aviso.tipo === 'erro' ? 'alert' : 'check'} /></span>
@@ -238,6 +267,10 @@ export default function App() {
       </div>
       <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu}>
         {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
+        {/* celular: o botão fica no fim do cabeçalho de cada aba e rola junto com ele (RN266); no computador ele é um item do menu */}
+        {!checkin && (
+          <div className="pergtopo"><button type="button" className="pergbtn" aria-label="Perguntar" onClick={abrirPerguntar}><Icone nome="chat" /></button></div>
+        )}
         {corpo}
       </main>
       {pendente && (
@@ -245,17 +278,21 @@ export default function App() {
           <button type="button" className="cta" onClick={() => irPara(pendente)}>
             <Icone nome={pendente === 'manha' ? 'sun' : 'moon'} />{pendente === 'manha' ? 'Fazer check-in da manhã' : 'Fazer check-in da noite'}
           </button>
+          <MicHoje ctx={ctx} pendente={pendente} />
         </div>
       )}
       {!checkin && (
         <nav className="nav" aria-label="Navegação principal">
+          <div className="marca" aria-hidden="true"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="32" height="32" />Missão Diária</div>
           {ABAS.map((a) => (
             <button key={a.tela} type="button" aria-current={tela === a.tela ? 'page' : undefined} onClick={() => irPara(a.tela)}>
               <span className="ni"><Icone nome={a.icone} /></span>{a.nome}
             </button>
           ))}
+          <button type="button" className="navperg" onClick={abrirPerguntar}><span className="ni"><Icone nome="chat" /></span>Perguntar</button>
         </nav>
       )}
+      {!checkin && <Conversar ctx={ctx} assunto={perguntando} aoFechar={fecharPerguntar} />}
     </div>
   )
 }

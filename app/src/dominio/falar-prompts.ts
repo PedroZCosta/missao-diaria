@@ -14,8 +14,9 @@ export const LIMITES = { frase: 300, gastos: 10, tempoMs: 15_000, demoraMs: 5_00
 /** Motivos fechados de um trecho entendido que não pode entrar. O texto mostrado ao usuário é escolhido no aparelho. */
 export const MOTIVOS = ['outro_dia', 'duvida', 'gasto', 'manha', 'noite', 'agua_acrescimo', 'meta_inexistente'] as const
 
-const nuloOu = (t: object) => ({ anyOf: [t, { type: 'null' }] })
-const objeto = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
+// `nuloOu` e `objeto` servem também ao esquema das propostas do Perguntar (dominio/conversar-ajustes)
+export const nuloOu = (t: object) => ({ anyOf: [t, { type: 'null' }] })
+export const objeto = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
 const lista = (items: object) => ({ type: 'array', items })
 
 const RESSALVAS = lista(objeto({

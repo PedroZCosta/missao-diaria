@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Agua } from '../componentes/Agua'
+import { MicHoje } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
 import { alternarFolga, alternarMeta, salvarAgua } from '../dados/banco'
 import { definirMeta } from '../dados/banco-sync'
@@ -8,12 +9,15 @@ import type { Ctx } from '../dados/contexto'
 import { aguaDe, metasDoDia, primeiroDiaComDados, sequenciaDe, xpDoDia } from '../dados/derivados'
 import { exportarBackup } from '../dados/exportar'
 import { backupAtrasado } from '../dominio/backup'
+import { blocosDeHoje, fimDe, principaisDeHoje } from '../dominio/agenda'
 import { CONFIG } from '../dominio/config'
 import { dataLonga, horaLocal, minutosDoDiaLogico } from '../dominio/datas'
 import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
 import { ehFolga } from '../dominio/sequencia'
+import { checkinPendente } from '../dominio/sugestoes'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
 import { AREAS } from '../dominio/tipos'
+import { corDaArea, nomeDaArea } from './AgendaFolha'
 import { ERRO_LONGO_MS, ICONE_ESTADO, indicadorDe, NOME_ESTADO } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -30,6 +34,8 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite'
   const manha = dados.checkins.find((c) => c.id === `${hoje}:morning`)
   const noite = dados.checkins.find((c) => c.id === `${hoje}:night`)
+  // no computador o check-in pendente fica no cabeçalho; no celular é a barra fixa do App (M1)
+  const pendente = checkinPendente(Boolean(manha), Boolean(noite), hora)
   // hora em que o check-in foi feito (`created_at`): `updated_at` muda ao restaurar um backup ou sincronizar
   const horaDe = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: CONFIG.timezone }) : '')
   const folgaDeclarada = dados.rest_days.some((r) => r.day === hoje)
@@ -52,13 +58,23 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
     await ctx.recarregar()
   }
 
+  // Havendo eventos na aba Agenda, a seção lê só deles; sem nenhum, continua lendo a agenda do arquivo. Nunca mistura as duas (RN207).
+  const temEventos = dados.events.length > 0
   // M10: só o bloco atual e os 2 seguintes, salvo se pedir o dia todo
-  const blocos = (agenda ?? []).map((a) => {
-    const ini = minutos(a.inicio)
-    const fim = a.fim ? minutos(a.fim) : ini + 30
-    const passou = fim <= agoraMin
-    return { ...a, passou, agora: !passou && ini <= agoraMin }
-  })
+  const ocorrenciasDeHoje = temEventos ? blocosDeHoje(dados.events, hoje, agoraMin, CONFIG.rolloverHour) : []
+  // destaque do topo: só os principais da janela do dia lógico, até 3 linhas; sem principal, não existe (RN253)
+  const destaque = principaisDeHoje(ocorrenciasDeHoje)
+  const blocos = temEventos
+    ? ocorrenciasDeHoje.map((o) => ({
+      chave: `${o.evento_id}|${o.chave}`, inicio: o.start, titulo: o.title, area: o.area_slug as string,
+      fim: o.duration_min > 0 ? fimDe(o.start, o.duration_min).hora : undefined, passou: o.passou, agora: o.agora, principal: o.principal,
+    }))
+    : (agenda ?? []).map((a) => {
+      const ini = minutos(a.inicio)
+      const fim = a.fim ? minutos(a.fim) : ini + 30
+      const passou = fim <= agoraMin
+      return { ...a, area: a.area as string, chave: a.inicio + a.titulo, passou, agora: !passou && ini <= agoraMin, principal: false }
+    })
   const primeiro = blocos.findIndex((b) => !b.passou)
   const concluida = blocos.length > 0 && primeiro < 0
   const visiveis = diaTodo ? blocos : concluida ? [] : blocos.slice(primeiro, primeiro + 3)
@@ -107,6 +123,12 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
           </button>
         )}
         <span className="pill fire"><Icone nome="flame" /><span className="sr">Sequência:</span><span className="num">{seq.atual}</span> {seq.atual === 1 ? 'dia' : 'dias'}</span>
+        {pendente && (
+          <button type="button" className="cta so-pc" onClick={() => ctx.irPara(pendente)}>
+            <Icone nome={pendente === 'manha' ? 'sun' : 'moon'} />{pendente === 'manha' ? 'Fazer check-in da manhã' : 'Fazer check-in da noite'}
+          </button>
+        )}
+        <MicHoje ctx={ctx} pendente={pendente} className="so-pc" />
       </header>
 
       {faixaSync && (
@@ -128,6 +150,31 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </div>
       )}
 
+      {destaque.linhas.length > 0 && (
+        <section className="prin" aria-labelledby="prin-titulo">
+          <h2 id="prin-titulo">{destaque.linhas.length + destaque.mais > 1 ? 'Principais de hoje' : 'Principal de hoje'}</h2>
+          {destaque.linhas.map((o) => {
+            const fim = fimDe(o.start, o.duration_min)
+            return (
+              <div key={`${o.evento_id}|${o.chave}`} className={`prinl ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug) }}>
+                <Icone nome="star" className="estrela" />
+                <span className="sp">
+                  <b>{o.title}</b>
+                  <small>
+                    <span className="num">{o.ini < 0 ? 'desde ontem, ' : ''}{o.duration_min === 0 ? o.start : `${o.ini < 0 ? 'até' : `${o.start} a`} ${fim.hora}${fim.diaSeguinte && o.ini >= 0 ? ' de amanhã' : ''}`}</span>
+                    <span className="parea"><i className="dot" aria-hidden="true" /><span className="sr">Área: </span>{nomeDaArea(o.area_slug, nomeArea)}</span>
+                  </small>
+                </span>
+                {o.passou ? <span className="st"><Icone nome="check" />Passou</span> : o.agora ? <span className="st">Agora</span> : null}
+              </div>
+            )
+          })}
+          {destaque.mais > 0 && <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>mais {destaque.mais} na agenda</button>}
+        </section>
+      )}
+
+      <div className="grade">
+      <div className="coluna">
       <h2>Água</h2>
       <Agua estado={aguaDe(dados, hoje)} aoMudar={mudarAgua} />
 
@@ -146,14 +193,25 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </div>
       )}
 
-      <h2>Agenda de hoje</h2>
-      {agenda ? (
+      </div>
+      <div className="coluna">
+      <div className="h2lin">
+        <h2>Agenda de hoje</h2>
+        {temEventos && <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>Abrir agenda</button>}
+      </div>
+      {temEventos && blocos.length === 0 ? (
+        <div className="empty">
+          <Icone nome="calendar" />
+          <b>Nada marcado para hoje.</b>
+          <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>Abrir agenda</button>
+        </div>
+      ) : temEventos || agenda ? (
         <>
           {concluida && !diaTodo && <p className="mut" style={{ padding: '4px 0' }}>Agenda de hoje concluída.</p>}
           {visiveis.map((a) => (
-            <div key={a.inicio + a.titulo} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
+            <div key={a.chave} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
               <b>{a.inicio}</b>
-              <span className="sp">{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
+              <span className="sp">{a.principal && <><Icone nome="star" className="estrela" /><span className="sr">Principal: </span></>}{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
               {a.passou ? <span className="st"><Icone nome="check" />Passou</span> : a.agora ? <span className="st">Agora</span> : null}
             </div>
           ))}
@@ -163,9 +221,9 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         </>
       ) : agendaEstaVazia(dados.config.agenda) ? (
         <div className="empty">
-          <Icone nome="week" />
-          <b>Importe sua agenda em Ajustes</b>Carregue um arquivo de configuração para ver seus blocos do dia aqui.<br />
-          <button type="button" className="ghost" onClick={() => ctx.irPara('ajustes')}>Abrir Ajustes</button>
+          <Icone nome="calendar" />
+          <b>Monte sua agenda</b>Crie eventos ou importe um arquivo .ics na aba Agenda.<br />
+          <button type="button" className="ghost" onClick={() => ctx.irPara('agenda')}>Abrir agenda</button>
         </div>
       ) : (
         <div className="empty"><Icone nome="week" /><b>Sem agenda hoje</b>{periodo ? `Sua agenda vai de ${dataCurta(periodo.inicio)} a ${dataCurta(periodo.fim)}.` : 'Não há blocos para este dia.'}</div>
@@ -186,6 +244,8 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         {folgaDeclarada ? 'Hoje é folga' : folga ? 'Domingo é folga padrão' : 'Declarar folga hoje'}
       </button>
       <p className="help">Folga não quebra nem soma sequência.</p>
+      </div>
+      </div>
     </>
   )
 }

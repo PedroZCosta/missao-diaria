@@ -61,7 +61,10 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
     return r
   }
 
-  useEffect(() => titulo.current?.focus(), [])
+  // aberto pelo microfone do Hoje, o foco já está no campo do Falar e fica lá (RN259)
+  useEffect(() => {
+    if (!document.activeElement?.closest('.falar')) titulo.current?.focus()
+  }, [])
 
   const base = (() => {
     const l = lerPeso(peso)

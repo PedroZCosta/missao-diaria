@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { AvisoPerguntar } from '../componentes/Conversar'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import { apagarChaveIa, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, salvarChaveIa } from '../dados/banco'
@@ -140,11 +141,13 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <header className="top"><div className="sp"><h1>Ajustes</h1><p className="sub">{conta
-        ? `Seus dados ficam neste aparelho e na sua conta de sincronização.${dados.falar.estado === 'sem_chave' ? '' : ' Com o Falar ligado, a frase que você dita vai para a IA do Google.'}`
+        ? `Seus dados ficam neste aparelho e na sua conta de sincronização.${dados.falar.estado === 'sem_chave' ? '' : ` ${SAI_PARA_A_IA}`}`
         : dados.falar.estado === 'sem_chave'
           ? 'Seus dados ficam só neste aparelho.'
-          : 'Seus dados ficam neste aparelho. Com o Falar ligado, a frase que você dita vai para a IA do Google.'}</p></div></header>
+          : `Seus dados ficam neste aparelho. ${SAI_PARA_A_IA}`}</p></div></header>
 
+      <div className="grade tres">
+      <div className="coluna">
       {ctx.sync.deps && <SecaoSync ctx={ctx} />}
 
       <h2>Backup</h2>
@@ -169,19 +172,24 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         {erro && <p className="err" role="alert">{erro}</p>}
       </section>
 
+      </div>
+      <div className="coluna">
       <h2>Configuração</h2>
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv"><span>Nome</span><b>{dados.config.nome || 'não definido'}</b></div>
-        <div className="kv"><span>Agenda</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : 'carregada'}</b></div>
+        <div className="kv"><span>Agenda do arquivo</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : dados.events.length ? 'carregada, sem uso' : 'carregada'}</b></div>
         <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas` : 'não importado'}</b></div>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
+        {dados.events.length > 0 && <p className="help">Com eventos na aba Agenda, a agenda do arquivo deixa de aparecer em Hoje.</p>}
         <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. {conta ? 'Vai junto no backup e na sincronização.' : 'Fica só neste aparelho e vai junto no backup.'}</p>
       </section>
 
       <SecaoFalar ctx={ctx} />
 
+      </div>
+      <div className="coluna">
       <h2>Armazenamento</h2>
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv">
@@ -196,8 +204,10 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <h2>Sobre</h2>
       <section className="card">
         <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1, da v2 e da v3 continuam valendo (a v1 mantém a configuração atual, e nem ela nem a v2 apagam metas e valores guardados). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
+        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v4 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 traz os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
+      </div>
+      </div>
 
       <Dialogo aberto={configPendente !== null} aoFechar={() => setConfigPendente(null)} titulo="Importar esta configuração?">
         {configPendente && (
@@ -207,10 +217,11 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
               <li>Agenda: {agendaEstaVazia(configPendente.agenda) ? 'vazia' : 'com blocos'}</li>
               <li>{configPendente.metas_sugeridas.length} metas sugeridas</li>
               {configPendente.bolso && (
-                <li>Orçamento: renda de {reais(configPendente.bolso.renda_mensal_cents)}, {configPendente.bolso.itens.length} itens e {configPendente.bolso.metas.length} metas</li>
+                <li>Orçamento: renda de {reais(configPendente.bolso.renda_mensal_cents)}, {configPendente.bolso.itens.length} itens{!dados.config.bolso && ` e ${configPendente.bolso.metas.length} metas`}</li>
               )}
             </ul>
             {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
+            {configPendente.bolso && dados.config.bolso && <p className="mut">As metas do aparelho serão mantidas. Agora elas são editadas no Bolso.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
             {conta && <p className="mut">Vale para todos os aparelhos da conta.</p>}
             <div className="acoes">
@@ -233,7 +244,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
-              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              {tabelasDaVersao(pendente.backup.schema_version).filter((n) => n !== 'events').map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              <li>{eventosDoBackup(pendente)}</li>
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
             {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados serão mantidos.</p>}
@@ -258,7 +270,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
           <>
             <p className="mut">Exportado em {quando(pendente.backup.exported_at)}.</p>
             <ul style={{ margin: '12px 0', paddingLeft: 18 }}>
-              {tabelasDaVersao(pendente.backup.schema_version).map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              {tabelasDaVersao(pendente.backup.schema_version).filter((n) => n !== 'events').map((n) => <li key={n}>{pendente.contagem[n]} {ROTULOS[n]}</li>)}
+              <li>{eventosDoBackup(pendente)}</li>
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
             {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados do aparelho serão mantidos.</p>}
@@ -276,19 +289,29 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   )
 }
 
-/** Texto do aviso "O que sai do aparelho" (RN72), o mesmo na primeira vez e na consulta em Ajustes. */
+/** Com a chave da IA guardada, o que sai do aparelho: a frase do Falar e, no Perguntar, a pergunta com o resumo do assunto. */
+const SAI_PARA_A_IA = 'Com a chave da IA guardada, vão para a IA do Google a frase que você dita no Falar e, quando você usa o Perguntar, a pergunta com um resumo dos dados do assunto.'
+
+/** Linha dos eventos no diálogo de restauração: só o backup v5 os traz; os mais antigos não mexem neles (RN227). */
+const eventosDoBackup = (b: Extract<ResultadoBackup, { ok: true }>) =>
+  (b.backup.schema_version >= 5 ? `Eventos da agenda: ${b.contagem.events ?? 0}` : 'Eventos da agenda: não fazem parte deste backup e ficam como estão.')
+
+/** Texto do aviso "O que sai do aparelho" (RN72), o mesmo na primeira vez e na consulta em Ajustes. O trecho do Perguntar é o do aviso dele (RN287). */
 function OQueSai() {
   return (
     <>
-      <p style={{ marginTop: 8 }}>Para entender a frase, o app envia para a IA do Google (Gemini), pela internet:</p>
+      <h4 className="saih">Falar</h4>
+      <p>Para entender a frase, o app envia para a IA do Google (Gemini), pela internet:</p>
       <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
         <li>a frase que você ditar ou digitar (ela pode ter seu peso, sono e gastos de hoje);</li>
         <li>a data de hoje e os nomes das categorias, das áreas e das metas de hoje.</li>
       </ul>
-      <p>Não envia: seu histórico, pesos anteriores, orçamento, renda, metas de poupança nem o backup.</p>
+      <p>No Falar, não envia: seu histórico, pesos anteriores, orçamento, renda, metas de poupança nem o backup.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a frase e a resposta para melhorar os produtos dele.</b> Revisores humanos podem ler esse conteúdo, sem ligação com sua conta nem com a chave. O próprio Google pede para não enviar dado sensível ou pessoal no nível gratuito.</p>
       <p style={{ marginTop: 8 }}>Se isso incomoda, ative o faturamento no projeto da chave (no nível pago o Google diz que não usa o conteúdo para melhorar produtos) ou preencha à mão.</p>
       <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O nível gratuito tem limite de uso por minuto e por dia. Prefira uma chave só para este app, restrita à API do Gemini.</p>
+      <h4 className="saih">Perguntar</h4>
+      <AvisoPerguntar />
     </>
   )
 }
@@ -421,6 +444,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
             {formulario}
           </>
         )}
+        <p className="help">Perguntar usa esta mesma chave.</p>
         <button type="button" className="ghost" style={{ marginTop: 8, paddingLeft: 0 }} onClick={() => setDlg({ tipo: 'texto' })}>O que sai do aparelho</button>
       </section>
 
@@ -436,7 +460,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
         </div>
       </Dialogo>
       <Dialogo aberto={dlg?.tipo === 'remover'} aoFechar={() => setDlg(null)} titulo="Remover a chave?">
-        <p className="mut">O Falar será desligado. Seus registros não mudam.</p>
+        <p className="mut">O Falar e o Perguntar serão desligados. Seus registros não mudam.</p>
         <div className="acoes">
           <button type="button" className="btn2 danger" onClick={() => void remover()}>Remover chave</button>
           <button type="button" className="btn2" onClick={() => setDlg(null)}>Cancelar</button>

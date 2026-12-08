@@ -34,7 +34,10 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
   const existente = dados.checkins.find((c) => c.id === `${hoje}:night`)
   const metas = metasDoDia(dados, hoje)
   const titulo = useRef<HTMLHeadingElement>(null)
-  useEffect(() => titulo.current?.focus(), [])
+  // aberto pelo microfone do Hoje, o foco já está no campo do Falar e fica lá (RN259)
+  useEffect(() => {
+    if (!document.activeElement?.closest('.falar')) titulo.current?.focus()
+  }, [])
 
   const [feitas, setFeitas] = useState<Record<string, boolean>>(() => Object.fromEntries(metas.map((g) => [g.id, g.done])))
   const [treino, setTreino] = useState<WorkoutStatus | null>(existente?.workout_status ?? null)

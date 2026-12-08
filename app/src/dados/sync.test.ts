@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   abrirBanco, ajustarFixo, alternarFolga, carregarTudo, desfazerAporte, gerarFixos, importarConfiguracao, importarTabelas, registrarAporte,
-  registrarGastos, removerFixo, removerGastoAvulso, salvarAgua, salvarChaveIa, salvarManha, salvarNoite, tabelasDe, type Banco,
+  apagarEvento, apagarOcorrencia, registrarGastos, removerFixo, removerGastoAvulso, salvarAgua, salvarChaveIa, salvarEvento, salvarManha, salvarNoite, tabelasDe, type Banco,
 } from './banco'
 import { usarVersao } from './banco-sync'
 import { entrar, lerSessao, reautenticar, sair, tokenValido } from './sessao'
@@ -12,6 +12,7 @@ import { configDoBuild, criarCliente, ErroHttp, SUPABASE, type ClienteSync } fro
 import { criarServidorFalso, type ServidorFalso } from './teste/servidor-falso'
 import { montarBackup, validarArquivoConfiguracao, validarBackup } from '../dominio/backup'
 import { estadoDoIndicador, FORMATO, normalizarEmail, paraRemoto } from '../dominio/sync'
+import { resumoDoConteudo, rotuloDaVersao } from '../telas/sync-textos'
 
 // Tudo fictício: e-mails, senha, endereço do servidor, chaves e valores.
 const URL_FALSA = 'https://sincronizacao.exemplo.invalid'
@@ -1055,5 +1056,97 @@ describe('o que nunca sai do aparelho', () => {
     const e = await a.cliente.rpc('sync_receber', { p_cursor: 0, p_limite: 1 }, sessao!.access_token).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(ErroHttp)
     expect(JSON.stringify(e) + String(e)).not.toContain(sessao!.access_token)
+  })
+})
+
+describe('eventos da agenda na sincronização', () => {
+  const SERIE = { title: 'Treino', area_slug: 'treino' as const, day: DIA, start: '20:00', duration_min: 105, note: null, weekdays: [1, 3, 5], until: '2027-03-02' }
+  let a: Aparelho
+  let b: Aparelho
+  /** Liga os dois aparelhos; `com002` diz se o servidor já conhece a tabela `events` (migração 002). */
+  async function ligarOsDois(com002: boolean) {
+    servidor = criarServidorFalso({ agora: () => agoraServidor, senha: SENHA, liberados: [EMAIL], tabelasExtras: com002 ? ['events'] : [] })
+    a = await aparelho('iPhone')
+    b = await aparelho('Mac')
+    await ligar(a)
+    await ligar(b)
+    passar(MIN)
+  }
+  const eventos = async (x: Aparelho) => (await carregarTudo(x.db)).events
+
+  it('evento criado num aparelho chega no outro; apagar também viaja; nenhum XP muda (CA242, RN231)', async () => {
+    await ligarOsDois(true)
+    await manha(b, 8)
+    await sync(b)
+    const xpAntes = (await carregarTudo(b.db)).xp_events
+    await salvarEvento(a.db, 'e1', { ...SERIE, weekdays: [], until: null, title: 'Reunião', area_slug: 'trabalho' })
+    await salvarEvento(a.db, 's1', SERIE)
+    await apagarOcorrencia(a.db, 's1', '2026-12-11')
+    expect(await sync(a)).toMatchObject({ estado: 'ok' })
+    expect(servidor.linhas(EMAIL).filter((l) => l.tabela === 'events').map((l) => [l.id, l.formato])).toEqual([['e1', FORMATO], ['s1', FORMATO]])
+    expect(await sync(b)).toMatchObject({ estado: 'ok', mudouLocal: true })
+    expect(await eventos(b)).toEqual(await eventos(a))
+    expect((await eventos(b)).find((e) => e.id === 's1')?.exceptions).toEqual({ '2026-12-11': { deleted: true } })
+    expect((await carregarTudo(b.db)).xp_events).toEqual(xpAntes)
+    expect(await pendentes(b)).toBe(0)
+    passar(MIN)
+    await apagarEvento(b.db, 'e1')
+    await sync(b)
+    await sync(a)
+    expect((await eventos(a)).map((e) => e.id)).toEqual(['s1'])
+  })
+  it('a mesma série alterada nos dois sem rede: vence a última, inteira, e a outra fica em "Versões substituídas" (CA242, RN229)', async () => {
+    await ligarOsDois(true)
+    await salvarEvento(a.db, 's1', SERIE)
+    await sync(a)
+    await sync(b)
+    passar(MIN)
+    await apagarOcorrencia(a.db, 's1', '2026-12-11')
+    passar(15 * MIN)
+    await salvarEvento(b.db, 's1', { ...SERIE, title: 'Academia' })
+    await sync(b)
+    const r = await sync(a)
+    expect(r.conflitos).toBeGreaterThan(0)
+    await sync(b)
+    for (const x of [a, b]) expect(await eventos(x)).toMatchObject([{ id: 's1', title: 'Academia', exceptions: {} }])
+    const [v] = (await substituidas(a)).filter((s) => s.tabela === 'events')
+    expect(v).toMatchObject({ id: 's1', perdeu: { aparelho: 'iPhone', dados: { title: 'Treino' } }, ficou: { aparelho: 'Mac', dados: { title: 'Academia' } } })
+    expect(rotuloDaVersao(v)).toBe('Evento')
+    expect(resumoDoConteudo('events', v.perdeu.dados)).toBe('Treino, 07/12, 20:00, repete')
+    expect((await carregarTudo(a.db)).sync.novosConflitos).toBeGreaterThan(0)
+  })
+  it('evento recebido fora das regras é descartado e contado, e campo desconhecido não é gravado (CA242)', async () => {
+    await ligarOsDois(true)
+    const bom = { id: 'bom', ...SERIE, exceptions: {}, ics_uid: null, ics_edited: false, created_at: '2026-12-07T12:00:00.000Z' }
+    const sessao = await lerSessao(b.db)
+    const itens = [
+      { tabela: 'events', id: 'bom', dados: { ...bom, campo_estranho: '<img src=x>', exceptions: { '2026-12-09': { deleted: true, lixo: 1 } } } },
+      { tabela: 'events', id: 'dias', dados: { ...bom, id: 'dias', weekdays: [5, 1] } },
+      { tabela: 'events', id: 'longo', dados: { ...bom, id: 'longo', duration_min: 2000 } },
+      { tabela: 'events', id: 'outro', dados: { ...bom, id: 'diferente' } },
+    ]
+    await b.cliente.rpc('sync_enviar', {
+      p_device_id: 'Mac-estranho-0001', p_mudancas: itens.map((i) => ({ ...i, excluido: false, alterado_em: new Date().toISOString(), formato: FORMATO })),
+    }, sessao!.access_token)
+    expect(await sync(a)).toMatchObject({ estado: 'ok', invalidos: 3 })
+    const lista = await eventos(a)
+    expect(lista.map((e) => e.id)).toEqual(['bom'])
+    expect(JSON.stringify(lista)).not.toMatch(/campo_estranho|lixo/)
+    expect((await carregarTudo(a.db)).xp_events).toEqual([])
+  })
+  it('servidor sem a migração 002: o evento é recusado, fica no aparelho e no backup, e o resto sincroniza (CA245)', async () => {
+    await ligarOsDois(false)
+    await salvarEvento(a.db, 'e1', { ...SERIE, weekdays: [], until: null })
+    await manha(a, 7)
+    expect(await sync(a)).toMatchObject({ estado: 'ok' })
+    const d = await carregarTudo(a.db)
+    expect(d.sync.recusados).toMatchObject([{ tabela: 'events', motivo: 'tabela_desconhecida' }])
+    expect(d.events.map((e) => e.id)).toEqual(['e1'])
+    expect(montarBackup(tabelasDe(d), new Date(), d.config).tabelas.events).toHaveLength(1)
+    expect(servidor.linhas(EMAIL).some((l) => l.tabela === 'events')).toBe(false)
+    expect(servidor.linhas(EMAIL).some((l) => l.tabela === 'checkins')).toBe(true)
+    await sync(b)
+    expect((await carregarTudo(b.db)).checkins).toHaveLength(1)
+    expect(await eventos(b)).toEqual([])
   })
 })

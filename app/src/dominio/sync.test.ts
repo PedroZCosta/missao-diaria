@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { carimboDoDia, idSync, proximoCarimbo } from './sync'
+import { carimboDoDia, deRemoto, idSync, paraRemoto, proximoCarimbo } from './sync'
 
 describe('relógio híbrido do aparelho', () => {
   const AGORA = Date.parse('2026-12-07T15:00:00.000Z')
@@ -34,5 +34,25 @@ describe('id de sincronização e carimbos fixos', () => {
   it('o carimbo da migração (meio-dia) fica acima do carimbo de fixo automático (meia-noite) do mesmo dia', () => {
     expect(carimboDoDia('2026-12-10', '00')).toBe('2026-12-10T00:00:00.000Z')
     expect(carimboDoDia('2026-12-10', '12') > carimboDoDia('2026-12-10', '00')).toBe(true)
+  })
+})
+
+describe('marca de principal na sincronização (RN239)', () => {
+  const QUANDO = '2026-12-07T12:00:05.000Z'
+  const evento = {
+    id: 'e1', title: 'Prova de Cálculo', area_slug: 'faculdade', day: '2026-12-09', start: '19:00', duration_min: 120, note: null,
+    weekdays: [], until: null, exceptions: {}, featured: true, ics_uid: null, ics_edited: false, created_at: '2026-12-07T12:00:00.000Z', updated_at: QUANDO,
+  }
+  const semMarca = Object.fromEntries(Object.entries(evento).filter(([k]) => k !== 'featured'))
+  it('o registro enviado leva `featured` (CA249)', () => {
+    expect(paraRemoto('events', evento).featured).toBe(true)
+    expect(paraRemoto('events', { ...evento, featured: false }).featured).toBe(false)
+  })
+  it('o que chega sem o campo (aparelho com o app antigo) é gravado com falso; com o campo, vale o que veio', () => {
+    expect(deRemoto('events', 'e1', semMarca, QUANDO)?.featured).toBe(false)
+    expect(deRemoto('events', 'e1', evento, QUANDO)?.featured).toBe(true)
+  })
+  it('o servidor não confere o campo: valor que não é lógico invalida o registro, sem derrubar o lote', () => {
+    for (const ruim of ['true', 1, null]) expect(deRemoto('events', 'e1', { ...evento, featured: ruim }, QUANDO)).toBeNull()
   })
 })

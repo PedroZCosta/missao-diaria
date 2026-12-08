@@ -1,3 +1,4 @@
+import { lerEvento } from './agenda'
 import { CONFIG } from './config'
 import { diasEntre, ehDiaValido } from './datas'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao, type ResultadoPersonalizacao } from './personalizacao'
@@ -46,14 +47,18 @@ const VALIDADORES: Record<keyof TabelasApp, (r: Reg) => boolean> = {
   savings_deposits: (r) => str(r.id) && str(r.meta_id) && Number.isInteger(r.amount_cents) && (r.amount_cents as number) > 0 &&
     (r.amount_cents as number) <= CONFIG.expenseMaxCents && ehDiaValido(r.day) && ehDiaValido(r.registered_day) && str(r.created_at),
   fixed_removals: (r) => typeof r.mes === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.mes) && str(r.item_id) && str(r.removed_at),
+  // a única validação de evento é `lerEvento`, a mesma do recebimento da sincronização (seção 6.2 da spec da agenda)
+  events: (r) => lerEvento(r) !== null,
 }
 export const NOMES_TABELAS = Object.keys(VALIDADORES) as (keyof TabelasApp)[]
 /** Mesma validação do backup, para um registro só (usada ao receber da sincronização). */
 export const registroValido = (nome: keyof TabelasApp, r: unknown): boolean => ehObj(r) && VALIDADORES[nome](r)
 /** Tabelas que cada versão do backup traz. v1 e v2 não conhecem aportes nem marcas de fixo removido (RN57). */
 // A v4 é a v3 com `updated_at` nos registros. Os validadores não exigem o campo: quem importa carimba tudo de novo.
+// Só a v5 traz os eventos da agenda: restaurar um backup mais antigo não mexe nos eventos do aparelho (RN227).
 const TABELAS_V2: (keyof TabelasApp)[] = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'xp_events', 'rest_days']
-export const tabelasDaVersao = (v: number): (keyof TabelasApp)[] => (v >= 3 ? NOMES_TABELAS : TABELAS_V2)
+const TABELAS_V3: (keyof TabelasApp)[] = [...TABELAS_V2, 'savings_deposits', 'fixed_removals']
+export const tabelasDaVersao = (v: number): (keyof TabelasApp)[] => (v >= 5 ? NOMES_TABELAS : v >= 3 ? TABELAS_V3 : TABELAS_V2)
 
 export type ResultadoBackup =
   // configuracao é null quando o backup é v1 (migração: o aparelho mantém a configuração atual).
@@ -81,7 +86,8 @@ export function validarBackup(bruto: unknown): ResultadoBackup {
     const ruim = lista.findIndex((r) => !ehObj(r) || !VALIDADORES[nome](r))
     if (ruim >= 0) return { ok: false, erro: `Registro ${ruim + 1} da tabela "${nome}" é inválido.` }
     contagem[nome] = lista.length
-    Object.assign(tabelas, { [nome]: lista })
+    // evento entra só com os campos conhecidos, também dentro das exceções
+    Object.assign(tabelas, { [nome]: nome === 'events' ? lista.map(lerEvento) : lista })
   }
   let configuracao: Personalizacao | null = null
   if ((v as number) >= 2) {

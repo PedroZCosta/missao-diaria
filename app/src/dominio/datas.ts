@@ -27,6 +27,14 @@ export function minutosDoDiaLogico(agora: Date, virada: number = CONFIG.rollover
   return (((l.h - virada) * 60 + l.mi) % 1440 + 1440) % 1440
 }
 
+/** Dia civil (00:00 a 24:00) e hora de relógio de parede em America/Sao_Paulo. A aba Agenda usa o dia civil, não o lógico (RN177). */
+export function localDe(instante: Date): { dia: string; hora: string; minutos: number } {
+  const l = partesLocais(instante)
+  const dois = (n: number) => String(n).padStart(2, '0')
+  return { dia: `${String(l.y).padStart(4, '0')}-${dois(l.mo)}-${dois(l.d)}`, hora: `${dois(l.h)}:${dois(l.mi)}`, minutos: l.h * 60 + l.mi }
+}
+export const diaCivil = (agora: Date): string => localDe(agora).dia
+
 export function somarDias(dia: string, n: number): string {
   return new Date(Date.parse(`${dia}T00:00:00Z`) + n * MS_DIA).toISOString().slice(0, 10)
 }
@@ -38,6 +46,15 @@ export function diasEntre(a: string, b: string): number {
 /** 0 = domingo ... 6 = sábado */
 export function diaDaSemana(dia: string): number {
   return new Date(`${dia}T00:00:00Z`).getUTCDay()
+}
+
+/** Mesmo número de dia `n` meses depois (ou antes); quando o número não existe no mês de destino, o último dia dele (RN246). */
+export function mudarMes(dia: string, n: number): string {
+  const total = +dia.slice(0, 4) * 12 + (+dia.slice(5, 7) - 1) + n
+  const ano = Math.floor(total / 12)
+  const mes = total - ano * 12
+  const ultimo = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate()
+  return `${String(ano).padStart(4, '0')}-${String(mes + 1).padStart(2, '0')}-${String(Math.min(+dia.slice(8, 10), ultimo)).padStart(2, '0')}`
 }
 
 export const ehFimDeSemana = (dia: string) => [0, 6].includes(diaDaSemana(dia))
@@ -53,6 +70,8 @@ export const nomeDia = (dia: string) => NOMES_DIA[diaDaSemana(dia)]
 export const nomeMes = (dia: string) => NOMES_MES[+dia.slice(5, 7) - 1]
 export const dataLonga = (dia: string) => `${nomeDia(dia)}, ${+dia.slice(8, 10)} de ${nomeMes(dia)}`
 export const mesDe = (dia: string) => dia.slice(0, 7)
+export const nomeDiaCurto = (dia: string) => NOMES_DIA[diaDaSemana(dia)].slice(0, 3).toLowerCase()
+export const dataCompleta = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`
 export const diaCurto = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`
 
 export const ehDiaValido = (s: unknown): s is string =>

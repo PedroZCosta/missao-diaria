@@ -1,10 +1,11 @@
 // Regras puras da sincronização, sem rede nem banco: tabelas, pendência, relógio, conflito e conversão do conteúdo.
+import { lerEvento } from './agenda'
 import { totalAgua, type EstadoAgua } from './agua'
 import { registroValido } from './backup'
 import { validarPersonalizacao } from './personalizacao'
 
 /** Stores que sincronizam, registro inteiro. `xp_events` fica de fora: é derivado e cada aparelho recalcula o seu. */
-export const TABELAS_SYNC = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'rest_days', 'savings_deposits', 'fixed_removals'] as const
+export const TABELAS_SYNC = ['checkins', 'goals', 'weights', 'expenses', 'water_logs', 'rest_days', 'savings_deposits', 'fixed_removals', 'events'] as const
 export type TabelaSync = (typeof TABELAS_SYNC)[number]
 
 /** Tabela lógica da configuração pessoal (um documento só, guardado em `meta`). */
@@ -41,7 +42,7 @@ export const carimboDoDia = (day: string, hora: '00' | '12'): string => `${day}T
 // ---------- conteúdo que viaja e regra de conflito ----------
 
 /** Versão do conteúdo enviado, igual à do backup. Aparelho que recebe um formato maior para e pede atualização (RN159). */
-export const FORMATO = 4
+export const FORMATO = 5
 export type TabelaRemota = TabelaSync | typeof TABELA_CONFIG
 export const TABELAS_REMOTAS: readonly string[] = [...TABELAS_SYNC, TABELA_CONFIG]
 export type Conteudo = Record<string, unknown>
@@ -68,6 +69,8 @@ const txtOuNulo: Campo = (v) => v === null || typeof v === 'string'
 const numero: Campo = (v) => typeof v === 'number' && Number.isFinite(v)
 const numOuNulo: Campo = (v) => v === null || numero(v)
 const logico: Campo = (v) => typeof v === 'boolean'
+const lista: Campo = (v) => Array.isArray(v)
+const objeto: Campo = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 /**
  * Campos que cada tabela conhece, com o tipo de cada um. Só eles viajam e só eles são gravados ao receber:
  * campo desconhecido é ignorado, e campo conhecido com tipo errado invalida o registro (as regras do backup conferem os obrigatórios).
@@ -81,6 +84,10 @@ const CAMPOS: Record<TabelaSync, Record<string, Campo>> = {
   rest_days: { day: txt, updated_at: txt },
   savings_deposits: { id: txt, meta_id: txt, amount_cents: numero, day: txt, registered_day: txt, created_at: txt, updated_at: txt },
   fixed_removals: { mes: txt, item_id: txt, removed_at: txt, updated_at: txt },
+  events: {
+    id: txt, title: txt, area_slug: txt, day: txt, start: txt, duration_min: numero, note: txtOuNulo, weekdays: lista, until: txtOuNulo, exceptions: objeto,
+    featured: logico, ics_uid: txtOuNulo, ics_edited: logico, created_at: txt, updated_at: txt,
+  },
 }
 
 /** Tira o caractere nulo dos textos: o servidor (jsonb) recusaria o lote inteiro por causa dele, e o item nunca sairia da fila. */
@@ -110,6 +117,13 @@ export function deRemoto(tabela: TabelaRemota, id: string, dados: unknown, alter
   if (tabela === TABELA_CONFIG) {
     const r = validarPersonalizacao(dados)
     return r.ok && id === ID_CONFIG ? (r.config as unknown as Conteudo) : null
+  }
+  if (tabela === 'events') {
+    // evento: a validação e a limpeza (inclusive dentro das exceções) são as de `lerEvento`
+    const e = lerEvento(dados)
+    if (!e || e.id !== id) return null
+    const updated_at = typeof e.updated_at === 'string' && !Number.isNaN(Date.parse(e.updated_at)) ? e.updated_at : alteradoEm
+    return { ...e, updated_at, created_at: e.created_at || updated_at }
   }
   if (!registroValido(tabela, dados)) return null
   const r: Conteudo = {}
