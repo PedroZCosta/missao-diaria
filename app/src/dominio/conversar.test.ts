@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { resumoDoMes, sobraPrevista, type Bolso } from './bolso'
 import {
-  ASSUNTOS, contextoDe, contextoDoBolso, diasDeRotina, LIMITES_CONVERSA, limparResposta, montarPedidoConversa, PROMPT_CONVERSA, resumoDosDias, textoDoContexto, textoSeguro,
+  ASSUNTOS, contextoDe, contextoDoBolso, contextoDoHoje, diasDeRotina, LIMITES_CONVERSA, limparResposta, montarPedidoConversa, PROMPT_CONVERSA, resumoDosDias, textoDoContexto, textoSeguro,
   trocasDoAssunto, trocasEnviadas, type Assunto, type EntradaConversa, type Troca,
 } from './conversar'
 import { montarPedidoBolso } from './conversar-ajustes'
+import { montarPedidoHoje } from './conversar-hoje'
 import { somarDias } from './datas'
 import { personalizacaoPadrao } from './personalizacao'
 import { limitesDaSemana, resumoDaSemana } from './semana'
@@ -173,12 +174,12 @@ describe('contexto por assunto (RN273 a RN278)', () => {
     expect(t.hoje).not.toContain('Prova')
   })
   it('Hoje: check-ins, água, metas, agenda do dia com a situação, ontem e médias de 7 dias', () => {
-    const d = dados<{ manha: object; noite: object; agua_ml: number; meta_agua_ml: number; metas: object[]; agenda_hoje: Tabela; ontem: object; media_7d: object; sequencia_dias: number }>('hoje', cheia())
+    const d = dados<{ manha: object; noite: object; agua_ml: number; meta_agua_ml: number; metas: object; agenda_hoje: Tabela; ontem: object; media_7d: object; sequencia_dias: number }>('hoje', cheia())
     expect(d.manha).toEqual({ feito: true, peso_kg: 78.4, sono_h: 7.5, meta_sono_h: 8, energia: 4 })
     expect(d.noite).toEqual({ feito: false, treino: null, dieta: null })
     // hoje sem registro de água é zero bebido até agora, como a tela mostra
     expect([d.agua_ml, d.meta_agua_ml]).toEqual([0, 3000])
-    expect(d.metas).toEqual([{ n: 1, titulo: 'Estudar o capítulo 3', area: 'Estudo', feita: false }])
+    expect(d.metas).toEqual({ colunas: ['ref', 'titulo', 'area', 'feita'], linhas: [['h1', 'Estudar o capítulo 3', 'Estudo', false]] })
     expect(d.agenda_hoje.linhas).toEqual([['07:00', '16:00', 'Trabalho', 'Trabalho', false, 'agora']])
     expect(d.ontem).toMatchObject({ peso_kg: 78.6, sono_h: 6.5, agua_ml: 3000, treino: 'treinei', dieta: 'no_plano', metas_total: null })
     expect(d.media_7d).toEqual({ sono_h: 7, energia: 3.5, agua_ml: 3000, peso_kg: 78.5 })
@@ -416,6 +417,8 @@ describe('TRAVA: o que nunca sai do aparelho (RN273)', () => {
     ...ASSUNTOS.map((a) => [a, JSON.stringify(montarPedidoConversa(textoDoContexto(a, tudo as EntradaConversa), 'como estou?', [{ pergunta: 'oi', resposta: 'olá' }]))] as const),
     // o pedido que o Bolso envia de fato, com a instrução e o esquema das propostas (Adendo 1)
     ['bolso com ajustes', JSON.stringify(montarPedidoBolso(contextoDoBolso(tudo as EntradaConversa).texto, 'como estou?', [{ pergunta: 'oi', resposta: 'olá' }]))] as const,
+    // o pedido que o Hoje envia de fato, com metas por ref, ajustes de água e peso e o esquema das propostas
+    ['hoje com ajustes', JSON.stringify(montarPedidoHoje(contextoDoHoje(tudo as EntradaConversa).texto, 'como estou?', [{ pergunta: 'oi', resposta: 'olá' }]))] as const,
   ]
 
   it.each(pedidos)('assunto %s: sem chave, e-mail, token, nome, identificador, carimbo, nota ou XP', (a, corpo) => {

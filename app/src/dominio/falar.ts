@@ -1,6 +1,6 @@
 // Falar: interpretação e validação da resposta da IA (spec RN78 a RN105). Regras puras, sem rede e sem banco.
 // A resposta é dado não confiável: só entram os campos da tela, cada um pela mesma regra do campo manual.
-import { litros, totalAgua, type EstadoAgua } from './agua'
+import { aguaDoTotal, litros, totalAgua, type EstadoAgua } from './agua'
 import { CHAVES_ORCAMENTO, ehFixo, fixosDoMes, idFixo, itemDoFixo, type Bolso, type ItemBolso } from './bolso'
 import { CATEGORIAS_GASTO, CONFIG } from './config'
 import { lerReais, reais } from './dinheiro'
@@ -234,12 +234,8 @@ export const NOME_TREINO: Record<WorkoutStatus, string> = { done: 'Treinei', res
 const DIETA: Record<string, 1 | 2 | 3> = { no_plano: 3, mais_ou_menos: 2, fugi: 1 }
 export const NOME_DIETA: Record<1 | 2 | 3, string> = { 3: 'No plano', 2: 'Mais ou menos', 1: 'Fugi do plano' }
 
-/** RN95: total do dia no múltiplo de 250 ml mais próximo, primeiro em garrafas de 1,5 L e depois em meios copos. */
-export function aguaDoTotal(ml: number): EstadoAgua {
-  const total = Math.round(ml / CONFIG.halfCupMl) * CONFIG.halfCupMl
-  const garrafas = Math.min(2, Math.floor(total / CONFIG.bottleMl))
-  return { bottle1: garrafas >= 1, bottle2: garrafas >= 2, half_cups: (total - garrafas * CONFIG.bottleMl) / CONFIG.halfCupMl }
-}
+// RN95: `aguaDoTotal` mora em dominio/agua (o Perguntar no Hoje usa a mesma); fica exportada daqui para o Falar não mudar
+export { aguaDoTotal }
 
 export function aplicarNoite(
   bruto: unknown, form: FormNoite, apoio: { metas: Pick<DayGoal, 'id' | 'position' | 'title'>[]; itens: ItemBolso[] },

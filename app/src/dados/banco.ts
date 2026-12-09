@@ -1,6 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction, type StoreNames } from 'idb'
 import { eventosXpDoDia } from '../dominio/xp'
-import { totalAgua, type EstadoAgua } from '../dominio/agua'
+import { aguaDoTotal, aguaVazia, totalAgua, type EstadoAgua } from '../dominio/agua'
+import { CONFIG } from '../dominio/config'
+import { lerPeso } from '../dominio/peso'
 import { validarChave } from '../dominio/falar'
 import { ehDiaValido } from '../dominio/datas'
 import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS_SYNC, type Pendente, type TabelaSync } from '../dominio/sync'
@@ -471,6 +473,123 @@ export async function alternarMeta(db: Banco, id: string): Promise<void> {
     await recalcularXp(tx, g.day)
   }
   await tx.done
+}
+
+// ---------- água, meta do dia e peso pela conversa (contrato "Perguntar no Hoje com ajustes", seção 2.2) ----------
+// Mesmo modelo de `lancarGasto` e `desfazerGasto`: relê na transação, confere o carimbo esperado, grava, relê o "depois", recalcula
+// o XP e devolve tudo para o Desfazer. A tela continua com `salvarAgua` e `alternarMeta`.
+
+/**
+ * `mudou`: o carimbo não é o esperado, ou o registro apareceu ou sumiu (traz o atual). `invalido`: acréscimo fora da regra, total acima
+ * de 6.000 ml ou peso fora de 30 a 300 kg. Em `ok`, `antes` e `depois` servem ao desfazer.
+ */
+export type ResultadoHoje<T> =
+  | { estado: 'ok'; antes: T | null; depois: T }
+  | { estado: 'mudou'; atual: T | null }
+  | { estado: 'invalido' }
+
+/** Soma `acrescimoMl` ao total gravado do dia, sem nunca substituir. `esperado`: `updated_at` do registro na cópia, ou null se não havia. */
+export async function somarAgua(db: Banco, day: string, acrescimoMl: number, esperado: string | null): Promise<ResultadoHoje<WaterLog>> {
+  if (!Number.isInteger(acrescimoMl) || acrescimoMl <= 0) return { estado: 'invalido' }
+  const tx = abrirTx(db)
+  const atual = (await tx.objectStore('water_logs').get(day)) ?? null
+  if ((atual?.updated_at ?? null) !== esperado) {
+    await tx.done
+    return { estado: 'mudou', atual }
+  }
+  const antes = totalAgua(atual ?? aguaVazia())
+  const novo = aguaDoTotal(antes + acrescimoMl)
+  // o arredondamento a 250 ml não pode zerar o acréscimo nem passar do máximo do dia
+  if (totalAgua(novo) <= antes || totalAgua(novo) > CONFIG.waterMaxMl) {
+    await tx.done
+    return { estado: 'invalido' }
+  }
+  await gravarAgua(tx, day, novo)
+  await recalcularXp(tx, day)
+  const depois = (await tx.objectStore('water_logs').get(day)) as WaterLog
+  await tx.done
+  return { estado: 'ok', antes: atual, depois }
+}
+
+/**
+ * Devolve a água a `antes`, só se o registro ainda é o `depois`. Sem registro antes, grava o dia vazio em vez de apagar: a tela trata
+ * ausência e zero do mesmo jeito, e o registro volta a ser usado no mesmo dia. Recalcula o XP.
+ */
+export async function desfazerAgua(db: Banco, antes: WaterLog | null, depois: WaterLog): Promise<boolean> {
+  const tx = abrirTx(db)
+  const atual = await tx.objectStore('water_logs').get(depois.day)
+  const intacto = atual?.updated_at === depois.updated_at
+  if (intacto) {
+    await gravarAgua(tx, depois.day, antes ?? aguaVazia())
+    await recalcularXp(tx, depois.day)
+  }
+  await tx.done
+  return intacto
+}
+
+/** Define `done` da meta, sem alternar e sem mexer em título, área ou posição. Carimbo diferente, meta sumida ou já no estado pedido: `mudou`. */
+export async function definirMetaDoDia(db: Banco, id: string, done: boolean, esperado: string): Promise<ResultadoHoje<DayGoal>> {
+  const tx = abrirTx(db)
+  const atual = (await tx.objectStore('goals').get(id)) ?? null
+  if (!atual || atual.updated_at !== esperado || atual.done === done) {
+    await tx.done
+    return { estado: 'mudou', atual }
+  }
+  await gravar(tx, 'goals', { ...atual, done })
+  await recalcularXp(tx, atual.day)
+  const depois = (await tx.objectStore('goals').get(id)) as DayGoal
+  await tx.done
+  return { estado: 'ok', antes: atual, depois }
+}
+
+/** Devolve o `done` de `antes`, só se a meta ainda é o `depois`. Recalcula o XP. */
+export async function desfazerMetaDoDia(db: Banco, antes: DayGoal, depois: DayGoal): Promise<boolean> {
+  const tx = abrirTx(db)
+  const atual = await tx.objectStore('goals').get(depois.id)
+  const intacto = atual?.updated_at === depois.updated_at
+  if (atual && intacto) {
+    await gravar(tx, 'goals', { ...atual, done: antes.done })
+    await recalcularXp(tx, atual.day)
+  }
+  await tx.done
+  return intacto
+}
+
+/**
+ * Grava o peso manual do dia (`${day}:manual`) sem tocar no check-in. `esperado`: carimbo do registro manual do dia, ou null se não havia;
+ * `esperadoAtalhos`: carimbo do peso de Atalhos do dia (`${day}:shortcuts`), ou null. Qualquer um diferente na transação: `mudou`.
+ * Valida de novo com `lerPeso`; a confirmação de peso fora da faixa de 3 kg fica na tela, como no check-in.
+ */
+export async function registrarPeso(db: Banco, day: string, kg: number, esperado: string | null, esperadoAtalhos: string | null): Promise<ResultadoHoje<WeightEntry>> {
+  const lido = lerPeso(String(kg))
+  if (!lido.ok) return { estado: 'invalido' }
+  const id = `${day}:manual`
+  const tx = abrirTx(db)
+  const atual = (await tx.objectStore('weights').get(id)) ?? null
+  const atalhos = (await tx.objectStore('weights').get(`${day}:shortcuts`)) ?? null
+  if ((atual?.updated_at ?? null) !== esperado || (atalhos?.updated_at ?? null) !== esperadoAtalhos) {
+    await tx.done
+    return { estado: 'mudou', atual }
+  }
+  await gravar(tx, 'weights', { id, day, weight_kg: lido.kg, source: 'manual', measured_at: agora() })
+  await recalcularXp(tx, day)
+  const depois = (await tx.objectStore('weights').get(id)) as WeightEntry
+  await tx.done
+  return { estado: 'ok', antes: atual, depois }
+}
+
+/** Regrava o manual de `antes`, ou apaga o manual do dia quando `antes` é null (volta a valer o de Atalhos, se houver). Recalcula o XP. */
+export async function desfazerPeso(db: Banco, antes: WeightEntry | null, depois: WeightEntry): Promise<boolean> {
+  const tx = abrirTx(db)
+  const atual = await tx.objectStore('weights').get(depois.id)
+  const intacto = atual?.updated_at === depois.updated_at
+  if (intacto) {
+    if (antes) await gravar(tx, 'weights', antes)
+    else await apagar(tx, 'weights', depois.id)
+    await recalcularXp(tx, depois.day)
+  }
+  await tx.done
+  return intacto
 }
 
 export async function alternarFolga(db: Banco, day: string): Promise<void> {
