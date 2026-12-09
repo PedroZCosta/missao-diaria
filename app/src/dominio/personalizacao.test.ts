@@ -45,13 +45,13 @@ describe('validação da configuração', () => {
     ['arquivo de outro app', { ...arquivo, app: 'outro' }],
     ['tipo ausente', { ...arquivo, tipo: undefined }],
     ['versão desconhecida', { ...arquivo, versao: 7 }],
-    ['área desconhecida', { ...arquivo, areas: { lazer: 'Lazer' } }],
+    ['área desconhecida', { ...arquivo, areas: { pet: 'Pet' } }],
     ['nome de área vazio', { ...arquivo, areas: { trabalho: ' ' } }],
     ['hora inválida', { ...arquivo, agenda: { semana: { seg: [{ inicio: '25:00', titulo: 'x', area: 'sono' }] } } }],
     ['fim antes do início', { ...arquivo, agenda: { semana: { seg: [{ inicio: '10:00', fim: '09:00', titulo: 'x', area: 'sono' }] } } }],
     ['dia da semana inválido', { ...arquivo, agenda: { semana: { segunda: [] } } }],
     ['data especial inválida', { ...arquivo, agenda: { especiais: { '2026-13-45': [] } } }],
-    ['área de bloco inválida', { ...arquivo, agenda: { semana: { seg: [{ inicio: '09:00', titulo: 'x', area: 'lazer' }] } } }],
+    ['área de bloco inválida', { ...arquivo, agenda: { semana: { seg: [{ inicio: '09:00', titulo: 'x', area: 'pet' }] } } }],
     ['período invertido', { ...arquivo, agenda: { periodo: { inicio: '2027-01-02', fim: '2027-01-01' } } }],
     ['meta sugerida sem título', { ...arquivo, metas_sugeridas: [{ area: 'treino' }] }],
     ['nome gigante', { ...arquivo, nome: 'x'.repeat(41) }],
@@ -78,9 +78,9 @@ describe('agenda do dia', () => {
 describe('backup v1 e v2', () => {
   const config = validarArquivoConfiguracao(arquivo)
   const cfg = config.ok ? config.config : personalizacaoPadrao()
-  it('o backup atual (v5) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
+  it('o backup atual (v6) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
     const b = montarBackup(vazio, agora, cfg)
-    expect(b.schema_version).toBe(5)
+    expect(b.schema_version).toBe(6)
     const r = validarBackup(JSON.parse(JSON.stringify(b)))
     expect(r.ok && r.configuracao).toEqual(cfg)
   })

@@ -16,13 +16,11 @@ import { metaAguaBatida, type EstadoAgua } from '../dominio/agua'
 import { ehFolga } from '../dominio/sequencia'
 import { checkinPendente } from '../dominio/sugestoes'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
-import { AREAS } from '../dominio/tipos'
-import { corDaArea, nomeDaArea } from './AgendaFolha'
+import { corDaArea, nomeDaArea } from '../dominio/areas'
 import { ERRO_LONGO_MS, ICONE_ESTADO, indicadorDe, NOME_ESTADO } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const minutos = (h: string) => +h.slice(0, 2) * 60 + +h.slice(3, 5)
-const cor = (a: string) => (a === 'comunidade' ? 'var(--comunidade)' : AREAS[a as keyof typeof AREAS].cor)
 
 export function Hoje({ ctx }: { ctx: Ctx }) {
   const { dados, hoje, agora, db } = ctx
@@ -40,7 +38,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
   const horaDe = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: CONFIG.timezone }) : '')
   const folgaDeclarada = dados.rest_days.some((r) => r.day === hoje)
   const folga = ehFolga(hoje, new Set(dados.rest_days.map((r) => r.day)))
-  const nomeArea = dados.config.areas
+  const nomeArea = dados.config
   const agenda = agendaDoDia(dados.config.agenda, hoje)
   const periodo = dados.config.agenda.periodo
   const agoraMin = minutosDoDiaLogico(agora) + CONFIG.rolloverHour * 60
@@ -156,7 +154,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
           {destaque.linhas.map((o) => {
             const fim = fimDe(o.start, o.duration_min)
             return (
-              <div key={`${o.evento_id}|${o.chave}`} className={`prinl ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug) }}>
+              <div key={`${o.evento_id}|${o.chave}`} className={`prinl ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug, nomeArea) }}>
                 <Icone nome="star" className="estrela" />
                 <span className="sp">
                   <b>{o.title}</b>
@@ -180,15 +178,15 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
 
       <h2>Metas de hoje</h2>
       {metas.length ? metas.map((g) => (
-        <button key={g.id} type="button" className="goal" role="checkbox" aria-checked={g.done} onClick={() => marcar(g.id)} style={{ ['--c' as string]: AREAS[g.area_slug].cor }}>
+        <button key={g.id} type="button" className="goal" role="checkbox" aria-checked={g.done} onClick={() => marcar(g.id)} style={{ ['--c' as string]: corDaArea(g.area_slug, nomeArea) }}>
           <span className="box"><Icone nome="check" /></span>
-          <span className="gt"><span>{g.title}</span><small>{nomeArea[g.area_slug]}</small></span>
+          <span className="gt"><span>{g.title}</span><small>{nomeDaArea(g.area_slug, nomeArea)}</small></span>
           <span className="xp">+{CONFIG.xp.goalDone} XP</span>
         </button>
       )) : (
         <div className="empty">
           <Icone nome="sun" />
-          <b>Sem metas para hoje</b>Faça o check-in da manhã e escolha 3 metas em menos de 1 minuto.<br />
+          <b>Sem metas para hoje</b>Faça o check-in da manhã e escolha até 6 metas em menos de 1 minuto.<br />
           <button type="button" className="ghost" onClick={() => ctx.irPara('manha')}>Escolher metas</button>
         </div>
       )}
@@ -209,7 +207,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
         <>
           {concluida && !diaTodo && <p className="mut" style={{ padding: '4px 0' }}>Agenda de hoje concluída.</p>}
           {visiveis.map((a) => (
-            <div key={a.chave} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: cor(a.area) }}>
+            <div key={a.chave} className={`ag ${a.passou ? 'past' : a.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(a.area, nomeArea) }}>
               <b>{a.inicio}</b>
               <span className="sp">{a.principal && <><Icone nome="star" className="estrela" /><span className="sr">Principal: </span></>}{a.titulo}{a.fim && <small className="num">até {a.fim}</small>}</span>
               {a.passou ? <span className="st"><Icone nome="check" />Passou</span> : a.agora ? <span className="st">Agora</span> : null}

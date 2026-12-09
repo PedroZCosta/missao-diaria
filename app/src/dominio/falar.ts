@@ -8,7 +8,7 @@ import { LIMITES } from './falar-prompts'
 import type { Sugestao } from './personalizacao'
 import { formatarKg, precisaConfirmarPeso } from './peso'
 import type { MetaRascunho } from './sugestoes'
-import { AREA_SLUGS, type AreaSlug, type DayGoal, type Expense, type WorkoutStatus } from './tipos'
+import { AREAS_PRONTAS, MAX_METAS_DIA, type AreaId, type DayGoal, type Expense, type WorkoutStatus } from './tipos'
 
 // ---------- chave (RN64, RN66) ----------
 
@@ -145,7 +145,7 @@ export function aplicarManha(bruto: unknown, form: FormManha, apoio: { ultimoPes
     }
   }
 
-  // metas: só posições vazias, em ordem; nunca troca uma preenchida (RN91)
+  // metas: só posições vazias, em ordem, criando linhas novas até 6; nunca troca uma preenchida (RN91, RN330)
   const faladas = listaDe(b.metas).filter(ehObj)
   let entraram = 0
   let cortadas = 0
@@ -154,11 +154,12 @@ export function aplicarManha(bruto: unknown, form: FormManha, apoio: { ultimoPes
     const title = cortar(inteiro, 80)
     if (!title) return
     if (novo.metas.some((x) => semAcento(x.title) === semAcento(title))) return // já está na tela
-    const vaga = i < 3 ? novo.metas.findIndex((x) => !x.title.trim()) : -1
+    let vaga = i < MAX_METAS_DIA ? novo.metas.findIndex((x) => !x.title.trim()) : -1
+    if (vaga < 0 && i < MAX_METAS_DIA && novo.metas.length < MAX_METAS_DIA) vaga = novo.metas.push({ title: '', area_slug: 'trabalho' }) - 1
     if (vaga < 0) return void naoEntrou.push({ trecho: title, motivo: 'não coube: limpe uma meta para trocar' })
     const sugerida = apoio.sugestoes.find((s) => semAcento(s.titulo) === semAcento(title))?.area
-    const daIa = typeof m.area === 'string' ? AREA_SLUGS.find((a) => a === (m.area as string).toLowerCase()) : undefined
-    const area_slug: AreaSlug = sugerida ?? daIa ?? novo.metas[vaga].area_slug
+    const daIa = typeof m.area === 'string' ? AREAS_PRONTAS.find((a) => a === (m.area as string).toLowerCase()) : undefined
+    const area_slug: AreaId = sugerida ?? daIa ?? novo.metas[vaga].area_slug
     novo.metas[vaga] = { title, area_slug }
     marcas.metas[vaga] = {}
     entraram++

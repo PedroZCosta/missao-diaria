@@ -15,6 +15,7 @@ import { CONFIG } from '../dominio/config'
 import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 import { TABELAS_SYNC } from '../dominio/sync'
+import { SecaoAreas } from './SecaoAreas'
 import { SecaoSync } from './SecaoSync'
 import { MENSAGEM_COTA, MENSAGEM_NAO_LIBERADA, milhar, quando, ROTULOS } from './sync-textos'
 
@@ -186,6 +187,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. {conta ? 'Vai junto no backup e na sincronização.' : 'Fica só neste aparelho e vai junto no backup.'}</p>
       </section>
 
+      <SecaoAreas ctx={ctx} />
+
       <SecaoFalar ctx={ctx} />
 
       </div>
@@ -204,7 +207,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <h2>Sobre</h2>
       <section className="card">
         <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v4 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 traz os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
+        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v5 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 e a v6 trazem os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
       </div>
       </div>
@@ -222,6 +225,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </ul>
             {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
             {configPendente.bolso && dados.config.bolso && <p className="mut">As metas do aparelho serão mantidas. Agora elas são editadas no Bolso.</p>}
+            {configPendente.areas_proprias.length > 0 && dados.config.areas_proprias.length > 0 && <p className="mut">Suas áreas do aparelho serão mantidas.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
             {conta && <p className="mut">Vale para todos os aparelhos da conta.</p>}
             <div className="acoes">

@@ -74,14 +74,16 @@ describe('Falar na manhã (RN88 a RN92)', () => {
     expect(manha({ peso_kg: 72 }).marcas.peso).toEqual({ confira: true })
     expect(manha({ peso_kg: 72 }, vazioManha(), { ...apoioManha, ultimoPeso: null }).marcas.peso).toEqual({})
   })
-  it('metas só entram em posição vazia; o que não cabe vai para "Não entrou" (CA133, CA134, desenho caso 5)', () => {
-    const quatro = { metas: [
+  it('metas só entram em posição vazia, criando linhas até 6; o que não cabe vai para "Não entrou" (CA133, CA134, RN330, EM7)', () => {
+    const sete = { metas: [
       { titulo: 'Fechar o relatório', area: 'trabalho' }, { titulo: 'Treinar perna', area: 'treino' },
       { titulo: 'Revisar cálculo pra prova', area: 'faculdade' }, { titulo: 'Ligar pro contador', area: null },
+      { titulo: 'Consulta no dentista', area: 'saude' }, { titulo: 'Reunião de pais', area: 'reuniao' }, { titulo: 'Ler 10 páginas', area: 'leitura' },
     ] }
-    const r = manha(quatro)
-    expect(r.form.metas.map((m) => m.title)).toEqual(['Fechar o relatório', 'Treinar perna', 'Revisar cálculo pra prova'])
-    expect(r.naoEntrou).toEqual([{ trecho: 'Ligar pro contador', motivo: 'não coube: limpe uma meta para trocar' }])
+    const r = manha(sete)
+    expect(r.form.metas.map((m) => m.title)).toEqual(['Fechar o relatório', 'Treinar perna', 'Revisar cálculo pra prova', 'Ligar pro contador', 'Consulta no dentista', 'Reunião de pais'])
+    expect(r.form.metas.map((m) => m.area_slug)).toEqual(['trabalho', 'treino', 'faculdade', 'trabalho', 'saude', 'reuniao'])
+    expect(r.naoEntrou).toEqual([{ trecho: 'Ler 10 páginas', motivo: 'não coube: limpe uma meta para trocar' }])
 
     const comUma = vazioManha()
     comUma.metas[0] = { title: 'Reunião', area_slug: 'trabalho' }
@@ -89,7 +91,7 @@ describe('Falar na manhã (RN88 a RN92)', () => {
     expect(duas.form.metas.map((m) => m.title)).toEqual(['Reunião', 'Treinar', 'Estudar AWS'])
 
     const cheias = vazioManha()
-    cheias.metas = ['A', 'B', 'C'].map((title) => ({ title, area_slug: 'trabalho' as const }))
+    cheias.metas = ['A', 'B', 'C', 'D', 'E', 'F'].map((title) => ({ title, area_slug: 'trabalho' as const }))
     const nenhuma = manha({ metas: [{ titulo: 'Ler 10 páginas', area: 'estudo' }] }, cheias)
     expect(nenhuma.aplicou).toBe(false)
     expect(nenhuma.form.metas).toEqual(cheias.metas)
@@ -301,7 +303,7 @@ describe('chave e pedido (RN64, RN70, RN71)', () => {
   it('a mensagem leva só a frase, a data e o contexto mínimo da tela (CA102, CA103)', () => {
     const areas = personalizacaoPadrao().areas
     const m = montarMensagem('manha', ' pesei 79 ', { hoje: HOJE, areas, metas: [{ position: 1, title: 'Treinar' }] })
-    expect(m).toBe(`<contexto>\nhoje: 2026-12-07 (segunda)\nareas: treino=Treino; dieta=Dieta; sono=Sono; trabalho=Trabalho; projeto=Projeto pessoal; estudo=Estudo; faculdade=Faculdade\n</contexto>\n<frase>\npesei 79\n</frase>`)
+    expect(m).toBe(`<contexto>\nhoje: 2026-12-07 (segunda)\nareas: treino=Treino; dieta=Dieta; sono=Sono; trabalho=Trabalho; projeto=Projeto pessoal; estudo=Estudo; faculdade=Faculdade; comunidade=Comunidade; saude=Saúde; reuniao=Reunião; familia=Família; casa=Casa; financas=Finanças; leitura=Leitura; carreira=Carreira; social=Social; lazer=Lazer; espiritualidade=Espiritualidade; organizacao=Organização; outros=Outros\n</contexto>\n<frase>\npesei 79\n</frase>`)
     const n = montarMensagem('noite', 'treinei', { hoje: HOJE, areas, metas: [{ position: 1, title: 'Treinar' }, { position: 2, title: 'Estudar AWS' }] })
     expect(n).toContain('metas de hoje: 1=Treinar; 2=Estudar AWS')
     expect(n).not.toContain('areas:')

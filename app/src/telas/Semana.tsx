@@ -9,7 +9,9 @@ import { formatarKg, mediaMovel7, type PontoPeso } from '../dominio/peso'
 import { CONFIG } from '../dominio/config'
 import { ehFolga } from '../dominio/sequencia'
 import { nivelDoXp, xpPorArea } from '../dominio/xp'
-import { AREAS, AREA_SLUGS } from '../dominio/tipos'
+import { infoArea } from '../dominio/areas'
+
+const MAX_LINHAS_AREA = 8
 
 const JANELA = 30
 
@@ -67,6 +69,11 @@ export function Semana({ ctx }: { ctx: Ctx }) {
   const total = xpPorArea(dados.xp_events)
   const daSemana = xpPorArea(dados.xp_events.filter((e) => e.day >= seg && e.day <= dom))
   const xpSemana = Object.values(daSemana).reduce((a, b) => a + b, 0)
+  // RN348: só áreas com XP no total, pela semana e depois pelo total; até 8 linhas e "Ver todas", com "Geral" sempre no fim
+  const [verTodas, setVerTodas] = useState(false)
+  const comXp = Object.keys(total).filter((k) => k !== 'geral' && total[k] > 0)
+    .sort((a, b) => (daSemana[b] ?? 0) - (daSemana[a] ?? 0) || total[b] - total[a] || a.localeCompare(b))
+  const linhasArea = verTodas ? comXp : comXp.slice(0, MAX_LINHAS_AREA)
   const pesos = pesosPorDia(dados)
   const medias = mediaMovel7(pesos)
   const ultimo = pesos[pesos.length - 1]
@@ -152,20 +159,25 @@ export function Semana({ ctx }: { ctx: Ctx }) {
       <div className="coluna">
       <h2>Níveis por área</h2>
       <section className="card" style={{ paddingTop: 2, paddingBottom: 2 }}>
-        {[...AREA_SLUGS, 'geral' as const].map((k) => {
+        {[...linhasArea, 'geral'].map((k) => {
           const n = nivelDoXp(total[k])
-          const nome = k === 'geral' ? 'Geral' : dados.config.areas[k]
+          const info = k === 'geral' ? null : infoArea(dados.config, k)
+          const nome = info ? info.nome : 'Geral'
+          const daSem = daSemana[k] ?? 0
           return (
-            <div key={k} className={`area ${daSemana[k] === 0 ? 'zero' : ''}`} style={{ ['--c' as string]: k === 'geral' ? 'var(--ac)' : AREAS[k].cor }}>
+            <div key={k} className={`area ${daSem === 0 ? 'zero' : ''}`} style={{ ['--c' as string]: info ? info.cor : 'var(--ac)' }}>
               <div className="lv" aria-hidden="true"><div><small>NV</small>{n.nivel}</div></div>
               <div className="sp">
-                <div className="row"><b className="sp">{nome}<span className="sr">, nível {n.nivel}</span></b><span className="xp num">+{daSemana[k]} XP</span></div>
+                <div className="row"><b className="sp">{nome}<span className="sr">, nível {n.nivel}</span></b><span className="xp num">+{daSem} XP</span></div>
                 <div className="bar" style={{ margin: '8px 0 4px' }}><i style={{ width: `${(n.xpNoNivel / n.xpParaProximo) * 100}%` }} /></div>
                 <small className="mut num">{n.xpNoNivel} de {n.xpParaProximo} XP para o nível {n.nivel + 1}</small>
               </div>
             </div>
           )
         })}
+        {comXp.length > MAX_LINHAS_AREA && (
+          <button type="button" className="ghost" aria-expanded={verTodas} onClick={() => setVerTodas(!verTodas)}>{verTodas ? 'Ver menos' : `Ver todas (${comXp.length})`}</button>
+        )}
       </section>
       <p className="help">O XP nunca diminui por dia perdido. Geral reúne check-ins e peso.</p>
       </div>

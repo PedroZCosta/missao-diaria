@@ -1,11 +1,11 @@
 // Personalização do usuário: nome, nomes das áreas, metas sugeridas, agenda e bolso (orçamento e metas). O app nasce genérico;
 // os dados entram por um JSON importado em Ajustes e ficam só no aparelho (IndexedDB).
+import { ehPronta, ehSlugProprio, lerAreasProprias, type AreaPropria } from './areas'
 import { lerBolso, type Bolso } from './bolso'
 import { diaDaSemana, ehDiaValido } from './datas'
-import { AREAS, AREA_SLUGS, type AreaBloco, type AreaSlug } from './tipos'
+import { AREAS, AREAS_PRONTAS, type AreaId, type AreaPronta } from './tipos'
 
-export type { AreaBloco }
-export interface Bloco { inicio: string; fim?: string; titulo: string; area: AreaBloco }
+export interface Bloco { inicio: string; fim?: string; titulo: string; area: AreaId }
 export const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'] as const
 export type DiaChave = (typeof DIAS_SEMANA)[number]
 export interface Agenda {
@@ -13,16 +13,16 @@ export interface Agenda {
   semana: Partial<Record<DiaChave, Bloco[]>>
   especiais: Record<string, Bloco[]> // datas AAAA-MM-DD que trocam a semana padrão
 }
-export interface Sugestao { titulo: string; area: AreaSlug }
+export interface Sugestao { titulo: string; area: AreaId }
 export interface Personalizacao {
   nome: string
-  areas: Record<AreaSlug, string>
+  areas: Record<AreaPronta, string> // nomes atuais das 20 prontas (RN341)
+  areas_proprias: AreaPropria[] // criadas na tela; apagada só marca (RN337 a RN343)
   metas_sugeridas: Sugestao[]
   agenda: Agenda
   bolso: Bolso | null // orçamento e metas (configuração versão 2); null quando nunca foi importado
 }
 
-const AREAS_BLOCO: string[] = [...AREA_SLUGS, 'comunidade']
 const MAX = { nome: 40, areaNome: 30, titulo: 80, sugestoes: 12, blocosPorDia: 60, especiais: 400 }
 
 export const agendaVaziaPadrao = (): Agenda => ({ periodo: null, semana: {}, especiais: {} })
@@ -39,7 +39,8 @@ export const SUGESTOES_PADRAO: Sugestao[] = [
 export function personalizacaoPadrao(): Personalizacao {
   return {
     nome: '',
-    areas: Object.fromEntries(AREA_SLUGS.map((s) => [s, AREAS[s].nome])) as Record<AreaSlug, string>,
+    areas: Object.fromEntries(AREAS_PRONTAS.map((s) => [s, AREAS[s].nome])) as Record<AreaPronta, string>,
+    areas_proprias: [],
     metas_sugeridas: SUGESTOES_PADRAO.map((s) => ({ ...s })),
     agenda: agendaVaziaPadrao(),
     bolso: null,
@@ -65,7 +66,14 @@ const hora = (x: unknown): x is string => typeof x === 'string' && /^([01]\d|2[0
 export type ResultadoPersonalizacao = { ok: true; config: Personalizacao } | { ok: false; erro: string }
 const falha = (erro: string): ResultadoPersonalizacao => ({ ok: false, erro })
 
-function lerBlocos(lista: unknown, onde: string): Bloco[] | string {
+/**
+ * Área conhecida na configuração: pronta ou própria. Lida do aparelho (backup, sincronização), vale qualquer `slug` de própria, mesmo
+ * apagada ou ainda não definida, para a configuração inteira nunca ser recusada por isso (RN347). No arquivo importado (`estrito`),
+ * só pronta ou própria não apagada do mesmo arquivo (RN349).
+ */
+type AreaValida = (x: unknown) => x is AreaId
+
+function lerBlocos(lista: unknown, onde: string, areaValida: AreaValida): Bloco[] | string {
   if (!Array.isArray(lista)) return `${onde} precisa ser uma lista de blocos.`
   if (lista.length > MAX.blocosPorDia) return `${onde} tem blocos demais (máximo ${MAX.blocosPorDia}).`
   const saida: Bloco[] = []
@@ -75,13 +83,13 @@ function lerBlocos(lista: unknown, onde: string): Bloco[] | string {
     if (!hora(b.inicio)) return `${rotulo}: "inicio" precisa ser uma hora HH:MM.`
     if (b.fim !== undefined && (!hora(b.fim) || b.fim <= b.inicio)) return `${rotulo}: "fim" precisa ser uma hora HH:MM depois do início.`
     if (!texto(b.titulo, MAX.titulo)) return `${rotulo}: "titulo" é obrigatório (até ${MAX.titulo} letras).`
-    if (typeof b.area !== 'string' || !AREAS_BLOCO.includes(b.area)) return `${rotulo}: "area" desconhecida.`
-    saida.push({ inicio: b.inicio, ...(b.fim ? { fim: b.fim } : {}), titulo: b.titulo.trim(), area: b.area as AreaBloco })
+    if (!areaValida(b.area)) return `${rotulo}: "area" desconhecida.`
+    saida.push({ inicio: b.inicio, ...(b.fim ? { fim: b.fim } : {}), titulo: b.titulo.trim(), area: b.area })
   }
   return saida
 }
 
-function lerAgenda(bruto: unknown): Agenda | string {
+function lerAgenda(bruto: unknown, areaValida: AreaValida): Agenda | string {
   if (!ehObj(bruto)) return '"agenda" precisa ser um objeto.'
   const agenda = agendaVaziaPadrao()
   if (bruto.periodo != null) {
@@ -93,7 +101,7 @@ function lerAgenda(bruto: unknown): Agenda | string {
     if (!ehObj(bruto.semana)) return '"semana" precisa ser um objeto.'
     for (const [k, v] of Object.entries(bruto.semana)) {
       if (!(DIAS_SEMANA as readonly string[]).includes(k)) return `Dia da semana "${k}" desconhecido. Use ${DIAS_SEMANA.join(', ')}.`
-      const r = lerBlocos(v, `"${k}"`)
+      const r = lerBlocos(v, `"${k}"`, areaValida)
       if (typeof r === 'string') return r
       agenda.semana[k as DiaChave] = r
     }
@@ -104,7 +112,7 @@ function lerAgenda(bruto: unknown): Agenda | string {
     if (chaves.length > MAX.especiais) return `"especiais" tem datas demais (máximo ${MAX.especiais}).`
     for (const k of chaves) {
       if (!ehDiaValido(k)) return `Data especial "${k}" inválida. Use AAAA-MM-DD.`
-      const r = lerBlocos(bruto.especiais[k], k)
+      const r = lerBlocos(bruto.especiais[k], k, areaValida)
       if (typeof r === 'string') return r
       agenda.especiais[k] = r
     }
@@ -112,8 +120,8 @@ function lerAgenda(bruto: unknown): Agenda | string {
   return agenda
 }
 
-/** Valida o conteúdo da configuração (campos opcionais; o que faltar fica no padrão). */
-export function validarPersonalizacao(bruto: unknown): ResultadoPersonalizacao {
+/** Valida o conteúdo da configuração (campos opcionais; o que faltar fica no padrão). `estrito`: arquivo importado em Ajustes (RN349). */
+export function validarPersonalizacao(bruto: unknown, estrito = false): ResultadoPersonalizacao {
   if (!ehObj(bruto)) return falha('A configuração precisa ser um objeto JSON.')
   const config = personalizacaoPadrao()
   if (bruto.nome !== undefined) {
@@ -123,25 +131,33 @@ export function validarPersonalizacao(bruto: unknown): ResultadoPersonalizacao {
   if (bruto.areas !== undefined) {
     if (!ehObj(bruto.areas)) return falha('"areas" precisa ser um objeto.')
     for (const [k, v] of Object.entries(bruto.areas)) {
-      if (!(AREA_SLUGS as string[]).includes(k)) return falha(`Área "${k}" desconhecida. Use ${AREA_SLUGS.join(', ')}.`)
+      if (!ehPronta(k)) return falha(`Área "${k}" desconhecida. Use ${AREAS_PRONTAS.join(', ')}.`)
       if (!texto(v, MAX.areaNome)) return falha(`O nome da área "${k}" precisa ter de 1 a ${MAX.areaNome} letras.`)
-      config.areas[k as AreaSlug] = v.trim()
+      config.areas[k] = v.trim()
     }
   }
+  if (bruto.areas_proprias !== undefined) {
+    const p = lerAreasProprias(bruto.areas_proprias, Object.values(config.areas))
+    if (typeof p === 'string') return falha(p)
+    config.areas_proprias = p
+  }
+  const areaValida: AreaValida = estrito
+    ? (x): x is AreaId => ehPronta(x) || config.areas_proprias.some((a) => a.slug === x && !a.apagada)
+    : (x): x is AreaId => ehPronta(x) || ehSlugProprio(x)
   if (bruto.metas_sugeridas !== undefined) {
     const l = bruto.metas_sugeridas
     if (!Array.isArray(l) || l.length > MAX.sugestoes) return falha(`"metas_sugeridas" precisa ser uma lista de até ${MAX.sugestoes} itens.`)
     const sugestoes: Sugestao[] = []
     for (const [i, s] of l.entries()) {
-      if (!ehObj(s) || !texto(s.titulo, MAX.titulo) || typeof s.area !== 'string' || !(AREA_SLUGS as string[]).includes(s.area)) {
+      if (!ehObj(s) || !texto(s.titulo, MAX.titulo) || !areaValida(s.area)) {
         return falha(`A meta sugerida ${i + 1} precisa de "titulo" e de uma "area" conhecida.`)
       }
-      sugestoes.push({ titulo: s.titulo.trim(), area: s.area as AreaSlug })
+      sugestoes.push({ titulo: s.titulo.trim(), area: s.area })
     }
     config.metas_sugeridas = sugestoes
   }
   if (bruto.agenda !== undefined) {
-    const a = lerAgenda(bruto.agenda)
+    const a = lerAgenda(bruto.agenda, areaValida)
     if (typeof a === 'string') return falha(a)
     config.agenda = a
   }

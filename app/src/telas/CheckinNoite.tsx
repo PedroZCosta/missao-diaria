@@ -13,7 +13,8 @@ import { CATEGORIAS_GASTO, CONFIG } from '../dominio/config'
 import { aplicarNoite, itensDoUsuario, type FormNoite, type GastoPendente, type GastoTela, type MarcasNoite } from '../dominio/falar'
 import { lerReais, reais } from '../dominio/dinheiro'
 import { categoriaProvavel, categoriasPorFrequencia, gastosRepetidos } from '../dominio/sugestoes'
-import { AREAS, type WorkoutStatus } from '../dominio/tipos'
+import { infoArea } from '../dominio/areas'
+import type { WorkoutStatus } from '../dominio/tipos'
 
 type Gasto = GastoTela
 type Foto = FormNoite & { marcas: MarcasNoite }
@@ -182,9 +183,9 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
             onClick={() => {
               setFeitas({ ...feitas, [g.id]: !feitas[g.id] })
               setMarcas((m) => (m.metas[g.id] ? { ...m, metas: Object.fromEntries(Object.entries(m.metas).filter(([k]) => k !== g.id)) } : m))
-            }} style={{ ['--c' as string]: AREAS[g.area_slug].cor }}>
+            }} style={{ ['--c' as string]: infoArea(dados.config, g.area_slug).cor }}>
             <span className="box"><Icone nome="check" /></span>
-            <span className="gt"><span>{g.title}</span><small>{dados.config.areas[g.area_slug]}</small><SeloFala marca={marcas.metas[g.id]} /></span>
+            <span className="gt"><span>{g.title}</span><small>{infoArea(dados.config, g.area_slug).nome}</small><SeloFala marca={marcas.metas[g.id]} /></span>
             <span className="xp">+{CONFIG.xp.goalDone} XP</span>
           </button>
         )) : <div className="empty"><b>Nenhuma meta hoje</b>Sem problema, siga para o treino.</div>}

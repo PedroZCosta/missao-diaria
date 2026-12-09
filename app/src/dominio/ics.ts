@@ -4,7 +4,8 @@
 import { MAX_AGENDA, MIN_DIA, ehDiaDaSerie, horaDe, mesmoEvento, primeiroDiaDaSerie, type CamposEvento } from './agenda'
 import { CONFIG } from './config'
 import { diaDaSemana, diasEntre, ehDiaValido, localDe, somarDias } from './datas'
-import { AREA_SLUGS, type AgendaEvent, type AreaBloco, type AreaSlug, type ExcecaoEvento } from './tipos'
+import { areasDisponiveis, type ConfigAreas } from './areas'
+import type { AgendaEvent, AreaId, ExcecaoEvento } from './tipos'
 
 export const LIMITES_ICS = { arquivos: 20, bytes: 1_048_576, eventos: 500 }
 
@@ -284,11 +285,17 @@ export async function idDoUid(uid: string): Promise<string> {
 
 const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
-/** Área sugerida pelo nome do calendário ou do arquivo (RN220). */
-export function sugerirArea(nome: string, areas: Record<AreaSlug, string>): AreaBloco {
+/** Raízes de um nome de área: o nome inteiro e, das palavras de 7 letras ou mais, a palavra sem as 2 últimas ("reuniao" vira "reuni"). */
+const raizes = (nome: string) => [semAcento(nome), ...semAcento(nome).split(/\s+/).filter((p) => p.length >= 7).map((p) => p.slice(0, -2))]
+
+/**
+ * Área sugerida pelo nome do calendário ou do arquivo (RN220, RN336): procura, sem acentos, o nome atual e o `slug` de todas as áreas
+ * disponíveis, prontas na ordem da tabela e depois as próprias; sem acerto, `projeto`.
+ */
+export function sugerirArea(nome: string, c: ConfigAreas): AreaId {
   const n = semAcento(nome)
   if (n.includes('comunit')) return 'comunidade'
-  return AREA_SLUGS.find((s) => n.includes(semAcento(areas[s])) || n.includes(s)) ?? 'projeto'
+  return areasDisponiveis(c).find((a) => n.includes(a.slug) || raizes(a.nome).some((r) => r && n.includes(r)))?.slug ?? 'projeto'
 }
 
 // ---------- reimportação (RN219) ----------
@@ -296,13 +303,13 @@ export function sugerirArea(nome: string, areas: Record<AreaSlug, string>): Area
 export type SituacaoIcs = 'novo' | 'igual' | 'atualizado' | 'mantido'
 
 /** O que acontece com um evento do arquivo diante do registro que já existe com o mesmo `id`. */
-export function situacaoDe(e: EventoIcs, area: AreaBloco, existente: AgendaEvent | undefined, substituirEditados: boolean): SituacaoIcs {
+export function situacaoDe(e: EventoIcs, area: AreaId, existente: AgendaEvent | undefined, substituirEditados: boolean): SituacaoIcs {
   if (!existente) return 'novo'
   if (mesmoEvento({ ...e.campos, area_slug: area, exceptions: e.exceptions }, existente)) return 'igual'
   return existente.ics_edited && !substituirEditados ? 'mantido' : 'atualizado'
 }
 
 /** Registro pronto para gravar a partir de um evento do arquivo (o `created_at` e a marca de principal de quem já existia ficam, RN240). */
-export const registroDoIcs = (id: string, e: EventoIcs, area: AreaBloco, criadoEm: string): Omit<AgendaEvent, 'updated_at'> => ({
+export const registroDoIcs = (id: string, e: EventoIcs, area: AreaId, criadoEm: string): Omit<AgendaEvent, 'updated_at'> => ({
   id, ...e.campos, area_slug: area, exceptions: e.exceptions, featured: false, ics_uid: cortar(e.uid, MAX_AGENDA.uid), ics_edited: false, created_at: criadoEm,
 })

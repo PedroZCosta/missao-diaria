@@ -9,13 +9,15 @@ import {
   type Bolso, type CamposGasto, type CamposMeta, type EfeitoMeta, type ErrosGasto, type ErrosMeta, type MetaPoupanca,
 } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
+import type { ResultadoArea } from '../dominio/areas'
 import { lerResumoSync, META_SYNC, type ResumoSync } from './sync-estado'
 import {
   comOcorrenciaAlterada, comOcorrenciaApagada, editarEvento, novoEvento, type CamposEvento,
 } from '../dominio/agenda'
 import type {
-  AgendaEvent, AreaBloco, AreaSlug, Checkin, DayGoal, ExcecaoAlterada, Expense, FixedRemoval, RestDay, SavingsDeposit, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
+  AgendaEvent, AreaId, Checkin, DayGoal, ExcecaoAlterada, Expense, FixedRemoval, RestDay, SavingsDeposit, TabelasApp, WaterLog, WeightEntry, WorkoutStatus, XpEvent,
 } from '../dominio/tipos'
+import { MAX_METAS_DIA } from '../dominio/tipos'
 
 // IndexedDB puro via "idb" (sem ORM). Uma object store por entidade da arquitetura.
 interface Esquema extends DBSchema {
@@ -372,7 +374,7 @@ export interface EntradaManha {
   pesoKg: number | null
   sleepHours: number | null
   energy: number | null
-  goals: { title: string; area_slug: AreaSlug }[] // 3 posições; título vazio remove a meta
+  goals: { title: string; area_slug: AreaId }[] // posições 1 a 6, na ordem das linhas; título vazio remove a meta (RN331)
 }
 
 /** Reenvio atualiza o mesmo registro (RN1). Salvar parcial é permitido (RN2). */
@@ -385,8 +387,9 @@ export async function salvarManha(db: Banco, e: EntradaManha): Promise<void> {
       id: `${e.day}:manual`, day: e.day, weight_kg: e.pesoKg, source: 'manual', measured_at: agora(),
     })
   }
-  for (let i = 0; i < 3; i++) {
-    const pos = (i + 1) as 1 | 2 | 3
+  // a posição é a vaga da linha: limpar a do meio não renumera as outras, e o `id`, o `done` e o XP delas ficam (RN331)
+  for (let i = 0; i < MAX_METAS_DIA; i++) {
+    const pos = (i + 1) as DayGoal['position']
     const id = `${e.day}:${pos}`
     const g = e.goals[i]
     const titulo = g?.title.trim() ?? ''
@@ -630,10 +633,30 @@ export const tabelasDe = (d: Dados): TabelasApp => ({
 export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: string): Promise<void> {
   const tx = abrirTx(db)
   // RN306: depois da primeira importação as metas são do aparelho (editadas no Bolso); o arquivo troca só renda e itens
-  const atual = (await configDaTx(tx)).bolso
-  const bolso = await gravarConfig(tx, c.bolso && atual ? { ...c, bolso: { ...c.bolso, metas: atual.metas } } : c)
+  const guardada = await configDaTx(tx)
+  const atual = guardada.bolso
+  // RN349: com áreas próprias no aparelho, elas ficam e as do arquivo são ignoradas (mesma lógica das metas)
+  const comAreas = guardada.areas_proprias.length ? { ...c, areas_proprias: guardada.areas_proprias } : c
+  const bolso = await gravarConfig(tx, comAreas.bolso && atual ? { ...comAreas, bolso: { ...comAreas.bolso, metas: atual.metas } } : comAreas)
   await gerarFixosTx(tx, bolso, hoje)
   await tx.done
+}
+
+// ---------- áreas: criar, renomear, cor, apagar e trazer de volta (Adendo 1, RN337 a RN346) ----------
+
+/**
+ * Aplica uma ação de área sobre a configuração relida dentro da transação, para nada do resto (renda, itens, metas) se perder (RN349).
+ * Grava a configuração inteira com a pendência de sincronização; com erro, nada é gravado.
+ */
+export async function mudarAreas(db: Banco, acao: (c: Personalizacao) => ResultadoArea<Personalizacao>): Promise<ResultadoArea<Personalizacao>> {
+  const tx = abrirTx(db)
+  const r = acao(await configDaTx(tx))
+  if (r.ok) {
+    await tx.objectStore('meta').put({ key: ID_CONFIG, value: JSON.stringify(r.config) })
+    await pendenciaDaConfig(tx)
+  }
+  await tx.done
+  return r
 }
 
 // ---------- fixos automáticos (RN41 a RN46) ----------
@@ -858,8 +881,8 @@ export async function desfazerMeta(db: Banco, d: DesfazerMeta): Promise<boolean>
 
 /** Última área usada num evento novo: preferência deste aparelho, fora de `Dados`, do backup e da sincronização (RN183). */
 const META_ULTIMA_AREA = 'agenda_ultima_area'
-export async function lerUltimaAreaAgenda(db: Banco): Promise<AreaBloco | null> {
-  return ((await db.get('meta', META_ULTIMA_AREA))?.value as AreaBloco | undefined) ?? null
+export async function lerUltimaAreaAgenda(db: Banco): Promise<AreaId | null> {
+  return (await db.get('meta', META_ULTIMA_AREA))?.value ?? null
 }
 
 /**

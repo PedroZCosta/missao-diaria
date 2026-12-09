@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import type { ArquivoIcs } from '../dados/ics-arquivos'
-import { AREAS_EVENTO } from '../dominio/agenda'
 import { registroDoIcs, situacaoDe, type SituacaoIcs } from '../dominio/ics'
-import type { AgendaEvent, AreaBloco, AreaSlug } from '../dominio/tipos'
-import { nomeDaArea } from './AgendaFolha'
+import { areasDisponiveis, infoArea, type ConfigAreas } from '../dominio/areas'
+import type { AgendaEvent, AreaId } from '../dominio/tipos'
 
 const PALAVRAS: Record<SituacaoIcs, [string, string]> = {
   novo: ['novo', 'novos'], igual: ['igual', 'iguais'], atualizado: ['atualizado', 'atualizados'], mantido: ['mantido', 'mantidos'],
@@ -25,11 +24,11 @@ export function mensagemDaImportacao(novos: number, atualizados: number): string
 export function PreviaImportacao({ arquivos, existentes, areas, aoConfirmar, aoFechar }: {
   arquivos: ArquivoIcs[]
   existentes: AgendaEvent[]
-  areas: Record<AreaSlug, string>
+  areas: ConfigAreas
   aoConfirmar: (registros: Omit<AgendaEvent, 'updated_at'>[], novos: number, atualizados: number) => Promise<boolean>
   aoFechar: () => void
 }) {
-  const [areaDe, setAreaDe] = useState<AreaBloco[]>(() => arquivos.map((a) => a.areaSugerida))
+  const [areaDe, setAreaDe] = useState<AreaId[]>(() => arquivos.map((a) => a.areaSugerida))
   const [substituir, setSubstituir] = useState(false)
   const [importando, setImportando] = useState(false)
   const [erro, setErro] = useState(false)
@@ -74,8 +73,8 @@ export function PreviaImportacao({ arquivos, existentes, areas, aoConfirmar, aoF
                 <div className="agimplin">
                   <span className="sp"><b>{a.rotulo}</b> · <span className="num">{linhas[i]}</span></span>
                   <select className="fld" aria-label={`Área dos eventos de ${a.rotulo}`} value={areaDe[i]} disabled={importando}
-                    onChange={(e) => setAreaDe(areaDe.map((x, j) => (j === i ? (e.target.value as AreaBloco) : x)))}>
-                    {AREAS_EVENTO.map((s) => <option key={s} value={s}>{nomeDaArea(s, areas)}</option>)}
+                    onChange={(e) => setAreaDe(areaDe.map((x, j) => (j === i ? e.target.value : x)))}>
+                    {[...areasDisponiveis(areas), ...(areasDisponiveis(areas).some((x) => x.slug === areaDe[i]) ? [] : [infoArea(areas, areaDe[i])])].map((x) => <option key={x.slug} value={x.slug}>{x.nome}</option>)}
                   </select>
                 </div>
                 {a.fora.length > 0 && (

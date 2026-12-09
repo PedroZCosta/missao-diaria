@@ -12,7 +12,8 @@ import type { PontoPeso } from './peso'
 import { limitesDaSemana, resumoDaSemana, type QualSemana } from './semana'
 import { calcularSequencia, ehFolga } from './sequencia'
 import { metaSono } from './sono'
-import type { AreaBloco, AreaSlug, Expense, TabelasApp } from './tipos'
+import { nomeDaArea, type AreaPropria } from './areas'
+import { MAX_METAS_DIA, type AreaId, type AreaPronta, type Expense, type TabelasApp } from './tipos'
 
 export const VERSAO_PROMPT_CONVERSA = 1
 /** Constante própria: hoje é o mesmo modelo do Falar, mas pode divergir sem mexer nele. */
@@ -33,7 +34,7 @@ export const LIMITES_CONVERSA = {
   pergunta: 300, resposta: 1200, perguntas: 10, trocas: 5, historico: 6000, tempoMs: 20_000, demoraMs: 5_000, saidaTokens: 1024,
   contexto: { hoje: 3000, semana: 5000, agenda: 9000, bolso: 12000 },
   titulo: 60, area: 30, nomeMeta: 40, categoria: 30, descricao: 40,
-  metasDoDia: 3, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
+  metasDoDia: MAX_METAS_DIA, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
   // Bolso com ajustes (Adendo 1): gastos do mês anterior na lista, propostas por resposta, propostas anteriores no contexto e saída em JSON
   lancamentosAnterior: 40, propostas: 3, propostasNoContexto: 6, saidaTokensBolso: 2048,
 } as const
@@ -92,7 +93,8 @@ export function limparResposta(bruto: string): { texto: string; cortada: boolean
  */
 export interface EntradaConversa extends Pick<TabelasApp, 'checkins' | 'goals' | 'water_logs' | 'rest_days' | 'expenses' | 'savings_deposits' | 'events'> {
   pesos: PontoPeso[]
-  areas: Record<AreaSlug, string>
+  areas: Record<AreaPronta, string>
+  areas_proprias?: AreaPropria[] // sem a lista, área própria sai como "Área não encontrada"
   bolso: Bolso | null
   hoje: string
   agora: Date
@@ -105,7 +107,7 @@ const emReais = (cents: number) => cents / 100
 const media = (l: number[]) => (l.length ? l.reduce((s, x) => s + x, 0) / l.length : null)
 const TREINO = { done: 'treinei', rest: 'descanso', skipped: 'pulei' } as const
 const DIETA = { 3: 'no_plano', 2: 'mais_ou_menos', 1: 'fugi' } as const
-const nomeArea = (e: EntradaConversa, a: AreaBloco) => textoSeguro(a === 'comunidade' ? 'Comunidade' : e.areas[a], LIMITES_CONVERSA.area)
+const nomeArea = (e: EntradaConversa, a: AreaId) => textoSeguro(nomeDaArea(a, { areas: e.areas, areas_proprias: e.areas_proprias ?? [] }), LIMITES_CONVERSA.area)
 const titulo = (s: string) => textoSeguro(s, LIMITES_CONVERSA.titulo)
 
 /** Tira linhas do fim da lista mais longa até o bloco caber no teto; a linha protegida (evento principal) sai por último. */

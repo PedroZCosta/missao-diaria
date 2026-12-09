@@ -12,7 +12,8 @@ import {
 import { dataLonga, diaDaSemana, localDe, mudarMes, segundaDaSemana, somarDias } from '../dominio/datas'
 import { LIMITES_ICS } from '../dominio/ics'
 import { agendaEstaVazia } from '../dominio/personalizacao'
-import type { AgendaEvent, AreaBloco } from '../dominio/tipos'
+import { ehDisponivel } from '../dominio/areas'
+import type { AgendaEvent, AreaId } from '../dominio/tipos'
 import { agendaEstado } from './agenda-estado'
 import { DetalheEvento, FolhaEvento, LinhaOcorrencia, TITULO_DA_FOLHA, type ModoFolha } from './AgendaFolha'
 import { mensagemDaImportacao, PreviaImportacao } from './AgendaImportar'
@@ -46,7 +47,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
   const { dados, db, agora } = ctx
   const local = localDe(agora)
   const hojeCivil = local.dia
-  const areas = dados.config.areas
+  const areas = dados.config
   const largo = useSyncExternalStore(assinarLargura, ehLargo)
   // ao entrar na aba vale o dia civil de agora; voltar a ela na mesma sessão mantém o último dia escolhido
   const [dia, setDiaLocal] = useState(() => agendaEstado.dia ?? hojeCivil)
@@ -60,7 +61,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
     setNoMes(mes)
   }
   const [folha, setFolha] = useState<Folha | null>(null)
-  const [ultimaArea, setUltimaArea] = useState<AreaBloco>('trabalho')
+  const [ultimaArea, setUltimaArea] = useState<AreaId>('trabalho')
   const [lendo, setLendo] = useState(false)
   const [previa, setPrevia] = useState<ArquivoIcs[] | null>(null)
   const seletor = useRef<HTMLInputElement>(null)
@@ -94,7 +95,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
   function abrirNovo(noDia: string = dia, inicio?: string) {
     setFolha({
       tipo: 'form', modo: 'novo', id: crypto.randomUUID(), original: null, chave: noDia,
-      inicial: { title: '', area_slug: ultimaArea, day: noDia, start: inicio ?? inicioPadrao(noDia, hojeCivil, local.minutos), duration_min: 60, note: null, weekdays: [], until: null },
+      inicial: { title: '', area_slug: ehDisponivel(areas, ultimaArea) ? ultimaArea : 'trabalho', day: noDia, start: inicio ?? inicioPadrao(noDia, hojeCivil, local.minutos), duration_min: 60, note: null, weekdays: [], until: null },
     })
   }
   function abrirEdicao(oc: Ocorrencia, modo: Exclude<ModoFolha, 'novo'>) {
@@ -264,7 +265,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
           {!agendaEstaVazia(dados.config.agenda) && <p className="help">A agenda do arquivo de configuração continua em Hoje até você criar ou importar o primeiro evento.</p>}
         </div>
       ) : modoMes ? (
-        <AgendaMes dias={gradeDoMes} mes={mesMostrado} dia={dia} hojeCivil={hojeCivil} principais={principaisDoMes} largo={largo}
+        <AgendaMes dias={gradeDoMes} mes={mesMostrado} dia={dia} hojeCivil={hojeCivil} principais={principaisDoMes} largo={largo} areas={areas}
           aoAbrirDia={(d) => { setFolha({ tipo: 'dia', ancora: diaDoMes }); irParaDia(d) }} />
       ) : largo ? (
         <AgendaSemana segunda={segunda} lista={daSemana} hojeCivil={hojeCivil} minutosAgora={local.minutos} areas={areas}
@@ -300,7 +301,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
       <Dialogo aberto={folha !== null} aoFechar={() => setFolha(null)}
         titulo={!folha ? '' : folha.tipo === 'form' ? TITULO_DA_FOLHA[folha.modo] : folha.tipo === 'detalhe' ? folha.oc.title : folha.tipo === 'dia' ? dataLonga(dia) : 'Apagar o quê?'}>
         {folha?.tipo === 'form' && (
-          <FolhaEvento key={`${folha.modo}|${folha.id}|${folha.chave}`} modo={folha.modo} inicial={folha.inicial} areas={areas}
+          <FolhaEvento key={`${folha.modo}|${folha.id}|${folha.chave}`} modo={folha.modo} inicial={folha.inicial} ctx={ctx}
             aoSalvar={(campos) => salvar(folha, campos)} aoCancelar={() => setFolha(null)} />
         )}
         {folha?.tipo === 'detalhe' && (

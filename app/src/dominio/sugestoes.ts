@@ -2,9 +2,9 @@
 import { CATEGORIAS_GASTO } from './config'
 import { ehFimDeSemana, somarDias } from './datas'
 import { metaSono } from './sono'
-import type { AreaSlug, Checkin, DayGoal, Expense } from './tipos'
+import { MAX_METAS_DIA, type AreaId, type Checkin, type DayGoal, type Expense } from './tipos'
 
-export interface MetaRascunho { title: string; area_slug: AreaSlug }
+export interface MetaRascunho { title: string; area_slug: AreaId }
 
 /** Metas do dia lógico anterior mais recente com metas, até 7 dias para trás (M2). Vazio se não houver. */
 export function metasDeOntem(goals: DayGoal[], hoje: string): MetaRascunho[] {
@@ -16,10 +16,23 @@ export function metasDeOntem(goals: DayGoal[], hoje: string): MetaRascunho[] {
   return []
 }
 
-/** Preenche só os campos vazios, na ordem, com as metas de origem que ainda não estão na lista. */
+/** Linhas do check-in da manhã (RN330): o maior entre 3 e a última posição preenchida, até 6. */
+export const LINHAS_INICIAIS = 3
+export const linhasVisiveis = (metas: MetaRascunho[]) => {
+  let ultima = 0
+  metas.forEach((m, i) => { if (m.title.trim()) ultima = i + 1 })
+  return Math.min(MAX_METAS_DIA, Math.max(LINHAS_INICIAIS, ultima))
+}
+
+/**
+ * Preenche só os campos vazios, na ordem, com as metas de origem que ainda não estão na lista; o que sobrar cria linhas novas,
+ * até 6 (RN330). Nunca troca uma meta preenchida.
+ */
 export function preencherVazias(atuais: MetaRascunho[], origem: MetaRascunho[]): MetaRascunho[] {
   const fila = origem.filter((o) => !atuais.some((a) => a.title.trim() === o.title.trim()))
-  return atuais.map((a) => (a.title.trim() || !fila.length ? a : { ...fila.shift()! }))
+  const saida = atuais.map((a) => (a.title.trim() || !fila.length ? a : { ...fila.shift()! }))
+  while (fila.length && saida.length < MAX_METAS_DIA) saida.push({ ...fila.shift()! })
+  return saida
 }
 
 const ehDaNoite = (e: Expense) => e.checkin_id?.endsWith(':night') ?? false

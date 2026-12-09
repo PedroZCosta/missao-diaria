@@ -1,7 +1,7 @@
 import { CONFIG } from './config'
 import { metaSono, xpSono } from './sono'
 import { xpAgua } from './agua'
-import { AREA_SLUGS, type AreaSlug, type Checkin, type DayGoal, type WaterLog, type XpEvent } from './tipos'
+import type { AreaId, Checkin, DayGoal, WaterLog, XpEvent } from './tipos'
 
 export interface EntradaXpDia {
   day: string
@@ -20,7 +20,7 @@ export interface EntradaXpDia {
  */
 export function eventosXpDoDia(e: EntradaXpDia): XpEvent[] {
   const bruto: Omit<XpEvent, 'id'>[] = []
-  const add = (reason: string, area: AreaSlug | null, points: number, source_id = e.day) => {
+  const add = (reason: string, area: AreaId | null, points: number, source_id = e.day) => {
     if (points > 0) bruto.push({ day: e.day, area_slug: area, points, reason, source_id })
   }
   if (e.morning) add('checkin_morning', null, CONFIG.xp.morning)
@@ -62,8 +62,12 @@ export function nivelDoXp(xp: number): Nivel {
   return { nivel: n, xpNoNivel: xp - base, xpParaProximo: limiteNivel(n + 1) - base }
 }
 
-export function xpPorArea(eventos: XpEvent[]): Record<AreaSlug | 'geral', number> {
-  const r = Object.fromEntries([...AREA_SLUGS, 'geral'].map((a) => [a, 0])) as Record<AreaSlug | 'geral', number>
-  for (const ev of eventos) r[ev.area_slug ?? 'geral'] += ev.points
+/** XP por área (RN348): soma por qualquer `slug`, inclusive o desconhecido; sem área vai para "geral", que sempre existe. */
+export function xpPorArea(eventos: XpEvent[]): Record<string, number> {
+  const r: Record<string, number> = { geral: 0 }
+  for (const ev of eventos) {
+    const k = ev.area_slug ?? 'geral'
+    r[k] = (r[k] ?? 0) + ev.points
+  }
   return r
 }

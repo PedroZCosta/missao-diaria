@@ -1,5 +1,12 @@
 // Entidades e campos seguem docs/arquitetura.md (seção 5), para migrar depois para a API.
-export type AreaSlug = 'treino' | 'dieta' | 'sono' | 'trabalho' | 'projeto' | 'estudo' | 'faculdade'
+/** Área de meta, evento ou XP: o `slug` de uma das 20 prontas ou de uma área própria (`minha-` e 8 letras), em texto (RN336, RN347). */
+export type AreaId = string
+/** As 20 áreas prontas (RN335): slug, nome padrão e cor fixos. */
+export type AreaPronta =
+  | 'treino' | 'dieta' | 'sono' | 'trabalho' | 'projeto' | 'estudo' | 'faculdade' | 'comunidade' | 'saude' | 'reuniao'
+  | 'familia' | 'casa' | 'financas' | 'leitura' | 'carreira' | 'social' | 'lazer' | 'espiritualidade' | 'organizacao' | 'outros'
+/** Metas por dia (RN329): posições 1 a 6, a vaga da linha no check-in da manhã. */
+export const MAX_METAS_DIA = 6
 export type CheckinKind = 'morning' | 'night'
 export type WorkoutStatus = 'done' | 'rest' | 'skipped'
 
@@ -19,9 +26,9 @@ export interface Checkin {
 export interface DayGoal {
   id: string // `${day}:${position}`
   day: string
-  position: 1 | 2 | 3
+  position: 1 | 2 | 3 | 4 | 5 | 6 // vaga estável: limpar uma meta não renumera as outras (RN331)
   title: string
-  area_slug: AreaSlug
+  area_slug: AreaId
   done: boolean
   updated_at: string
 }
@@ -58,7 +65,7 @@ export interface WaterLog {
 export interface XpEvent {
   id: string
   day: string
-  area_slug: AreaSlug | null
+  area_slug: AreaId | null
   points: number
   reason: string
   source_id: string
@@ -88,19 +95,16 @@ export interface FixedRemoval {
   updated_at: string // carimbo da última alteração, base da sincronização
 }
 
-/** Área de um bloco ou evento da agenda: as sete áreas das metas e mais "comunidade", que só existe na agenda. */
-export type AreaBloco = AreaSlug | 'comunidade'
-
 /** Exceção de uma ocorrência de série (RN191): apagada, ou alterada com todos os campos, sem herdar nada da série. */
 export interface ExcecaoApagada { deleted: true }
-export interface ExcecaoAlterada { deleted: false; day: string; start: string; duration_min: number; title: string; area_slug: AreaBloco; note: string | null }
+export interface ExcecaoAlterada { deleted: false; day: string; start: string; duration_min: number; title: string; area_slug: AreaId; note: string | null }
 export type ExcecaoEvento = ExcecaoApagada | ExcecaoAlterada
 
 /** Evento da agenda, ou a série inteira quando `weekdays` não é vazia (spec da agenda, seção 6.1). Dia e hora são de relógio de parede. */
 export interface AgendaEvent {
   id: string // criado no app: UUID; importado: `ics:` + 32 hex do SHA-256 do UID (RN219)
   title: string
-  area_slug: AreaBloco
+  area_slug: AreaId
   day: string // AAAA-MM-DD, dia civil em que a primeira ocorrência começa
   start: string // HH:MM
   duration_min: number // 0 a 1439; 0 é evento pontual
@@ -128,8 +132,8 @@ export interface TabelasApp {
   events: AgendaEvent[] // a partir do backup v5
 }
 
-/** Nomes padrão e cores. O usuário pode trocar os nomes pela configuração (ver personalizacao.ts). */
-export const AREAS: Record<AreaSlug, { nome: string; cor: string }> = {
+/** Nomes padrão e cores das prontas, na ordem da tabela da RN335. O usuário pode trocar os nomes (ver personalizacao.ts e areas.ts). */
+export const AREAS: Record<AreaPronta, { nome: string; cor: string }> = {
   treino: { nome: 'Treino', cor: 'var(--treino)' },
   dieta: { nome: 'Dieta', cor: 'var(--dieta)' },
   sono: { nome: 'Sono', cor: 'var(--sono)' },
@@ -137,5 +141,18 @@ export const AREAS: Record<AreaSlug, { nome: string; cor: string }> = {
   projeto: { nome: 'Projeto pessoal', cor: 'var(--projeto)' },
   estudo: { nome: 'Estudo', cor: 'var(--estudo)' },
   faculdade: { nome: 'Faculdade', cor: 'var(--faculdade)' },
+  comunidade: { nome: 'Comunidade', cor: 'var(--comunidade)' },
+  saude: { nome: 'Saúde', cor: 'var(--saude)' },
+  reuniao: { nome: 'Reunião', cor: 'var(--reuniao)' },
+  familia: { nome: 'Família', cor: 'var(--familia)' },
+  casa: { nome: 'Casa', cor: 'var(--casa)' },
+  financas: { nome: 'Finanças', cor: 'var(--financas)' },
+  leitura: { nome: 'Leitura', cor: 'var(--leitura)' },
+  carreira: { nome: 'Carreira', cor: 'var(--carreira)' },
+  social: { nome: 'Social', cor: 'var(--social)' },
+  lazer: { nome: 'Lazer', cor: 'var(--lazer)' },
+  espiritualidade: { nome: 'Espiritualidade', cor: 'var(--espiritualidade)' },
+  organizacao: { nome: 'Organização', cor: 'var(--organizacao)' },
+  outros: { nome: 'Outros', cor: 'var(--outros)' },
 }
-export const AREA_SLUGS = Object.keys(AREAS) as AreaSlug[]
+export const AREAS_PRONTAS = Object.keys(AREAS) as AreaPronta[]
