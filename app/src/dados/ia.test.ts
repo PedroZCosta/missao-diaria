@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { classificarErro, entender, lerResposta, lerTexto, perguntar, testarChave } from './ia'
+import { classificarErro, entender, lerResposta, lerTexto, perguntar, perguntarNaAgenda, testarChave, transcrever } from './ia'
+import { montarPedidoAgenda } from '../dominio/conversar-agenda'
+import { montarPedidoTranscricao } from '../dominio/transcrever'
 
 // Nenhuma chamada real: o fetch é sempre falso. A chave é fictícia.
 const CHAVE = 'chave-ficticia-de-teste-0001'
@@ -175,5 +177,36 @@ describe('Perguntar: chamada e leitura do texto (RN280, RN282, RN283)', () => {
     const f = falso(() => sucesso('oi'))
     expect(await pergunta(f, { sinal: controle.signal })).toEqual({ ok: false, erro: 'cancelado' })
     expect(f).not.toHaveBeenCalled()
+  })
+})
+
+describe('Agenda e áudio: as chamadas novas pelo mesmo caminho', () => {
+  it('perguntarNaAgenda manda o pedido da Agenda, com as áreas do aparelho no esquema, e devolve o JSON ainda não confiável', async () => {
+    const saida = { resposta: 'Preparei.', propostas: [{ acao: 'apagar_evento', ref: 'e2' }] }
+    const f = falso(() => sucesso(saida))
+    expect(await perguntarNaAgenda('{"v":1}', 'apaga o dentista', [], ['treino', 'minha-ab12cd34'], CHAVE, { fetch: f })).toEqual({ ok: true, dados: saida })
+    const [, init] = f.mock.calls[0]
+    expect(String(init?.body)).toBe(JSON.stringify(montarPedidoAgenda('{"v":1}', 'apaga o dentista', [], ['treino', 'minha-ab12cd34'])))
+    expect(init?.headers).toEqual({ 'content-type': 'application/json', 'x-goog-api-key': CHAVE })
+    expect(await perguntarNaAgenda('{}', 'x', [], [], CHAVE, { fetch: falso(() => sucesso('não é json')) })).toEqual({ ok: false, erro: 'indisponivel' })
+  })
+  it('transcrever manda só o áudio e a instrução fixa, e devolve o texto para o campo', async () => {
+    const f = falso(() => sucesso({ texto: 'Muda o dentista para amanhã.', situacao: 'ok' }))
+    expect(await transcrever('QUJD', 'audio/webm', CHAVE, { fetch: f })).toEqual({ ok: true, texto: 'Muda o dentista para amanhã.', cortada: false })
+    const [url, init] = f.mock.calls[0]
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent')
+    expect(String(init?.body)).toBe(JSON.stringify(montarPedidoTranscricao('QUJD', 'audio/webm')))
+    expect(String(init?.body)).not.toContain(CHAVE)
+  })
+  it('transcrição: sem fala, sem rede, chave recusada e tempo viram erro, sem nova tentativa sozinha', async () => {
+    expect(await transcrever('QUJD', 'audio/webm', CHAVE, { fetch: falso(() => sucesso({ texto: '', situacao: 'sem_fala' })) })).toEqual({ ok: false, erro: 'sem_fala' })
+    const semRede = vi.fn<typeof fetch>(async () => { throw new TypeError('Failed to fetch') })
+    expect(await transcrever('QUJD', 'audio/webm', CHAVE, { fetch: semRede })).toEqual({ ok: false, erro: 'sem_rede' })
+    expect(semRede).toHaveBeenCalledTimes(1)
+    expect(await transcrever('QUJD', 'audio/webm', CHAVE, { fetch: falso(() => erroApi(400, ...CHAVE_INVALIDA)) })).toEqual({ ok: false, erro: 'chave_recusada' })
+    const pendurado = vi.fn<typeof fetch>((_url, init) => new Promise((_ok, falha) => {
+      init?.signal?.addEventListener('abort', () => falha(new DOMException('abortado', 'AbortError')))
+    }))
+    expect(await transcrever('QUJD', 'audio/webm', CHAVE, { fetch: pendurado, tempoMs: 20 })).toEqual({ ok: false, erro: 'tempo' })
   })
 })

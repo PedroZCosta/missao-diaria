@@ -158,8 +158,8 @@ describe('pedido (RN309, RN311)', () => {
     expect(itens.items.anyOf[0].properties.categoria?.enum).toEqual([...CATEGORIAS_GASTO])
     expect(JSON.stringify(ESQUEMA_AJUSTES)).not.toMatch(/"const"|"pattern"/)
   })
-  it('TRAVA: em Hoje, Semana e Agenda o pedido é idêntico ao de antes dos ajustes: mesma instrução, mesma configuração, sem esquema', () => {
-    for (const assunto of ['hoje', 'semana', 'agenda'] as const) {
+  it('TRAVA: em Hoje e Semana o pedido é idêntico ao de antes dos ajustes: mesma instrução, mesma configuração, sem esquema (a Agenda tem o próprio, em conversar-agenda)', () => {
+    for (const assunto of ['hoje', 'semana'] as const) {
       const contexto = textoDoContexto(assunto, entrada())
       const p = montarPedidoConversa(contexto, 'muda o almoço de ontem para 28', historico)
       expect(Object.keys(p)).toEqual(['systemInstruction', 'contents', 'generationConfig'])

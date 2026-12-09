@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import { apagarGasto, desfazerGasto, editarGasto, type ResultadoAcaoGasto } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
-import { ehFixo, janelaDeGastos, listaDeGastos, validarGasto, type CamposGasto } from '../dominio/bolso'
+import { CHAVES_ORCAMENTO, ehFixo, gastosDaChave, janelaDeGastos, listaDeGastos, validarGasto, type CamposGasto, type ChaveOrcamento } from '../dominio/bolso'
 import { CATEGORIAS_GASTO } from '../dominio/config'
 import { diaCurto, mudarMes, nomeMes } from '../dominio/datas'
 import { reais, reaisDeCampo } from '../dominio/dinheiro'
@@ -19,21 +19,40 @@ interface Folha { gasto: Expense; aviso: string }
 /**
  * "Gastos do mês" (RN289): lista do mês corrente ou do anterior; tocar numa linha abre a folha "Editar gasto".
  * Fixo automático do mês corrente abre o diálogo de fixo que já existe (`aoAbrirFixo`); o do mês passado é só leitura (RN290).
+ * Com `filtro`, mostra só os gastos daquela chave do orçamento no mês corrente (Adendo 2, RN357), até `aoLimparFiltro`.
  */
-export function GastosDoMes({ ctx, aoAbrirFixo }: { ctx: Ctx; aoAbrirFixo?: (e: Expense) => void }) {
+export function GastosDoMes({ ctx, aoAbrirFixo, filtro = null, aoLimparFiltro }: {
+  ctx: Ctx; aoAbrirFixo?: (e: Expense) => void; filtro?: ChaveOrcamento | null; aoLimparFiltro?: () => void
+}) {
   const { dados, hoje } = ctx
-  const [passado, setPassado] = useState(false)
+  const [escolhido, setPassado] = useState(false)
   const [todos, setTodos] = useState(false)
   const [folha, setFolha] = useState<Folha | null>(null)
+  const topo = useRef<HTMLParagraphElement>(null)
+  const passado = escolhido && !filtro // o filtro vale para o mês corrente
   const mes = (passado ? mudarMes(hoje, -1) : hoje).slice(0, 7)
-  const lista = listaDeGastos(dados.expenses, mes)
+  const lista = filtro ? gastosDaChave(dados.expenses, filtro, mes) : listaDeGastos(dados.expenses, mes)
   const total = lista.reduce((s, e) => s + e.amount_cents, 0)
   const visiveis = todos ? lista : lista.slice(0, LINHAS)
   const fechar = () => setFolha(null)
+  // categorias fora da lista que caem em Outros (RN357)
+  const foraDaLista = filtro === 'outros' ? [...new Set(lista.map((e) => e.category).filter((c) => !(CATEGORIAS_GASTO as readonly string[]).includes(c)))] : []
+
+  // ao filtrar, a lista aparece rolada até o cabeçalho, com o foco nele
+  useEffect(() => {
+    if (!filtro) return
+    // espera a folha "De onde vem" fechar, que devolve o foco a quem a abriu
+    const t = window.setTimeout(() => {
+      topo.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+      topo.current?.focus({ preventScroll: true })
+    }, 100)
+    return () => window.clearTimeout(t)
+  }, [filtro])
 
   function escolher(outro: boolean) {
     setPassado(outro)
     setTodos(false)
+    if (filtro) aoLimparFiltro?.()
   }
   function tocar(e: Expense) {
     if (!ehFixo(e)) return setFolha({ gasto: e, aviso: '' })
@@ -78,8 +97,19 @@ export function GastosDoMes({ ctx, aoAbrirFixo }: { ctx: Ctx; aoAbrirFixo?: (e: 
         </div>
       </div>
       <section className="card gastos">
-        <p className="gtotal"><span className="mut">Total de {nomeMes(`${mes}-01`)}:</span> <b className="num">{reais(total)}</b></p>
-        {lista.length === 0 && <p className="mut gvazio">Nenhum gasto lançado neste mês.</p>}
+        {filtro ? (
+          <div className="gtotal gfiltro">
+            <p ref={topo} tabIndex={-1}>
+              <span className="mut">{CHAVES_ORCAMENTO[filtro].nome} em {nomeMes(`${mes}-01`)}:</span> <b className="num">{reais(total)}</b>
+              <span className="mut num"> · {lista.length} {lista.length === 1 ? 'gasto' : 'gastos'}</span>
+            </p>
+            {foraDaLista.length > 0 && <small className="mut">inclui categorias fora da lista: {foraDaLista.join(', ')}</small>}
+            <button type="button" className="ghost" onClick={aoLimparFiltro}>Ver todos os gastos</button>
+          </div>
+        ) : (
+          <p className="gtotal"><span className="mut">Total de {nomeMes(`${mes}-01`)}:</span> <b className="num">{reais(total)}</b></p>
+        )}
+        {lista.length === 0 && <p className="mut gvazio">{filtro ? 'Nenhum gasto desta categoria neste mês.' : 'Nenhum gasto lançado neste mês.'}</p>}
         {visiveis.map((e) => {
           const fixo = ehFixo(e)
           const titulo = e.note ?? e.category

@@ -1,6 +1,7 @@
 // Leitura dos arquivos `.ics` escolhidos na aba Agenda: confere os limites, lê os bytes e monta o que a prévia mostra. Nada é gravado aqui.
 import { idDoUid, lerIcs, LIMITES_ICS, sugerirArea, type EventoIcs, type ForaIcs } from '../dominio/ics'
-import type { AreaBloco, AreaSlug } from '../dominio/tipos'
+import type { ConfigAreas } from '../dominio/areas'
+import type { AreaId } from '../dominio/tipos'
 
 export interface ArquivoIcs {
   nome: string
@@ -10,7 +11,7 @@ export interface ArquivoIcs {
   erro: string | null
   eventos: (EventoIcs & { id: string })[]
   fora: ForaIcs[]
-  areaSugerida: AreaBloco
+  areaSugerida: AreaId
 }
 
 export const MENSAGEM_MUITOS_ARQUIVOS = `Escolha até ${LIMITES_ICS.arquivos} arquivos por vez.`
@@ -22,7 +23,7 @@ const ERROS = {
 }
 
 /** Lança se o navegador não tem `crypto.subtle` (fora de HTTPS): quem chama mostra o erro de importação (risco R7). */
-export async function lerArquivosIcs(arquivos: File[], areas: Record<AreaSlug, string>): Promise<ArquivoIcs[]> {
+export async function lerArquivosIcs(arquivos: File[], areas: ConfigAreas): Promise<ArquivoIcs[]> {
   const vistos = new Set<string>()
   const saida: ArquivoIcs[] = []
   for (const f of arquivos) {

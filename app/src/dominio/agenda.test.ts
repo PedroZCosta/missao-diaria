@@ -28,7 +28,7 @@ describe('validação única do registro (seção 6.2)', () => {
   })
   it('recusa cada regra da tabela 6.1', () => {
     const ruins: Record<string, unknown>[] = [
-      { id: '' }, { id: 'x'.repeat(101) }, { title: '' }, { title: ' Treino' }, { title: 'x'.repeat(81) }, { area_slug: 'lazer' }, { day: '2026-13-45' },
+      { id: '' }, { id: 'x'.repeat(101) }, { title: '' }, { title: ' Treino' }, { title: 'x'.repeat(81) }, { area_slug: 'Lazer!' }, { day: '2026-13-45' },
       { start: '24:00' }, { start: '9:00' }, { duration_min: 1440 }, { duration_min: 2000 }, { duration_min: -1 }, { duration_min: 1.5 }, { note: '' }, { note: 'x'.repeat(501) },
       { weekdays: [5, 1] }, { weekdays: [1, 1] }, { weekdays: [7] }, { weekdays: 'seg' }, { until: '2026-12-06' }, { until: 'amanhã' },
       { exceptions: { 'dia-ruim': { deleted: true } } }, { exceptions: { '2026-12-09': {} } }, { exceptions: { '2026-12-09': { deleted: false, day: '2026-12-09' } } },

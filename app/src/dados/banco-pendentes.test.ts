@@ -150,7 +150,7 @@ describe('migração para a versão 4 do IndexedDB', () => {
       const d = await carregarTudo(db)
       expect(d.config).toEqual(cfgAna())
       expect(d.ultimoExport).toBe('2026-12-01T12:00:00.000Z')
-      expect(d.falar).toEqual({ estado: 'ativa', final: '7Qx1', testadaEm: '2026-12-03T12:00:00.000Z', avisoAceito: '2026-12-03T11:00:00.000Z', perguntarAceito: null, perguntarBolsoAceito: null })
+      expect(d.falar).toEqual({ estado: 'ativa', final: '7Qx1', testadaEm: '2026-12-03T12:00:00.000Z', avisoAceito: '2026-12-03T11:00:00.000Z', perguntarAceito: null, perguntarBolsoAceito: null, vozAceita: null })
       expect(somaXp(d.xp_events)).toBe(45)
       db.close()
       // reabrir na versão nova não refaz a migração nem mexe em nada
@@ -491,13 +491,13 @@ describe('backup versão 4 e arquivos das versões 1, 2 e 3', () => {
     })
   }
 
-  it('exporta na versão atual (5) com updated_at nos registros, e o ciclo exportar e reimportar preserva tudo', async () => {
+  it('exporta na versão atual (6) com updated_at nos registros, e o ciclo exportar e reimportar preserva tudo', async () => {
     await criarBancoAntigo('backup-v4-origem', 3)
     const origem = await abrirBanco('backup-v4-origem')
     await salvarManha(origem, { day: DIA, pesoKg: 80, sleepHours: 8, energy: 4, goals: [{ title: 'Treinar', area_slug: 'treino' }] })
     const d = await carregarTudo(origem)
     const arquivo = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-07T15:00:00Z'), d.config)))
-    expect(arquivo.schema_version).toBe(5)
+    expect(arquivo.schema_version).toBe(6)
     expect(Object.keys(arquivo).sort()).toEqual(['app', 'configuracao', 'exported_at', 'schema_version', 'tabelas'])
     expect(Object.keys(arquivo.tabelas).sort()).toEqual([...STORES_V3, 'events'].sort())
     for (const s of TABELAS_SYNC) for (const reg of arquivo.tabelas[s]) expect(ehIso(reg.updated_at)).toBe(true)

@@ -2,8 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Icone } from '../componentes/Icone'
 import { fimDe, horaDe, MIN_DIA, nomeAcessivel, segmentosDoDia, type Ocorrencia } from '../dominio/agenda'
 import { dataLonga, nomeDiaCurto, somarDias } from '../dominio/datas'
-import type { AreaSlug } from '../dominio/tipos'
-import { corDaArea, nomeDaArea } from './AgendaFolha'
+import { corDaArea, nomeDaArea, type ConfigAreas } from '../dominio/areas'
 
 /** Altura de uma hora na grade, em px (RN202): 24 horas dão 1152 px. */
 const PX_HORA = 48
@@ -19,7 +18,7 @@ export function AgendaSemana({ segunda, lista, hojeCivil, minutosAgora, areas, a
   lista: Ocorrencia[]
   hojeCivil: string
   minutosAgora: number
-  areas: Record<AreaSlug, string>
+  areas: ConfigAreas
   aoCriar: (dia: string, inicio: string) => void
   aoAbrir: (oc: Ocorrencia) => void
 }) {
@@ -68,7 +67,7 @@ export function AgendaSemana({ segunda, lista, hojeCivil, minutosAgora, areas, a
                 const o = s.oc
                 return (
                   <button key={`${o.evento_id}|${o.chave}|${s.ini}`} type="button" className={`ev ${alt < 40 ? 'curto' : ''}`}
-                    style={{ top: topo, height: alt, left: `${(s.faixa / s.faixas) * 100}%`, width: `${100 / s.faixas}%`, ['--c' as string]: corDaArea(o.area_slug) }}
+                    style={{ top: topo, height: alt, left: `${(s.faixa / s.faixas) * 100}%`, width: `${100 / s.faixas}%`, ['--c' as string]: corDaArea(o.area_slug, areas) }}
                     aria-label={nomeAcessivel(o, nomeDaArea(o.area_slug, areas))} title={o.title}
                     onClick={(e) => { e.stopPropagation(); aoAbrir(o) }}>
                     <span>{o.principal && <Icone nome="star" className="estrela" />}{o.title}</span>

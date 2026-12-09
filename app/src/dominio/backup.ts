@@ -1,8 +1,9 @@
 import { lerEvento } from './agenda'
+import { ehAreaId } from './areas'
 import { CONFIG } from './config'
 import { diasEntre, ehDiaValido } from './datas'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao, type ResultadoPersonalizacao } from './personalizacao'
-import type { TabelasApp } from './tipos'
+import { MAX_METAS_DIA, type TabelasApp } from './tipos'
 
 export const APP_ID = 'missao-diaria'
 /** `configuracao` existe a partir da v2; backups v1 não a trazem. */
@@ -22,7 +23,7 @@ export function validarArquivoConfiguracao(bruto: unknown): ResultadoPersonaliza
   }
   if (bruto.versao !== 1 && bruto.versao !== 2) return { ok: false, erro: 'A configuração precisa ter "versao": 1 ou 2.' }
   if (bruto.versao === 1 && bruto.bolso != null) return { ok: false, erro: 'O bloco "bolso" só vale com "versao": 2.' }
-  return validarPersonalizacao(bruto)
+  return validarPersonalizacao(bruto, true)
 }
 
 type Reg = Record<string, unknown>
@@ -34,8 +35,9 @@ const nuloOu = (x: unknown, f: (v: unknown) => boolean) => x === null || f(x)
 const VALIDADORES: Record<keyof TabelasApp, (r: Reg) => boolean> = {
   checkins: (r) => str(r.id) && ehDiaValido(r.day) && (r.kind === 'morning' || r.kind === 'night') &&
     nuloOu(r.sleep_hours, num) && nuloOu(r.energy, num) && nuloOu(r.diet_score, num),
-  goals: (r) => str(r.id) && ehDiaValido(r.day) && [1, 2, 3].includes(r.position as number) &&
-    typeof r.title === 'string' && str(r.area_slug) && typeof r.done === 'boolean',
+  // posição inteira de 1 a 6 e área no formato da RN347: área que o aparelho ainda não conhece é guardada como veio
+  goals: (r) => str(r.id) && ehDiaValido(r.day) && Number.isInteger(r.position) && (r.position as number) >= 1 && (r.position as number) <= MAX_METAS_DIA &&
+    typeof r.title === 'string' && ehAreaId(r.area_slug) && typeof r.done === 'boolean',
   weights: (r) => str(r.id) && ehDiaValido(r.day) && num(r.weight_kg) &&
     (r.weight_kg as number) >= CONFIG.weightMin && (r.weight_kg as number) <= CONFIG.weightMax,
   expenses: (r) => str(r.id) && ehDiaValido(r.day) && str(r.category) && Number.isInteger(r.amount_cents) &&

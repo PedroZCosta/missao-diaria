@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { AvisoPerguntar } from '../componentes/Conversar'
+import { AvisoVoz } from '../componentes/Gravador'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import { apagarChaveIa, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, salvarChaveIa } from '../dados/banco'
@@ -10,11 +11,13 @@ import { testarChave } from '../dados/ia'
 import { restaurarComConta } from '../dados/sync'
 import { ErroHttp } from '../dados/sync-http'
 import { backupAtrasado, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
+import { dataCompleta, localDe } from '../dominio/datas'
 import { reais } from '../dominio/dinheiro'
 import { CONFIG } from '../dominio/config'
 import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 import { TABELAS_SYNC } from '../dominio/sync'
+import { SecaoAreas } from './SecaoAreas'
 import { SecaoSync } from './SecaoSync'
 import { MENSAGEM_COTA, MENSAGEM_NAO_LIBERADA, milhar, quando, ROTULOS } from './sync-textos'
 
@@ -25,6 +28,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   const arquivoConfig = useRef<HTMLInputElement>(null)
   const [erroConfig, setErroConfig] = useState('')
   const [configPendente, setConfigPendente] = useState<Personalizacao | null>(null)
+  const [arquivoPendente, setArquivoPendente] = useState('') // nome do arquivo, para a origem da renda (RN363)
   const [erro, setErro] = useState('')
   const [pendente, setPendente] = useState<Extract<ResultadoBackup, { ok: true }> | null>(null)
   const atrasado = backupAtrasado(dados.ultimoExport, primeiroDiaComDados(dados), hoje)
@@ -116,13 +120,14 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
     }
     const r = validarArquivoConfiguracao(bruto)
     if (!r.ok) return setErroConfig(r.erro)
+    setArquivoPendente(f.name)
     setConfigPendente(r.config)
   }
 
   async function confirmarConfig() {
     if (!configPendente) return
     try {
-      await importarConfiguracao(db, configPendente, hoje)
+      await importarConfiguracao(db, configPendente, hoje, arquivoPendente)
       setConfigPendente(null)
       await ctx.recarregar()
       ctx.avisar('Configuração importada.')
@@ -178,13 +183,15 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv"><span>Nome</span><b>{dados.config.nome || 'não definido'}</b></div>
         <div className="kv"><span>Agenda do arquivo</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : dados.events.length ? 'carregada, sem uso' : 'carregada'}</b></div>
-        <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas` : 'não importado'}</b></div>
+        <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas${dados.config.bolso.origem ? ` · importado em ${dataCompleta(localDe(new Date(dados.config.bolso.origem.importado_em)).dia)}` : ''}` : 'não importado'}</b></div>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
         {dados.events.length > 0 && <p className="help">Com eventos na aba Agenda, a agenda do arquivo deixa de aparecer em Hoje.</p>}
         <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. {conta ? 'Vai junto no backup e na sincronização.' : 'Fica só neste aparelho e vai junto no backup.'}</p>
       </section>
+
+      <SecaoAreas ctx={ctx} />
 
       <SecaoFalar ctx={ctx} />
 
@@ -204,7 +211,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <h2>Sobre</h2>
       <section className="card">
         <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v4 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 traz os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
+        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v5 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 e a v6 trazem os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
       </div>
       </div>
@@ -222,6 +229,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </ul>
             {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
             {configPendente.bolso && dados.config.bolso && <p className="mut">As metas do aparelho serão mantidas. Agora elas são editadas no Bolso.</p>}
+            {configPendente.areas_proprias.length > 0 && dados.config.areas_proprias.length > 0 && <p className="mut">Suas áreas do aparelho serão mantidas.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
             {conta && <p className="mut">Vale para todos os aparelhos da conta.</p>}
             <div className="acoes">
@@ -290,7 +298,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 }
 
 /** Com a chave da IA guardada, o que sai do aparelho: a frase do Falar e, no Perguntar, a pergunta com o resumo do assunto. */
-const SAI_PARA_A_IA = 'Com a chave da IA guardada, vão para a IA do Google a frase que você dita no Falar e, quando você usa o Perguntar, a pergunta com um resumo dos dados do assunto.'
+const SAI_PARA_A_IA = 'Com a chave da IA guardada, vão para a IA do Google: no Falar, a frase que você dita; no Perguntar, a pergunta com um resumo dos dados do assunto; no áudio, quando você grava, a sua voz, só para virar texto.'
 
 /** Linha dos eventos no diálogo de restauração: só o backup v5 os traz; os mais antigos não mexem neles (RN227). */
 const eventosDoBackup = (b: Extract<ResultadoBackup, { ok: true }>) =>
@@ -312,6 +320,8 @@ function OQueSai() {
       <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O nível gratuito tem limite de uso por minuto e por dia. Prefira uma chave só para este app, restrita à API do Gemini.</p>
       <h4 className="saih">Perguntar</h4>
       <AvisoPerguntar />
+      <h4 className="saih">Voz</h4>
+      <AvisoVoz />
     </>
   )
 }

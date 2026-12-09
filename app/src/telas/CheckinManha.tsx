@@ -4,15 +4,16 @@ import { segundosDecorridos } from '../componentes/cronometro-estado'
 import { Dialogo } from '../componentes/Dialogo'
 import { Falar, SeloFala } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
+import { BotaoArea, SeletorArea } from '../componentes/SeletorArea'
 import { salvarManha } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { metasDoDia, pesosPorDia, xpDoDia } from '../dados/derivados'
 import { aplicarManha, type FormManha, type MarcasManha } from '../dominio/falar'
 import { formatarHoras, metaSono, xpSono } from '../dominio/sono'
-import { metasDeOntem, preencherVazias, sonoInicial } from '../dominio/sugestoes'
+import { linhasVisiveis, metasDeOntem, preencherVazias, sonoInicial, type MetaRascunho } from '../dominio/sugestoes'
 import { formatarKg, lerPeso, precisaConfirmarPeso } from '../dominio/peso'
 import type { Sugestao } from '../dominio/personalizacao'
-import { AREAS, AREA_SLUGS, type AreaSlug } from '../dominio/tipos'
+import { MAX_METAS_DIA } from '../dominio/tipos'
 
 const ENERGIA = ['Baixa', 'Fraca', 'Ok', 'Boa', 'Alta']
 
@@ -33,8 +34,16 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
   const habitual = sonoInicial(dados.checkins, hoje) ?? meta
   const [energia, setEnergia] = useState<number | null>(existente?.energy ?? null)
   const atuais = metasDoDia(dados, hoje)
-  const [metas, setMetas] = useState(() =>
-    [0, 1, 2].map((i) => ({ title: atuais.find((g) => g.position === i + 1)?.title ?? '', area_slug: atuais.find((g) => g.position === i + 1)?.area_slug ?? ('trabalho' as AreaSlug) })))
+  // uma linha por vaga (posição 1 a 6): 3 de início, ou até a última preenchida (RN330, RN331)
+  const [metas, setMetas] = useState<MetaRascunho[]>(() => {
+    const vagas = Array.from({ length: MAX_METAS_DIA }, (_, i) => {
+      const g = atuais.find((x) => x.position === i + 1)
+      return { title: g?.title ?? '', area_slug: g?.area_slug ?? 'trabalho' }
+    })
+    return vagas.slice(0, linhasVisiveis(vagas))
+  })
+  const [areaDe, setAreaDe] = useState<number | null>(null) // linha com a folha "Área" aberta
+  const focarMeta = useRef<number | null>(null)
   const ontem = metasDeOntem(dados.goals, hoje)
   const [confirmar, setConfirmar] = useState<number | null>(null)
   const [salvando, setSalvando] = useState(false)
@@ -110,7 +119,18 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
   function sugerir(s: Sugestao) {
     setMetas(preencherVazias(metas, [{ title: s.titulo, area_slug: s.area }]))
   }
-  const cheias = metas.every((m) => m.title.trim())
+  const preenchidas = metas.every((m) => m.title.trim())
+  const cheias = preenchidas && metas.length >= MAX_METAS_DIA
+  function adicionarMeta() {
+    focarMeta.current = metas.length
+    setMetas([...metas, { title: '', area_slug: 'trabalho' }])
+  }
+  // a linha nova já vem com o foco no título (RN330)
+  useEffect(() => {
+    if (focarMeta.current === null) return
+    document.getElementById(`meta-${focarMeta.current}`)?.focus()
+    focarMeta.current = null
+  }, [metas.length])
   const ontemNovas = ontem.filter((o) => !metas.some((m) => m.title.trim() === o.title.trim()))
   const mudarMeta = (i: number, parte: Partial<(typeof metas)[number]>) => {
     setMetas(metas.map((m, j) => (j === i ? { ...m, ...parte } : m)))
@@ -185,7 +205,7 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
 
       <div className="field">
         <span className="lb">Metas de hoje</span>
-        {cheias ? <p className="help" style={{ marginTop: 0, marginBottom: 8 }}>As 3 metas estão preenchidas. Limpe uma para trocar.</p> : (
+        {cheias ? <p className="help" style={{ marginTop: 0, marginBottom: 8 }}>As 6 metas estão preenchidas. Limpe uma para trocar.</p> : (
           <div className="chips" style={{ marginBottom: 12 }} role="group" aria-label="Sugestões de meta">
             {ontemNovas.length > 0 && (
               <button type="button" className="chip" onClick={() => setMetas(preencherVazias(metas, ontem))}><Icone nome="back" />Repetir metas de ontem</button>
@@ -196,17 +216,21 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         {metas.map((m, i) => (
-          <div key={i} className={`gin ${marcas.metas[i] ? 'falado' : ''}`} style={{ ['--c' as string]: AREAS[m.area_slug].cor }}>
-            <select aria-label={`Área da meta ${i + 1}`} value={m.area_slug} onChange={(e) => mudarMeta(i, { area_slug: e.target.value as AreaSlug })}>
-              {AREA_SLUGS.map((a) => <option key={a} value={a}>{dados.config.areas[a]}</option>)}
-            </select>
-            <input aria-label={`Meta ${i + 1}${marcas.metas[i] ? ', pela fala' : ''}`} placeholder={`Meta ${i + 1}`} maxLength={80} value={m.title} enterKeyHint="next" autoCapitalize="sentences"
+          <div key={i} className={`gin ${marcas.metas[i] ? 'falado' : ''}`}>
+            <BotaoArea ctx={ctx} area={m.area_slug} rotulo={`Área da meta ${i + 1}`} aoAbrir={() => setAreaDe(i)} />
+            <input id={`meta-${i}`} aria-label={`Meta ${i + 1}${marcas.metas[i] ? ', pela fala' : ''}`} placeholder={`Meta ${i + 1}`} maxLength={80} value={m.title} enterKeyHint="next" autoCapitalize="sentences"
               onChange={(e) => mudarMeta(i, { title: e.target.value })} />
             {marcas.metas[i] && <span className="selo fala" title="pela fala"><Icone nome="mic" /><span className="sr">pela fala</span></span>}
             <button type="button" className="tr" aria-label={`Limpar meta ${i + 1}`} onClick={() => mudarMeta(i, { title: '' })}><Icone nome="x" /></button>
           </div>
         ))}
+        {preenchidas && metas.length < MAX_METAS_DIA && (
+          <button type="button" className="btn2 maismeta" onClick={adicionarMeta}><Icone nome="plus" />Adicionar meta</button>
+        )}
       </div>
+
+      <SeletorArea ctx={ctx} aberto={areaDe !== null} atual={areaDe !== null ? metas[areaDe]?.area_slug ?? 'trabalho' : 'trabalho'}
+        aoEscolher={(slug) => { if (areaDe !== null) mudarMeta(areaDe, { area_slug: slug }) }} aoFechar={() => setAreaDe(null)} />
 
       <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}>{salvando ? <><span className="gira" />Salvando...</> : <><Icone nome="check" />Salvar check-in da manhã</>}</button></div>
 

@@ -945,6 +945,34 @@ describe('validação do que chega do servidor', () => {
     }, sessao!.access_token)
   }
 
+  it('metas 4 a 6 e área desconhecida chegam e são guardadas; área fora do formato e posição 7 são recusadas sem derrubar o lote (CA358, CA371, EM13, EM14)', async () => {
+    const meta = (pos: number, area: unknown) => ({ id: `${DIA}:${pos}`, day: DIA, position: pos, title: `Meta ${pos}`, area_slug: area, done: false })
+    await injetar([
+      { tabela: 'goals', id: `${DIA}:4`, dados: meta(4, 'reuniao') },
+      { tabela: 'goals', id: `${DIA}:6`, dados: meta(6, 'minha-zz99zz99') },
+      { tabela: 'goals', id: `${DIA}:5`, dados: meta(5, 'Reunião!') },
+      { tabela: 'goals', id: `${DIA}:7`, dados: meta(7, 'trabalho') },
+    ])
+    expect(await sync(a)).toMatchObject({ estado: 'ok', invalidos: 2 })
+    const d = await carregarTudo(a.db)
+    expect(d.goals.map((g) => [g.position, g.area_slug]).sort()).toEqual([[4, 'reuniao'], [6, 'minha-zz99zz99']])
+    // editar só o título mantém a área que o aparelho ainda não conhece
+    await salvarManha(a.db, { day: DIA, pesoKg: null, sleepHours: null, energy: null, goals: [
+      { title: '', area_slug: 'trabalho' }, { title: '', area_slug: 'trabalho' }, { title: '', area_slug: 'trabalho' },
+      { title: 'Meta 4', area_slug: 'reuniao' }, { title: '', area_slug: 'trabalho' }, { title: 'Meta 6 editada', area_slug: 'minha-zz99zz99' },
+    ] })
+    expect((await carregarTudo(a.db)).goals.find((g) => g.position === 6)).toMatchObject({ title: 'Meta 6 editada', area_slug: 'minha-zz99zz99' })
+  })
+  it('tudo o que o app novo envia sai no formato 6, que o app antigo (formato 5) recusa antes de aplicar (CA374, RN350)', async () => {
+    expect(FORMATO).toBe(6)
+    await manha(a, 7)
+    await sync(a)
+    const enviadas = servidor.linhas(EMAIL)
+    expect(enviadas.length).toBeGreaterThan(0)
+    expect(enviadas.every((l) => l.formato === 6)).toBe(true)
+    // a mesma regra do ciclo (`formato > FORMATO`) vista por um aparelho de formato 5
+    expect(enviadas.some((l) => l.formato > 5)).toBe(true)
+  })
   it('registro fora das regras é descartado e contado, sem derrubar o lote; campo desconhecido não é gravado', async () => {
     const gasto = { day: DIA, category: 'Lazer', amount_cents: 1200, note: null, checkin_id: null }
     await injetar([

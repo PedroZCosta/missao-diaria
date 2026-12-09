@@ -12,7 +12,8 @@ import type { PontoPeso } from './peso'
 import { limitesDaSemana, resumoDaSemana, type QualSemana } from './semana'
 import { calcularSequencia, ehFolga } from './sequencia'
 import { metaSono } from './sono'
-import type { AreaBloco, AreaSlug, Expense, TabelasApp } from './tipos'
+import { areasDisponiveis, nomeDaArea, type AreaPropria } from './areas'
+import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type Expense, type TabelasApp } from './tipos'
 
 export const VERSAO_PROMPT_CONVERSA = 1
 /** Constante própria: hoje é o mesmo modelo do Falar, mas pode divergir sem mexer nele. */
@@ -30,12 +31,15 @@ export const SUGESTOES_CONVERSA: Record<Assunto, string[]> = {
 
 /** Limites da conversa. `contexto` é o teto de caracteres do bloco de cada assunto; `trocas` é quantas trocas anteriores acompanham a pergunta. */
 export const LIMITES_CONVERSA = {
-  pergunta: 300, resposta: 1200, perguntas: 10, trocas: 5, historico: 6000, tempoMs: 20_000, demoraMs: 5_000, saidaTokens: 1024,
-  contexto: { hoje: 3000, semana: 5000, agenda: 9000, bolso: 12000 },
+  // a pergunta comporta um áudio de até 1 minuto transcrito (cerca de 1.000 caracteres)
+  pergunta: 1000, resposta: 1200, perguntas: 10, trocas: 5, historico: 6000, tempoMs: 20_000, demoraMs: 5_000, saidaTokens: 1024,
+  contexto: { hoje: 3000, semana: 5000, agenda: 11000, bolso: 12000 },
   titulo: 60, area: 30, nomeMeta: 40, categoria: 30, descricao: 40,
-  metasDoDia: 3, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
+  metasDoDia: MAX_METAS_DIA, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
   // Bolso com ajustes (Adendo 1): gastos do mês anterior na lista, propostas por resposta, propostas anteriores no contexto e saída em JSON
   lancamentosAnterior: 40, propostas: 3, propostasNoContexto: 6, saidaTokensBolso: 2048,
+  // Agenda com ajustes: dias permitidos para criar e mover, a partir de hoje
+  janelaAgendaDias: 365,
 } as const
 
 export const MENSAGEM_ERRO_CONVERSA: Record<ErroIa, string> = {
@@ -92,7 +96,8 @@ export function limparResposta(bruto: string): { texto: string; cortada: boolean
  */
 export interface EntradaConversa extends Pick<TabelasApp, 'checkins' | 'goals' | 'water_logs' | 'rest_days' | 'expenses' | 'savings_deposits' | 'events'> {
   pesos: PontoPeso[]
-  areas: Record<AreaSlug, string>
+  areas: Record<AreaPronta, string>
+  areas_proprias?: AreaPropria[] // sem a lista, área própria sai como "Área não encontrada"
   bolso: Bolso | null
   hoje: string
   agora: Date
@@ -105,7 +110,7 @@ const emReais = (cents: number) => cents / 100
 const media = (l: number[]) => (l.length ? l.reduce((s, x) => s + x, 0) / l.length : null)
 const TREINO = { done: 'treinei', rest: 'descanso', skipped: 'pulei' } as const
 const DIETA = { 3: 'no_plano', 2: 'mais_ou_menos', 1: 'fugi' } as const
-const nomeArea = (e: EntradaConversa, a: AreaBloco) => textoSeguro(a === 'comunidade' ? 'Comunidade' : e.areas[a], LIMITES_CONVERSA.area)
+const nomeArea = (e: EntradaConversa, a: AreaId) => textoSeguro(nomeDaArea(a, { areas: e.areas, areas_proprias: e.areas_proprias ?? [] }), LIMITES_CONVERSA.area)
 const titulo = (s: string) => textoSeguro(s, LIMITES_CONVERSA.titulo)
 
 /** Tira linhas do fim da lista mais longa até o bloco caber no teto; a linha protegida (evento principal) sai por último. */
@@ -258,7 +263,32 @@ function comTeto(lista: Ocorrencia[], teto: number): Ocorrencia[] {
   return lista.filter((o) => escolhidas.has(o))
 }
 
-function dadosAgenda(e: EntradaConversa) {
+/**
+ * Identificadores curtos de um envio da Agenda: `e1` aponta a cópia do registro e a ocorrência daquela linha. Fica só na memória da
+ * folha e vale só para a resposta daquele envio; o id real e a chave do dia nunca entram no texto enviado.
+ */
+export interface AlvoAgenda {
+  /** Cópia do registro no envio, com `updated_at`. */
+  evento: AgendaEvent
+  oc: Ocorrencia
+}
+export interface MapaRefsAgenda {
+  alvos: Map<string, AlvoAgenda>
+  /** Dia civil do envio, o mesmo do `periodo`. */
+  hoje: string
+  /** Hora do envio, HH:MM. */
+  agora: string
+  /** Último dia aceito para criar ou mover. */
+  janelaAte: string
+  /** Áreas que dá para escolher (prontas e próprias não apagadas). */
+  areas: string[]
+}
+
+/**
+ * Bloco da Agenda. Cada linha das duas tabelas leva um identificador curto (`ref`) e a duração em minutos; a rotina (série inteira) não
+ * tem identificador, porque série inteira não é ajustada pela conversa. A numeração é feita depois do corte por tamanho.
+ */
+function montarAgenda(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { dados: object; mapa: MapaRefsAgenda } {
   const local = localDe(e.agora)
   const de = local.dia
   const ate7 = somarDias(de, 6)
@@ -269,7 +299,13 @@ function dadosAgenda(e: EntradaConversa) {
   const sete = todas.filter((o) => o.day <= ate7)
   const depois = todas.filter((o) => o.day > ate7 && avulsa(o))
   const series = e.events.filter((ev) => ev.weekdays.length > 0 && ev.day <= ate && (ev.until === null || ev.until >= de))
-  const linha = (o: Ocorrencia) => [o.day, nomeDiaCurto(o.day), o.start, fimTexto(o.start, o.duration_min), titulo(o.title), nomeArea(e, o.area_slug), o.repete, o.principal]
+  // a linha nasce com um identificador do maior tamanho possível, trocado depois do corte: o bloco final nunca passa do teto
+  const daLinha = new Map<unknown[], Ocorrencia>()
+  const linha = (o: Ocorrencia) => {
+    const l: unknown[] = ['e000', o.day, nomeDiaCurto(o.day), o.start, fimTexto(o.start, o.duration_min), o.duration_min, titulo(o.title), nomeArea(e, o.area_slug), o.repete, o.principal]
+    daLinha.set(l, o)
+    return l
+  }
   const proximos = comTeto(sete, LIMITES_CONVERSA.proximos).map(linha)
   const adiante = comTeto(depois, LIMITES_CONVERSA.depois).map(linha)
   const rotina = series.slice(0, LIMITES_CONVERSA.rotina).map((ev) => ({
@@ -280,10 +316,18 @@ function dadosAgenda(e: EntradaConversa) {
   for (const o of sete) horas[nomeArea(e, o.area_slug)] = (horas[nomeArea(e, o.area_slug)] ?? 0) + o.duration_min
   const dias30 = Array.from({ length: 30 }, (_, i) => somarDias(de, i))
   const proximo = todas.find((o) => o.day > de || minutosDe(o.start) >= local.minutos)
-  const colunas = ['data', 'dia', 'inicio', 'fim', 'titulo', 'area', 'repete', 'principal']
-  return cortarAteCaber({
+  const colunas = ['ref', 'data', 'dia', 'inicio', 'fim', 'duracao_min', 'titulo', 'area', 'repete', 'principal']
+  const areas = areasDisponiveis({ areas: e.areas, areas_proprias: e.areas_proprias ?? [] })
+  const mapa: MapaRefsAgenda = { alvos: new Map(), hoje: de, agora: local.hora, janelaAte: somarDias(de, LIMITES_CONVERSA.janelaAgendaDias), areas: areas.map((a) => a.slug) }
+  const dados = cortarAteCaber({
     periodo: { de, ate },
     ...(e.events.length ? {} : { observacao: 'sem eventos cadastrados' }),
+    ajustes: {
+      hoje: de, agora: local.hora, janela: { de, ate: mapa.janelaAte }, areas: areas.map((a) => [a.slug, textoSeguro(a.nome, LIMITES_CONVERSA.area)]),
+      duracao_maxima_min: 1439, teto_propostas: LIMITES_CONVERSA.propostas,
+    },
+    // o dia da semana de cada data: a IA não faz conta de data ("quinta que vem", "dia 20")
+    calendario: dias30.map((d) => `${d} ${nomeDiaCurto(d)}`),
     proximos_7_dias: { colunas, linhas: proximos },
     rotina,
     depois_ate_30_dias: { colunas, linhas: adiante },
@@ -294,8 +338,20 @@ function dadosAgenda(e: EntradaConversa) {
       dias_sem_nenhum_evento_30_dias: dias30.filter((d) => !todas.some((o) => o.day === d)),
       proximo: proximo ? { data: proximo.day, inicio: proximo.start, titulo: titulo(proximo.title) } : null,
     },
+    propostas_da_conversa: propostas.slice(-LIMITES_CONVERSA.propostasNoContexto),
     cortados: (sete.length - proximos.length) + (depois.length - adiante.length) + (series.length - rotina.length),
-  }, [proximos, adiante, rotina], LIMITES_CONVERSA.contexto.agenda, undefined, (l) => Array.isArray(l) && l[7] === true)
+  }, [proximos, adiante, rotina], LIMITES_CONVERSA.contexto.agenda, undefined, (l) => Array.isArray(l) && l[9] === true)
+  // numeração na ordem em que as linhas aparecem: primeiro os próximos 7 dias, depois o resto dos 30
+  const registros = new Map(e.events.map((ev) => [ev.id, ev]))
+  for (const l of [...proximos, ...adiante]) {
+    const oc = daLinha.get(l)
+    const ev = oc && registros.get(oc.evento_id)
+    if (!oc || !ev) continue
+    const ref = `e${mapa.alvos.size + 1}`
+    l[0] = ref
+    mapa.alvos.set(ref, { evento: { ...ev, exceptions: { ...ev.exceptions } }, oc: { ...oc } })
+  }
+  return { dados, mapa }
 }
 
 /**
@@ -406,7 +462,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
   }
 }
 
-const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: dadosHoje, semana: dadosSemana, agenda: dadosAgenda, bolso: (e) => montarBolso(e).dados }
+const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: dadosHoje, semana: dadosSemana, agenda: (e) => montarAgenda(e).dados, bolso: (e) => montarBolso(e).dados }
 
 /** Contexto de um assunto: a linha `agora` e só o bloco daquele assunto (RN274). Nunca leva o bloco de outro. */
 export function contextoDe(assunto: Assunto, e: EntradaConversa) {
@@ -438,6 +494,15 @@ export function textoDoContexto(assunto: Assunto, e: EntradaConversa): string {
 export function contextoDoBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefs } {
   const { dados, mapa } = montarBolso(e, propostas)
   return { texto: emTexto(envelope('bolso', e, dados)), mapa }
+}
+
+/**
+ * Contexto da Agenda para um envio com ajustes: o mesmo texto de `textoDoContexto('agenda', e)`, mais o que aconteceu com as propostas
+ * da conversa, e o mapa dos identificadores curtos daquele texto. "Ver o que vai" mostra este texto.
+ */
+export function contextoDaAgenda(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefsAgenda } {
+  const { dados, mapa } = montarAgenda(e, propostas)
+  return { texto: emTexto(envelope('agenda', e, dados)), mapa }
 }
 
 // ---------- pedido ----------

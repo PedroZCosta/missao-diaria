@@ -10,7 +10,8 @@ import { S1, S2 } from './teste/ics-sinteticos'
 import { ocorrencias, type CamposEvento } from '../dominio/agenda'
 import { montarBackup, validarBackup } from '../dominio/backup'
 import { LIMITES_ICS, registroDoIcs, situacaoDe, type SituacaoIcs } from '../dominio/ics'
-import { AREAS, AREA_SLUGS, type AgendaEvent, type AreaBloco, type AreaSlug } from '../dominio/tipos'
+import { personalizacaoPadrao } from '../dominio/personalizacao'
+import type { AgendaEvent, AreaId } from '../dominio/tipos'
 import { mensagemDaImportacao } from '../telas/AgendaImportar'
 
 // Tudo fictício: títulos genéricos e os arquivos sintéticos da spec.
@@ -19,7 +20,7 @@ let n = 0
 beforeEach(async () => {
   db = await abrirBanco(`agenda-${n++}`)
 })
-const NOMES = Object.fromEntries(AREA_SLUGS.map((s) => [s, AREAS[s].nome])) as Record<AreaSlug, string>
+const NOMES = personalizacaoPadrao()
 const campos = (c: Partial<CamposEvento> = {}): CamposEvento =>
   ({ title: 'Reunião', area_slug: 'trabalho', day: '2026-12-07', start: '09:00', duration_min: 60, note: null, weekdays: [], until: null, ...c })
 const SERIE = { title: 'Treino', area_slug: 'treino' as const, start: '20:00', duration_min: 105, weekdays: [1, 3, 5], until: '2027-03-02' }
@@ -55,14 +56,14 @@ describe('evento sem repetição', () => {
   it('apagar devolve o registro, e "Desfazer" traz de volta igual (CA208)', async () => {
     await salvarEvento(db, 'e1', campos({ note: 'Sala 2' }))
     const [antes] = await eventos()
-    const apagado = await apagarEvento(db, 'e1')
+    const apagado = (await apagarEvento(db, 'e1')).antes
     expect(apagado).toEqual(antes)
     expect(await eventos()).toEqual([])
     expect(await pendentes()).toEqual([]) // sem conta, a pendência some
     await restaurarEvento(db, apagado!)
     const [volta] = await eventos()
     expect({ ...volta, updated_at: '' }).toEqual({ ...antes, updated_at: '' })
-    expect(await apagarEvento(db, 'nao-existe')).toBeNull()
+    expect(await apagarEvento(db, 'nao-existe')).toEqual({ estado: 'apagado', antes: null, depois: null })
   })
   it('com conta vinculada, apagar deixa a lápide para a exclusão viajar (CA240)', async () => {
     await salvarEvento(db, 'e1', campos())
@@ -103,7 +104,7 @@ describe('série e exceções', () => {
   })
   it('"apagar todos" tira o registro inteiro, e "Desfazer" devolve a série com as exceções', async () => {
     await apagarOcorrencia(db, 's', '2026-12-14')
-    const antes = await apagarEvento(db, 's')
+    const { antes } = await apagarEvento(db, 's')
     expect(await eventos()).toEqual([])
     await restaurarEvento(db, antes!)
     expect((await eventos())[0].exceptions).toEqual({ '2026-12-14': { deleted: true } })
@@ -126,7 +127,7 @@ describe('série e exceções', () => {
     await salvarExcecao(db, 's', '2026-12-09', { ...base('2026-12-09'), start: '18:00' })
     expect(Object.keys((await eventos())[0].exceptions).sort()).toEqual(['2026-12-09', '2026-12-11'])
     await apagarEvento(db, 's')
-    expect(await salvarExcecao(db, 's', '2026-12-16', { ...base('2026-12-16'), start: '18:00' })).toEqual({ estado: 'apagado', antes: null })
+    expect(await salvarExcecao(db, 's', '2026-12-16', { ...base('2026-12-16'), start: '18:00' })).toEqual({ estado: 'apagado', antes: null, depois: null })
     expect((await apagarOcorrencia(db, 's', '2026-12-16')).estado).toBe('apagado')
     expect(await eventos()).toEqual([])
   })
@@ -142,7 +143,7 @@ describe('série e exceções', () => {
 
 const arquivoDe = (nome: string, texto: string) => new File([texto], nome, { type: 'text/calendar' })
 /** O que a prévia faz ao confirmar: classifica cada evento e grava novos e atualizados numa transação só. */
-async function importar(b: Banco, arquivos: ArquivoIcs[], op: { areas?: AreaBloco[]; substituir?: boolean } = {}) {
+async function importar(b: Banco, arquivos: ArquivoIcs[], op: { areas?: AreaId[]; substituir?: boolean } = {}) {
   const atuais = new Map((await eventos(b)).map((e) => [e.id, e]))
   const conta: Record<SituacaoIcs, number> = { novo: 0, igual: 0, atualizado: 0, mantido: 0 }
   const registros: Omit<AgendaEvent, 'updated_at'>[] = []
@@ -295,7 +296,7 @@ describe('estrela do detalhe e registros antigos (RN239, RN242, RN244)', () => {
     expect((await eventos()).map((e) => [e.id, e.featured]).sort()).toEqual([['p', true], ['q', false]])
     await salvarEvento(db, 'p', campos({ title: 'Prova de Cálculo', start: '19:00' }))
     expect((await eventos()).find((e) => e.id === 'p')).toMatchObject({ start: '19:00', featured: true })
-    const apagado = await apagarEvento(db, 'p')
+    const { antes: apagado } = await apagarEvento(db, 'p')
     await restaurarEvento(db, apagado as AgendaEvent)
     expect((await eventos()).find((e) => e.id === 'p')?.featured).toBe(true)
   })
@@ -343,14 +344,14 @@ describe('banco na versão 5 e backup', () => {
     expect(await eventos(novo)).toHaveLength(1)
     novo.close()
   })
-  it('o backup sai na versão 5 com os eventos, e restaurar num banco vazio traz todos (CA241)', async () => {
+  it('o backup sai na versão atual (6) com os eventos, e restaurar num banco vazio traz todos (CA241)', async () => {
     await salvarEvento(db, 'a', campos())
     await salvarEvento(db, 'b', campos(SERIE))
     await salvarExcecao(db, 'b', '2026-12-09', { ...base('2026-12-09'), start: '18:00' })
     await salvarEvento(db, 'c', campos({ title: 'Sono', start: '22:30', duration_min: 490 }))
     const d = await carregarTudo(db)
     const arquivo = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-07T12:00:00.000Z'), d.config)))
-    expect(arquivo.schema_version).toBe(5)
+    expect(arquivo.schema_version).toBe(6)
     expect(arquivo.tabelas.events).toHaveLength(3)
     const lido = validarBackup(arquivo)
     if (!lido.ok) throw new Error(lido.erro)

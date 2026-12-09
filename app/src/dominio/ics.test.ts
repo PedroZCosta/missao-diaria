@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { bytesDe, S1, S2, S3, S4, umEvento } from '../dados/teste/ics-sinteticos'
 import { ocorrencias, textoHorario } from './agenda'
 import { idDoUid, lerIcs, LIMITES_ICS, registroDoIcs, situacaoDe, sugerirArea, type EventoIcs } from './ics'
-import { AREAS, AREA_SLUGS, type AgendaEvent, type AreaBloco, type AreaSlug } from './tipos'
+import { personalizacaoPadrao } from './personalizacao'
+import type { AgendaEvent, AreaId } from './tipos'
 
 const CRIADO = '2026-12-07T12:00:00.000Z'
-const NOMES = Object.fromEntries(AREA_SLUGS.map((s) => [s, AREAS[s].nome])) as Record<AreaSlug, string>
+const NOMES = personalizacaoPadrao()
 const TZ = 'TZID=America/Sao_Paulo'
 
 function ler(texto: string) {
@@ -13,7 +14,7 @@ function ler(texto: string) {
   if (!r.ok) throw new Error(`arquivo recusado: ${r.erro}`)
   return r
 }
-const registro = (e: EventoIcs, area: AreaBloco = 'treino', id = 'ics:teste'): AgendaEvent => ({ ...registroDoIcs(id, e, area, CRIADO), updated_at: CRIADO })
+const registro = (e: EventoIcs, area: AreaId = 'treino', id = 'ics:teste'): AgendaEvent => ({ ...registroDoIcs(id, e, area, CRIADO), updated_at: CRIADO })
 const dias = (e: EventoIcs, de: string, ate: string) => ocorrencias([registro(e)], de, ate).map((o) => o.day)
 /** Lê um evento avulso e devolve o aceito, ou o motivo de ter ficado de fora. */
 const avulso = (linhas: string[]) => {
@@ -178,7 +179,7 @@ describe('identificador, área sugerida e reimportação (RN219, RN220)', () => 
     expect(sugerirArea('Calendário SONO 2026', NOMES)).toBe('sono')
     expect(sugerirArea('Outra coisa', NOMES)).toBe('projeto')
     // área renomeada pelo usuário também serve de pista
-    expect(sugerirArea('Corrida de rua', { ...NOMES, treino: 'Corrida' })).toBe('treino')
+    expect(sugerirArea('Corrida de rua', { ...NOMES, areas: { ...NOMES.areas, treino: 'Corrida' } })).toBe('treino')
   })
   it('novo, igual, atualizado e mantido (CA232, CA233)', () => {
     const [e] = ler(S1).eventos

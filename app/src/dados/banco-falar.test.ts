@@ -23,7 +23,7 @@ const semCarimbo = (t: object) => JSON.parse(JSON.stringify(t, (k, v) => (k === 
 
 describe('chave do Falar (RN64 a RN68, RN72)', () => {
   it('sem chave, o Falar está desligado', async () => {
-    expect((await carregarTudo(db)).falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: null, perguntarAceito: null, perguntarBolsoAceito: null })
+    expect((await carregarTudo(db)).falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: null, perguntarAceito: null, perguntarBolsoAceito: null, vozAceita: null })
     expect(await lerChaveIa(db)).toBeNull()
   })
   it('guardar deixa a chave como não testada e registra o aceite do aviso uma vez só (CA104, CA105)', async () => {
@@ -68,7 +68,7 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
     const antes = await carregarTudo(db)
     await apagarChaveIa(db)
     const depois = await carregarTudo(db)
-    expect(depois.falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: antes.falar.avisoAceito, perguntarAceito: null, perguntarBolsoAceito: null })
+    expect(depois.falar).toEqual({ estado: 'sem_chave', final: '', testadaEm: null, avisoAceito: antes.falar.avisoAceito, perguntarAceito: null, perguntarBolsoAceito: null, vozAceita: null })
     expect(await lerChaveIa(db)).toBeNull()
     expect(tabelasDe(depois)).toEqual(tabelasDe(antes))
   })
@@ -139,7 +139,7 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
   })
   it('versões atuais do banco e do arquivo de backup (a 4 veio com o formato da sincronização e a 5 com a agenda, não com o Falar)', () => {
     expect(VERSAO_BANCO).toBe(5)
-    expect(CONFIG.schemaVersion).toBe(5)
+    expect(CONFIG.schemaVersion).toBe(6)
   })
 })
 
@@ -186,7 +186,7 @@ describe('gastos lançados pelo Bolso (RN100 a RN103)', () => {
     const d = await carregarTudo(db)
     const r = validarBackup(JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))))
     if (!r.ok) throw new Error(r.erro)
-    expect(r.backup.schema_version).toBe(5)
+    expect(r.backup.schema_version).toBe(6)
     const outro = await abrirBanco(`teste-falar-restaura-${n++}`)
     await importarTabelas(outro, r.tabelas, r.configuracao, DIA)
     const lido = await carregarTudo(outro)

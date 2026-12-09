@@ -5,6 +5,8 @@ import { entender, type RespostaIa } from '../dados/ia'
 import { MENSAGEM_ERRO, NADA_ENTENDIDO, type Marca, type NaoEntrou, type Retorno } from '../dominio/falar'
 import { LIMITES, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
 import { microfoneDoHoje } from '../dominio/sugestoes'
+import { juntarAoCampo } from '../dominio/transcrever'
+import { BotaoMic, PainelGravador, useGravador } from './Gravador'
 import { Icone } from './Icone'
 
 const EXEMPLO: Record<TelaFalar, string> = {
@@ -115,9 +117,21 @@ export function Falar({ ctx, tela, contexto, aoIniciar, aoEntender, aoDesfazer, 
     el.style.height = `${el.scrollHeight + 3}px`
   }, [frase, fase, campoAberto])
 
+  // áudio: o texto transcrito entra no campo para conferir e editar; "Entender" continua sendo do usuário
+  const gravador = useGravador({
+    ctx, online,
+    cursor: () => campo.current?.selectionStart ?? null,
+    aoTexto: (novo, cursor) => {
+      setFrase((f) => juntarAoCampo(f, novo, cursor))
+      setDesfeito(false)
+      campo.current?.focus()
+    },
+  })
+  const ouvindo = gravador.fase === 'gravando' || gravador.fase === 'transcrevendo'
+
   const tamanho = frase.trim().length
   const longa = tamanho > LIMITES.frase
-  const podeEnviar = online && fase !== 'entendendo' && tamanho > 0 && !longa
+  const podeEnviar = online && fase !== 'entendendo' && tamanho > 0 && !longa && !ouvindo
 
   async function enviar() {
     const texto = frase.trim()
@@ -203,20 +217,22 @@ export function Falar({ ctx, tela, contexto, aoIniciar, aoEntender, aoDesfazer, 
       {mostraCampo && (
         <div className="flin">
           <label htmlFor={id}><Icone nome="mic" />Falar</label>
-          <textarea id={id} ref={campo} rows={1} value={frase} placeholder={EXEMPLO[tela]} disabled={!online} readOnly={entendendo}
+          <textarea id={id} ref={campo} rows={1} value={frase} placeholder={EXEMPLO[tela]} disabled={!online} readOnly={entendendo || ouvindo}
             enterKeyHint="send" autoCapitalize="none" aria-describedby={`${id}-nota`} aria-invalid={longa ? true : undefined}
-            onChange={(e) => { setFrase(e.target.value.replace(/\n/g, ' ')); setDesfeito(false) }}
+            onChange={(e) => { setFrase(e.target.value.replace(/\n/g, ' ')); setDesfeito(false); gravador.limparAvisos() }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return
               e.preventDefault()
               void enviar()
             }} />
+          <BotaoMic g={gravador} desativado={entendendo} />
           <button type="button" className="fbtn" disabled={!podeEnviar} onClick={() => void enviar()}>
             {entendendo ? <><span className="gira" />Entendendo...</> : fase === 'erro' ? 'Tentar de novo' : 'Entender'}
           </button>
         </div>
       )}
 
+      {mostraCampo && <PainelGravador g={gravador} />}
       <div id={`${id}-nota`}>
         {!online ? <p className="fnota alerta" role="status"><Icone nome="alert" />Sem internet. Preencha à mão.</p>
           : longa ? <p className="fnota over" role="alert">{tamanho} de {LIMITES.frase}. Encurte a frase.</p>

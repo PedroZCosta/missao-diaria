@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icone } from '../componentes/Icone'
 import {
-  AREAS_EVENTO, DIAS_DA_REPETICAO, duracaoEntre, erroDosCampos, fimDe, MAX_AGENDA, MIN_DIA, NOME_DIA_SEMANA, nomeAcessivel, ORDEM_SEMANA, textoHorario, textoRepeticao,
+  DIAS_DA_REPETICAO, duracaoEntre, erroDosCampos, fimDe, MAX_AGENDA, MIN_DIA, NOME_DIA_SEMANA, nomeAcessivel, ORDEM_SEMANA, textoHorario, textoRepeticao,
   tipoRepeticao, type CamposEvento, type Ocorrencia, type OcorrenciaMarcada, type TipoRepeticao,
 } from '../dominio/agenda'
 import { dataLonga, diaDaSemana, ehDiaValido } from '../dominio/datas'
-import { AREAS, type AgendaEvent, type AreaBloco, type AreaSlug } from '../dominio/tipos'
-
-export const corDaArea = (a: AreaBloco) => (a === 'comunidade' ? 'var(--comunidade)' : AREAS[a].cor)
-export const nomeDaArea = (a: AreaBloco, areas: Record<AreaSlug, string>) => (a === 'comunidade' ? 'Comunidade' : areas[a])
+import { SeletorArea } from '../componentes/SeletorArea'
+import type { Ctx } from '../dados/contexto'
+import { corDaArea, infoArea, maisUsadas, nomeDaArea, type ConfigAreas } from '../dominio/areas'
+import type { AgendaEvent } from '../dominio/tipos'
 
 export type ModoFolha = 'novo' | 'editar' | 'so_este' | 'todos'
 export const TITULO_DA_FOLHA: Record<ModoFolha, string> = {
@@ -25,10 +25,10 @@ const LETRA_DIA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
  * Linha de uma ocorrência na lista do dia e na folha do dia do mês (RN200, RN249). O marcador "Agora" ou "Passou" fica embaixo
  * da hora, à esquerda, para nunca cair sob o "+" do canto direito; o título ocupa uma linha só (RN255).
  */
-export function LinhaOcorrencia({ o, areas, aoAbrir }: { o: OcorrenciaMarcada; areas: Record<AreaSlug, string>; aoAbrir: (o: OcorrenciaMarcada) => void }) {
+export function LinhaOcorrencia({ o, areas, aoAbrir }: { o: OcorrenciaMarcada; areas: ConfigAreas; aoAbrir: (o: OcorrenciaMarcada) => void }) {
   const fim = fimDe(o.start, o.duration_min)
   return (
-    <button type="button" className={`ag agb ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug) }}
+    <button type="button" className={`ag agb ${o.passou ? 'past' : o.agora ? 'now' : ''}`} style={{ ['--c' as string]: corDaArea(o.area_slug, areas) }}
       aria-label={`${nomeAcessivel(o, nomeDaArea(o.area_slug, areas))}${o.agora ? ', agora' : o.passou ? ', passou' : ''}`} onClick={() => aoAbrir(o)}>
       <span className="aghora">
         <b className={o.ini < 0 ? 'ontem' : ''}>{o.ini < 0 ? 'desde ontem' : o.start}</b>
@@ -50,10 +50,10 @@ export function LinhaOcorrencia({ o, areas, aoAbrir }: { o: OcorrenciaMarcada; a
  * Formulário de "Novo evento" e das três edições (seção 7.3 da spec da agenda). `aoSalvar` devolve a mensagem de erro,
  * ou nulo quando gravou: com erro, a folha continua aberta com o que foi digitado (RN236).
  */
-export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
+export function FolhaEvento({ modo, inicial, ctx, aoSalvar, aoCancelar }: {
   modo: ModoFolha
   inicial: CamposEvento
-  areas: Record<AreaSlug, string>
+  ctx: Ctx
   aoSalvar: (campos: CamposEvento) => Promise<string | null>
   aoCancelar: () => void
 }) {
@@ -62,6 +62,11 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
   const [inicio, setInicio] = useState(inicial.start)
   const [duracao, setDuracao] = useState(inicial.duration_min)
   const [area, setArea] = useState(inicial.area_slug)
+  const [outras, setOutras] = useState(false) // folha "Área" aberta sobre esta (RN344)
+  const areas = ctx.dados.config
+  // as 6 mais usadas viram chips; a área atual entra junto se não estiver entre elas (inclusive apagada ou desconhecida)
+  const chips = maisUsadas(areas, ctx.dados.goals, ctx.dados.events, ctx.hoje)
+  const daAtual = chips.some((a) => a.slug === area) ? null : infoArea(areas, area)
   const [repete, setRepete] = useState<TipoRepeticao>(tipoRepeticao(inicial.weekdays))
   const [dias, setDias] = useState<number[]>(inicial.weekdays)
   const [ate, setAte] = useState(inicial.until ?? '')
@@ -151,12 +156,14 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
       <div className="agcampo" role="radiogroup" aria-labelledby="ag-lb-area">
         <span className="lb" id="ag-lb-area">Área</span>
         <div className="chips">
-          {AREAS_EVENTO.map((a) => (
-            <button key={a} type="button" role="radio" className="chip achip" aria-checked={area === a} style={{ ['--c' as string]: corDaArea(a) }} onClick={() => setArea(a)}>
-              <i className="dot" aria-hidden="true" />{nomeDaArea(a, areas)}
+          {[...(daAtual ? [daAtual] : []), ...chips].map((a) => (
+            <button key={a.slug} type="button" role="radio" className="chip achip" aria-checked={area === a.slug} style={{ ['--c' as string]: a.cor }} onClick={() => setArea(a.slug)}>
+              <i className="dot" aria-hidden="true" />{a.apagada ? `${a.nome} (apagada)` : a.nome}
             </button>
           ))}
+          <button type="button" className="chip" onClick={() => setOutras(true)}><Icone nome="plus" />Outras áreas</button>
         </div>
+        <SeletorArea ctx={ctx} aberto={outras} atual={area} aoEscolher={setArea} aoFechar={() => setOutras(false)} />
       </div>
 
       {comRepeticao && (
@@ -212,7 +219,7 @@ export function FolhaEvento({ modo, inicial, areas, aoSalvar, aoCancelar }: {
 export function DetalheEvento({ oc, evento, areas, aoEditar, aoApagar, aoMarcar }: {
   oc: Ocorrencia
   evento: AgendaEvent | undefined
-  areas: Record<AreaSlug, string>
+  areas: ConfigAreas
   aoEditar: (modo: Exclude<ModoFolha, 'novo'>) => void
   aoApagar: () => void
   /** Grava a marca de principal na hora. Devolve a mensagem de erro, ou nulo quando gravou (RN242). */
@@ -233,7 +240,7 @@ export function DetalheEvento({ oc, evento, areas, aoEditar, aoApagar, aoMarcar 
   return (
     <>
       <p className="agquando num">{dataLonga(oc.day)} · {textoHorario(oc)}</p>
-      <p className="aglinha" style={{ ['--c' as string]: corDaArea(oc.area_slug) }}><i className="dot" aria-hidden="true" /><span className="sr">Área: </span>{nomeDaArea(oc.area_slug, areas)}</p>
+      <p className="aglinha" style={{ ['--c' as string]: corDaArea(oc.area_slug, areas) }}><i className="dot" aria-hidden="true" /><span className="sr">Área: </span>{nomeDaArea(oc.area_slug, areas)}</p>
       {repeticao && <p className="aglinha mut"><Icone nome="repeat" />{repeticao}</p>}
       {oc.alterada && <p className="aglinha mut">Este dia foi alterado.</p>}
       {oc.note && <p className="agtexto">{oc.note}</p>}

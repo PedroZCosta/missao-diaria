@@ -2,14 +2,14 @@
 // Nada daqui tem dado pessoal: o contexto variável entra só na mensagem, e é mínimo (frase, data, áreas ou metas de hoje).
 import { CATEGORIAS_GASTO } from './config'
 import { nomeDia } from './datas'
-import { AREA_SLUGS, type AreaSlug } from './tipos'
+import { AREAS_PRONTAS, MAX_METAS_DIA, type AreaPronta } from './tipos'
 
 export const VERSAO_PROMPT = 1
 export const MODELO_IA = 'gemini-3.5-flash-lite'
 export type TelaFalar = 'manha' | 'noite' | 'bolso'
 
 /** Limites da spec (RN75, RN77, RN96, RN100). */
-export const LIMITES = { frase: 300, gastos: 10, tempoMs: 15_000, demoraMs: 5_000, descricao: 80, trecho: 200 } as const
+export const LIMITES = { frase: 1000, gastos: 10, tempoMs: 15_000, demoraMs: 5_000, descricao: 80, trecho: 200 } as const
 
 /** Motivos fechados de um trecho entendido que não pode entrar. O texto mostrado ao usuário é escolhido no aparelho. */
 export const MOTIVOS = ['outro_dia', 'duvida', 'gasto', 'manha', 'noite', 'agua_acrescimo', 'meta_inexistente'] as const
@@ -37,7 +37,7 @@ export const ESQUEMAS: Record<TelaFalar, object> = {
     peso_kg: { type: ['number', 'null'] },
     sono_horas: { type: ['number', 'null'] },
     energia: nuloOu({ type: 'integer', enum: [1, 2, 3, 4, 5] }),
-    metas: lista(objeto({ titulo: { type: 'string' }, area: nuloOu({ type: 'string', enum: [...AREA_SLUGS] }) })),
+    metas: lista(objeto({ titulo: { type: 'string' }, area: nuloOu({ type: 'string', enum: [...AREAS_PRONTAS] }) })),
     ressalvas: RESSALVAS,
     nao_entendido: { type: ['string', 'null'] },
   }),
@@ -45,7 +45,7 @@ export const ESQUEMAS: Record<TelaFalar, object> = {
     treino: nuloOu({ type: 'string', enum: ['treinei', 'descanso', 'pulei'] }),
     dieta: nuloOu({ type: 'string', enum: ['no_plano', 'mais_ou_menos', 'fugi'] }),
     agua_ml: { type: ['integer', 'null'] },
-    metas: lista(objeto({ posicao: { type: 'integer', enum: [1, 2, 3] }, feita: { type: 'boolean' } })),
+    metas: lista(objeto({ posicao: { type: 'integer', enum: Array.from({ length: MAX_METAS_DIA }, (_, i) => i + 1) }, feita: { type: 'boolean' } })),
     gastos: GASTOS,
     ressalvas: RESSALVAS,
     nao_entendido: { type: ['string', 'null'] },
@@ -107,7 +107,7 @@ Campos:
 - treino: "treinei" se o usuário treinou hoje, "descanso" se hoje foi dia de descanso ou folga, "pulei" se não treinou ou pulou o treino.
 - dieta: "no_plano" se seguiu a dieta, "mais_ou_menos" se seguiu em parte, "fugi" se saiu do plano.
 - agua_ml: total de água que o usuário bebeu no dia, em mililitros.
-- metas: quais metas de hoje foram cumpridas ou não. Cada item tem posicao (1, 2 ou 3) e feita (true ou false).
+- metas: quais metas de hoje foram cumpridas ou não. Cada item tem posicao (de 1 a 6) e feita (true ou false).
 - gastos: gastos falados.
 ${RESSALVAS_TEXTO(`  - "agua_acrescimo": o usuário falou de água a mais sem dizer o total do dia ("bebi mais um copo"). agua_ml fica null.
   - "meta_inexistente": o usuário citou uma meta que não está na lista "metas de hoje" ("cumpri a quarta").
@@ -155,7 +155,7 @@ Saída: {"gastos": [{"valor": 89.9, "categoria": "Saúde", "descricao": "Farmác
 /** Tudo o que acompanha a frase (RN70): a data lógica, os nomes das áreas (manhã) e os títulos das metas de hoje (noite). */
 export interface ContextoFalar {
   hoje: string
-  areas?: Record<AreaSlug, string>
+  areas?: Record<AreaPronta, string>
   metas?: { position: number; title: string }[]
 }
 
@@ -163,9 +163,9 @@ const umaLinha = (s: string) => s.replace(/[\r\n;<>]+/g, ' ').trim()
 
 export function montarMensagem(tela: TelaFalar, frase: string, c: ContextoFalar): string {
   const linhas = [`hoje: ${c.hoje} (${nomeDia(c.hoje).toLowerCase()})`]
-  if (tela === 'manha' && c.areas) linhas.push(`areas: ${AREA_SLUGS.map((a) => `${a}=${umaLinha(c.areas![a])}`).join('; ')}`)
+  if (tela === 'manha' && c.areas) linhas.push(`areas: ${AREAS_PRONTAS.map((a) => `${a}=${umaLinha(c.areas![a])}`).join('; ')}`)
   if (tela === 'noite') {
-    const metas = (c.metas ?? []).slice(0, 3)
+    const metas = (c.metas ?? []).slice(0, MAX_METAS_DIA)
     linhas.push(`metas de hoje: ${metas.length ? metas.map((m) => `${m.position}=${umaLinha(m.title)}`).join('; ') : 'nenhuma'}`)
   }
   // a frase não pode fechar o próprio bloco nem abrir outro

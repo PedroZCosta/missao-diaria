@@ -1,19 +1,22 @@
 // Regras puras da agenda editável: validação do registro, expansão de séries e exceções, edição, textos e posição na grade.
 // Dia e hora são texto de relógio de parede (RN180): as contas usam `somarDias`, `diasEntre` e `diaDaSemana`, nunca `Date` no fuso do aparelho.
 import { dataCompleta, dataLonga, diaDaSemana, diasEntre, ehDiaValido, mudarMes, nomeMes, segundaDaSemana, somarDias } from './datas'
-import { AREA_SLUGS, type AgendaEvent, type AreaBloco, type ExcecaoAlterada, type ExcecaoEvento } from './tipos'
+import { ehAreaId } from './areas'
+import type { AgendaEvent, AreaId, ExcecaoAlterada, ExcecaoEvento } from './tipos'
 
-export const AREAS_EVENTO: AreaBloco[] = [...AREA_SLUGS, 'comunidade']
 export const MAX_AGENDA = { titulo: 80, nota: 500, excecoes: 400, id: 100, uid: 255 }
 export const MIN_DIA = 1440
+/** A série chegou ao teto de exceções (RN197): o mesmo texto na tela e na conversa com a IA. */
+export const ERRO_TETO_EXCECOES = 'Esta série já tem alterações avulsas demais. Edite ou apague todos.'
 const TODOS_OS_DIAS = [0, 1, 2, 3, 4, 5, 6]
 const DIAS_UTEIS = [1, 2, 3, 4, 5]
 
 type Reg = Record<string, unknown>
 const ehObj = (x: unknown): x is Reg => typeof x === 'object' && x !== null && !Array.isArray(x)
-const ehHora = (x: unknown): x is string => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x)
+export const ehHora = (x: unknown): x is string => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x)
 const ehTitulo = (x: unknown): x is string => typeof x === 'string' && x.length >= 1 && x.length <= MAX_AGENDA.titulo && x.trim() === x
-const ehArea = (x: unknown): x is AreaBloco => typeof x === 'string' && (AREAS_EVENTO as string[]).includes(x)
+// qualquer área no formato da RN347: a que o aparelho ainda não conhece aparece como "Área não encontrada"
+const ehArea = ehAreaId
 const ehDuracao = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < MIN_DIA
 const ehNota = (x: unknown): x is string | null => x === null || (typeof x === 'string' && x.length >= 1 && x.length <= MAX_AGENDA.nota)
 const ehData = (x: unknown): x is string => typeof x === 'string' && !Number.isNaN(Date.parse(x))
@@ -82,7 +85,7 @@ export interface Ocorrencia {
   start: string
   duration_min: number
   title: string
-  area_slug: AreaBloco
+  area_slug: AreaId
   note: string | null
   repete: boolean
   alterada: boolean
@@ -146,12 +149,31 @@ export function ocorrencias(eventos: readonly EventoBase[], de: string, ate: str
   return saida.sort((a, b) => txt(a.day, b.day) || txt(a.start, b.start) || a.title.localeCompare(b.title) || txt(a.evento_id, b.evento_id) || txt(a.chave, b.chave))
 }
 
+/**
+ * Ocorrências que se sobrepõem ao horário `alvo` (dia, início e duração), com as exceções aplicadas. Evento pontual conta 30 minutos,
+ * como no "Agora" (B3). `ignorar` tira a própria ocorrência que está sendo movida ou editada. Só serve de aviso: nunca bloqueia.
+ */
+export function conflitosCom(
+  eventos: readonly EventoBase[], alvo: Pick<Ocorrencia, 'day' | 'start' | 'duration_min'>, ignorar: Pick<Ocorrencia, 'evento_id' | 'chave'> | null = null,
+): Ocorrencia[] {
+  const faixa = (o: Pick<Ocorrencia, 'day' | 'start' | 'duration_min'>) => {
+    const { ini } = posicao(o, alvo.day)
+    return { ini, fim: ini + (o.duration_min || 30) }
+  }
+  const a = faixa(alvo)
+  return ocorrencias(eventos, somarDias(alvo.day, -1), somarDias(alvo.day, 1)).filter((o) => {
+    if (ignorar && o.evento_id === ignorar.evento_id && o.chave === ignorar.chave) return false
+    const b = faixa(o)
+    return b.ini < a.fim && a.ini < b.fim
+  })
+}
+
 // ---------- criar e editar (RN184, RN185, RN190, RN194 a RN197) ----------
 
 /** O que a folha de evento edita. */
 export interface CamposEvento {
   title: string
-  area_slug: AreaBloco
+  area_slug: AreaId
   day: string
   start: string
   duration_min: number

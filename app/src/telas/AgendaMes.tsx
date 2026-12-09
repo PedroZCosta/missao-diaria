@@ -1,7 +1,7 @@
 import { Icone } from '../componentes/Icone'
 import { nomeDaCelula, NOME_DIA_SEMANA, ORDEM_SEMANA, type Ocorrencia, type OcorrenciaMarcada } from '../dominio/agenda'
-import type { AreaSlug } from '../dominio/tipos'
-import { corDaArea, LinhaOcorrencia } from './AgendaFolha'
+import { corDaArea, type ConfigAreas } from '../dominio/areas'
+import { LinhaOcorrencia } from './AgendaFolha'
 
 const LETRA_DIA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 /** Teto de principais mostrados numa célula (RN248). */
@@ -12,7 +12,8 @@ const TETO = 3
  * e abre a folha do dia é a aba. `mes` é o mês mostrado (AAAA-MM); os dias de fora dele aparecem esmaecidos e também são tocáveis.
  * A partir de 1024 px (`largo`) a célula mostra hora e título; abaixo, um ponto por principal na cor da área.
  */
-export function AgendaMes({ dias, mes, dia, hojeCivil, principais, largo, aoAbrirDia }: {
+export function AgendaMes({ dias, mes, dia, hojeCivil, principais, largo, areas, aoAbrirDia }: {
+  areas: ConfigAreas
   dias: string[]
   mes: string
   dia: string
@@ -42,13 +43,13 @@ export function AgendaMes({ dias, mes, dia, hojeCivil, principais, largo, aoAbri
               {largo ? (
                 <span className="mesevs" aria-hidden="true">
                   {linhas.map((o) => (
-                    <span key={`${o.evento_id}|${o.chave}`} className="mesev" style={{ ['--c' as string]: corDaArea(o.area_slug) }}><i className="num">{o.start}</i> {o.title}</span>
+                    <span key={`${o.evento_id}|${o.chave}`} className="mesev" style={{ ['--c' as string]: corDaArea(o.area_slug, areas) }}><i className="num">{o.start}</i> {o.title}</span>
                   ))}
                   {lista.length > TETO && <span className="mesmais">mais {lista.length - linhas.length}</span>}
                 </span>
               ) : (
                 <span className="mespts" aria-hidden="true">
-                  {lista.slice(0, TETO).map((o) => <i key={`${o.evento_id}|${o.chave}`} style={{ ['--c' as string]: corDaArea(o.area_slug) }} />)}
+                  {lista.slice(0, TETO).map((o) => <i key={`${o.evento_id}|${o.chave}`} style={{ ['--c' as string]: corDaArea(o.area_slug, areas) }} />)}
                   {lista.length > TETO && <em>+</em>}
                 </span>
               )}
@@ -69,7 +70,7 @@ export function AgendaMes({ dias, mes, dia, hojeCivil, principais, largo, aoAbri
  */
 export function FolhaDoDia({ lista, areas, aoAbrir, aoCriar, aoAbrirDia }: {
   lista: OcorrenciaMarcada[]
-  areas: Record<AreaSlug, string>
+  areas: ConfigAreas
   aoAbrir: (o: OcorrenciaMarcada) => void
   aoCriar: () => void
   aoAbrirDia: () => void
