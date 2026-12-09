@@ -3,9 +3,10 @@ import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import { apagarGasto, desfazerGasto, editarGasto, type ResultadoAcaoGasto } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
-import { CHAVES_ORCAMENTO, ehFixo, gastosDaChave, janelaDeGastos, listaDeGastos, validarGasto, type CamposGasto, type ChaveOrcamento } from '../dominio/bolso'
+import { CHAVES_ORCAMENTO, ehFixo, gastoEditavelNaTela, gastosDaChave, janelaDoGasto, listaDeGastos, validarGasto, type CamposGasto, type ChaveOrcamento } from '../dominio/bolso'
 import { CATEGORIAS_GASTO } from '../dominio/config'
-import { diaCurto, mudarMes, nomeMes } from '../dominio/datas'
+import { diaCurto, nomeMes } from '../dominio/datas'
+import { BotaoImportar } from './BolsoImportar'
 import { reais, reaisDeCampo } from '../dominio/dinheiro'
 import type { Expense } from '../dominio/tipos'
 
@@ -21,16 +22,16 @@ interface Folha { gasto: Expense; aviso: string }
  * Fixo automático do mês corrente abre o diálogo de fixo que já existe (`aoAbrirFixo`); o do mês passado é só leitura (RN290).
  * Com `filtro`, mostra só os gastos daquela chave do orçamento no mês corrente (Adendo 2, RN357), até `aoLimparFiltro`.
  */
-export function GastosDoMes({ ctx, aoAbrirFixo, filtro = null, aoLimparFiltro }: {
-  ctx: Ctx; aoAbrirFixo?: (e: Expense) => void; filtro?: ChaveOrcamento | null; aoLimparFiltro?: () => void
+export function GastosDoMes({ ctx, mes: mesEscolhido, aoAbrirFixo, filtro = null, aoLimparFiltro }: {
+  ctx: Ctx; mes?: string; aoAbrirFixo?: (e: Expense) => void; filtro?: ChaveOrcamento | null; aoLimparFiltro?: () => void
 }) {
   const { dados, hoje } = ctx
-  const [escolhido, setPassado] = useState(false)
   const [todos, setTodos] = useState(false)
   const [folha, setFolha] = useState<Folha | null>(null)
   const topo = useRef<HTMLParagraphElement>(null)
-  const passado = escolhido && !filtro // o filtro vale para o mês corrente
-  const mes = (passado ? mudarMes(hoje, -1) : hoje).slice(0, 7)
+  // RN379: a lista segue o mês do seletor do Bolso; o filtro vale para o mês corrente
+  const mes = mesEscolhido ?? hoje.slice(0, 7)
+  const passado = mes !== hoje.slice(0, 7)
   const lista = filtro ? gastosDaChave(dados.expenses, filtro, mes) : listaDeGastos(dados.expenses, mes)
   const total = lista.reduce((s, e) => s + e.amount_cents, 0)
   const visiveis = todos ? lista : lista.slice(0, LINHAS)
@@ -49,13 +50,8 @@ export function GastosDoMes({ ctx, aoAbrirFixo, filtro = null, aoLimparFiltro }:
     return () => window.clearTimeout(t)
   }, [filtro])
 
-  function escolher(outro: boolean) {
-    setPassado(outro)
-    setTodos(false)
-    if (filtro) aoLimparFiltro?.()
-  }
   function tocar(e: Expense) {
-    if (!ehFixo(e)) return setFolha({ gasto: e, aviso: '' })
+    if (!ehFixo(e)) return gastoEditavelNaTela(e, hoje) ? setFolha({ gasto: e, aviso: '' }) : ctx.avisar('Este gasto saiu do período editável.')
     if (!passado && aoAbrirFixo) return aoAbrirFixo(e)
     ctx.avisar(passado ? 'Fixo de mês passado não pode ser alterado.' : 'Fixo automático não pode ser alterado por aqui.')
   }
@@ -91,10 +87,7 @@ export function GastosDoMes({ ctx, aoAbrirFixo, filtro = null, aoLimparFiltro }:
     <>
       <div className="h2lin gmes">
         <h2>Gastos do mês</h2>
-        <div className="segctl" role="group" aria-label="Mês dos gastos">
-          <button type="button" aria-pressed={!passado} onClick={() => escolher(false)}>Este mês</button>
-          <button type="button" aria-pressed={passado} onClick={() => escolher(true)}>Mês passado</button>
-        </div>
+        <BotaoImportar ctx={ctx} />
       </div>
       <section className="card gastos">
         {filtro ? (
@@ -113,7 +106,7 @@ export function GastosDoMes({ ctx, aoAbrirFixo, filtro = null, aoLimparFiltro }:
         {visiveis.map((e) => {
           const fixo = ehFixo(e)
           const titulo = e.note ?? e.category
-          const acao = !fixo ? 'editar' : !passado && aoAbrirFixo ? 'automático, ajustar ou remover' : 'automático, só leitura'
+          const acao = !fixo ? (gastoEditavelNaTela(e, hoje) ? 'editar' : 'só leitura') :!passado && aoAbrirFixo ? 'automático, ajustar ou remover' : 'automático, só leitura'
           return (
             <button key={e.id} type="button" className="leg" onClick={() => tocar(e)}
               aria-label={`${titulo}, ${e.category}, ${diaPorExtenso(e.day)}, ${reais(e.amount_cents)}, ${acao}`}>
@@ -143,8 +136,8 @@ function FormGasto({ ctx, gasto, aviso, concluir, fechar }: {
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
   const ocupado = useRef(false) // toque duplo grava uma vez só (RN296)
-  const janela = janelaDeGastos(hoje)
-  const v = validarGasto(c, hoje, gasto.category)
+  const janela = janelaDoGasto(gasto, hoje)
+  const v = validarGasto(c, hoje, gasto.category, janela)
   const erros = v.ok ? {} : v.erros
   const mudou = v.ok && (v.gasto.amount_cents !== gasto.amount_cents || v.gasto.category !== gasto.category || v.gasto.note !== gasto.note || v.gasto.day !== gasto.day)
   const antiga = !(CATEGORIAS_GASTO as readonly string[]).includes(gasto.category)

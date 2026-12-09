@@ -7,13 +7,13 @@ import {
   type Bolso, type CamposGasto, type CamposMeta, type MetaPoupanca,
 } from './bolso'
 import { CATEGORIAS_GASTO, CONFIG } from './config'
-import { LIMITES_CONVERSA, limparResposta, montarPedidoConversa, textoSeguro, type MapaRefs, type PropostaDaConversa, type Troca } from './conversar'
+import { LIMITES_CONVERSA, limparResposta, montarPedidoConversa, notaParaIa, textoSeguro, type MapaRefs, type PropostaDaConversa, type Troca } from './conversar'
 import { diaCurto, ehDiaValido, nomeDiaCurto, nomeMes } from './datas'
 import { lerCentavos, reais, reaisDeCampo } from './dinheiro'
 import { nuloOu, objeto } from './falar-prompts'
 import type { Expense, SavingsDeposit } from './tipos'
 
-export const VERSAO_PROMPT_BOLSO_AJUSTES = 1
+export const VERSAO_PROMPT_BOLSO_AJUSTES = 2
 
 // ---------- esquema e instrução ----------
 
@@ -58,10 +58,13 @@ Como ler os dados:
 - Listas grandes vêm como tabela: "colunas" dá o nome de cada posição e "linhas" traz os valores na mesma ordem.
 - Dinheiro está em reais. null quer dizer "sem registro", nunca zero.
 - Totais e médias já vêm calculados e são do mês corrente. Use o valor pronto. Só faça conta quando o valor pedido não existir pronto, com no máximo quatro números, mostre os números usados e diga que é conta aproximada.
-- "lancamentos" lista os gastos do mês corrente e do mês anterior. "origem" diz de onde veio o gasto: "avulso", "checkin" ou "fixo". Do mês anterior há só as linhas, sem total pronto: "mes_anterior" diz qual é o mês e quantas linhas ficaram de fora.
+- "lancamentos" lista os gastos do mês corrente e do mês anterior. "origem" diz de onde veio o gasto: "avulso", "checkin", "fixo" ou "extrato" (importado do extrato do banco). Do mês anterior há só as linhas, sem total pronto: "mes_anterior" diz qual é o mês e quantas linhas ficaram de fora.
 - "ref" é o identificador da linha só nesta mensagem (g1, g2 para gastos; m1, m2 para metas). Ele muda a cada mensagem: nunca reaproveite um ref de antes, procure a linha de novo nos dados atuais. Linha com ref null não pode ser ajustada por aqui.
 - "ajustes" traz a data de hoje, a janela de dias aceita, a lista de categorias de gasto, o valor máximo e o teto de propostas.
 - A tabela "categorias" é do orçamento planejado. Ela não é a lista de categorias de gasto e não pode ser alterada por aqui.
+- "entradas_extras" lista o dinheiro que entrou ou vai entrar no mês fora da renda ("entrou" falso quer dizer que ainda vai entrar) e "paga" diz que itens do plano ela paga, por categoria e valor. "renda_com_extras" é a renda mais essas entradas. As sobras já contam as entradas.
+- "me_devem" lista quem deve dinheiro ao usuário e quanto falta. Isso não entra em nenhuma sobra até ele marcar "Recebi".
+- "ja_saiu" e "ainda_vai_sair" explicam a sobra prevista: o que já saiu no mês e o que o plano ainda espera que saia.
 - "propostas_da_conversa" diz o que aconteceu com propostas anteriores: pendente, confirmada, descartada ou expirada.
 - "cortados" maior que zero quer dizer que a lista está incompleta. Avise quando isso afetar a resposta.
 
@@ -93,6 +96,7 @@ Regras das propostas:
 - guardar valor numa meta ou desfazer um valor guardado: "Para guardar ou desfazer um valor guardado, use a meta na aba Bolso."
 - apagar ou reabrir meta, ou mudar o já guardado: "Apagar ou reabrir meta é na aba Bolso, em Editar meta."
 - renda e orçamento planejado: "Renda e orçamento vêm do seu arquivo de configuração. Não mudo por aqui."
+- entrada extra, me devem, "pago com" ou importar extrato: "Isso se faz na tela do Bolso, em Entradas extras, Me devem ou Importar extrato."
 - agenda, check-in, água, treino e metas do dia: diga que isso se faz na tela do aplicativo.
 
 Regras da resposta:
@@ -489,7 +493,7 @@ export function itemDaConversa(p: Proposta, situacao: PropostaDaConversa['situac
   const dia = (d: string) => (ehDiaValido(d) ? `${nomeDiaCurto(d)}. ${diaCurto(d)}` : d)
   const limpo = (s: string) => textoSeguro(s, LIMITES_CONVERSA.descricao)
   const item = p.acao === 'lancar_gasto' ? `${limpo(p.campos.descricao || p.campos.categoria)}, ${dia(p.campos.dia)}, ${valorMostrado(p.campos.valor)}`
-    : p.acao === 'editar_gasto' || p.acao === 'apagar_gasto' ? `${limpo(p.antes.note ?? p.antes.category)}, ${dia(p.antes.day)}, ${reais(p.antes.amount_cents)}`
+    : p.acao === 'editar_gasto' || p.acao === 'apagar_gasto' ? `${limpo(notaParaIa(p.antes) ?? p.antes.category)}, ${dia(p.antes.day)}, ${reais(p.antes.amount_cents)}`
       : limpo(p.acao === 'criar_meta' ? p.campos.nome : p.antes.nome)
   return { acao: p.acao, item, situacao }
 }

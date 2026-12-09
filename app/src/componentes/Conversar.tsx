@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  aceitarPerguntar, aceitarPerguntarBolso, apagarEvento, apagarGasto, apagarOcorrencia, criarMeta, desfazerEvento, desfazerGasto, desfazerMeta, editarGasto, editarMeta,
-  encerrarMeta, lancarGasto, lerChaveIa, lerUltimaAreaAgenda, marcarChaveIa, salvarEvento, salvarExcecao, type ResultadoEvento,
+  aceitarPerguntar, aceitarPerguntarBolso, apagarEvento, apagarGasto, apagarOcorrencia, criarMeta, definirMetaDoDia, desfazerAgua, desfazerEvento, desfazerGasto, desfazerMeta,
+  desfazerMetaDoDia, desfazerPeso, editarGasto, editarMeta, encerrarMeta, lancarGasto, lerChaveIa, lerUltimaAreaAgenda, marcarChaveIa, registrarPeso, salvarEvento, salvarExcecao,
+  somarAgua, type ResultadoEvento,
 } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { pesosPorDia } from '../dados/derivados'
-import { perguntar, perguntarNaAgenda, perguntarNoBolso, type RespostaConversa } from '../dados/ia'
+import { perguntar, perguntarNaAgenda, perguntarNoBolso, perguntarNoHoje, type RespostaConversa } from '../dados/ia'
 import { nomeDaArea } from '../dominio/areas'
 import {
-  ASSUNTOS, contextoDaAgenda, contextoDoBolso, LIMITES_CONVERSA, MENSAGEM_ERRO_CONVERSA, NOME_ASSUNTO, SUGESTOES_CONVERSA, textoDoContexto, trocasDoAssunto,
+  ASSUNTOS, contextoDaAgenda, contextoDoBolso, contextoDoHoje, LIMITES_CONVERSA, MENSAGEM_ERRO_CONVERSA, NOME_ASSUNTO, SUGESTOES_CONVERSA, textoDoContexto, trocasDoAssunto,
   type Assunto, type EntradaConversa, type PropostaDaConversa, type Troca,
 } from '../dominio/conversar'
 import {
@@ -18,7 +19,12 @@ import {
 import {
   cartaoDe, conferirProposta, itemDaConversa, lerAjustes, SUGESTAO_DE_AJUSTE, TEXTO_AJUSTE, textoDaVencida, textoDoDesfazerRecusado, type MotivoVencida, type Proposta,
 } from '../dominio/conversar-ajustes'
+import {
+  cartaoDoHoje, conferirPropostaHoje, desfazerTravadoHoje, ehPropostaHoje, itemDaConversaHoje, lerAjustesHoje, passoDoConfirmarHoje, SUGESTAO_DE_AJUSTE_HOJE, TEXTO_HOJE,
+  textoDaVencidaHoje, textoDoDesfazerRecusadoHoje, textoDoInvalidoHoje, type PropostaHoje,
+} from '../dominio/conversar-hoje'
 import { diaLogico, localDe } from '../dominio/datas'
+import { ConfirmarPeso } from './ConfirmarPeso'
 import { juntarAoCampo } from '../dominio/transcrever'
 import { Dialogo } from './Dialogo'
 import { assinarRede } from './Falar'
@@ -35,7 +41,7 @@ function entradaDe({ dados }: Ctx): EntradaConversa {
   const agora = new Date()
   return {
     checkins: dados.checkins, goals: dados.goals, water_logs: dados.water_logs, rest_days: dados.rest_days, expenses: dados.expenses,
-    savings_deposits: dados.savings_deposits, events: dados.events, pesos: pesosPorDia(dados), areas: dados.config.areas, areas_proprias: dados.config.areas_proprias, bolso: dados.config.bolso,
+    savings_deposits: dados.savings_deposits, events: dados.events, pesos: pesosPorDia(dados), weights: dados.weights, areas: dados.config.areas, areas_proprias: dados.config.areas_proprias, bolso: dados.config.bolso,
     hoje: diaLogico(agora), agora,
   }
 }
@@ -46,14 +52,14 @@ export function AvisoPerguntar() {
     <>
       <p>Para responder, o app envia para a IA do Google (Gemini), pela internet, a sua pergunta, as últimas trocas da conversa e um resumo dos seus dados do assunto escolhido:</p>
       <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
-        <li>Hoje: os check-ins de hoje e de ontem, as médias de 7 dias (sono, energia, água e peso), as metas do dia, a sequência e a agenda de hoje (título, horário e área);</li>
+        <li>Hoje: os check-ins de hoje e de ontem, as médias de 7 dias (sono, energia, água e peso), a água e o peso de hoje, o último peso, as metas do dia, a sequência e a agenda de hoje (título, horário e área);</li>
         <li>Semana: os check-ins dos últimos 14 dias (sono, energia, treino, dieta, água, peso e metas do dia);</li>
         <li>Agenda: seus eventos dos próximos 30 dias (título, dia, horário, duração e área);</li>
-        <li>Bolso: o mês atual (renda, orçamento por categoria e metas de poupança) e os gastos deste mês e do mês passado, com a descrição que você escreveu em cada um.</li>
+        <li>Bolso: o mês atual (renda, orçamento por categoria, metas de poupança, entradas extras e quem te deve, com o que cada um deve) e os gastos deste mês e do mês passado, com a descrição de cada um. De outras pessoas (Pix importado do extrato e quem te deve) vai só o primeiro nome.</li>
       </ul>
       <p>Não envia: seu nome, as notas dos eventos, os nomes dos itens do orçamento, o XP, os meses mais antigos do Bolso, o backup, a conta de sincronização nem a chave. O que você escrever na pergunta vai como está. Os títulos dos eventos e das metas, os nomes das áreas e das metas de poupança e a descrição dos gastos vão como foram escritos.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a pergunta, o resumo e a resposta para melhorar os produtos dele,</b> e revisores humanos podem ler esse conteúdo. Se isso incomoda, ative o faturamento no projeto da chave ou não use o Perguntar.</p>
-      <p style={{ marginTop: 8 }}>No Bolso, a IA pode propor ajustes em gastos e metas; na Agenda, criar, mudar ou apagar um evento avulso, ou mudar e apagar um dia de uma série. Ela não grava nada: você vê o antes e o depois e só o seu toque em "Confirmar" grava. Em Hoje e Semana, ela só responde.</p>
+      <p style={{ marginTop: 8 }}>No Bolso, a IA pode propor ajustes em gastos e metas; na Agenda, criar, mudar ou apagar um evento avulso, ou mudar e apagar um dia de uma série; em Hoje, somar água, marcar ou desmarcar uma meta do dia e registrar o peso de hoje. Ela não grava nada: você vê o antes e o depois e só o seu toque em "Confirmar" grava. Na Semana, ela só responde.</p>
       <p style={{ marginTop: 8 }}>Se você gravar um áudio, a voz vai para o Google só para virar texto. No microfone ao lado do campo, o texto aparece no campo para você conferir antes de enviar; no botão de falar do canto da tela, ele vai direto como pergunta e aparece na conversa.</p>
       <p style={{ marginTop: 8 }}>A conversa não é guardada e some ao fechar. O uso conta no limite ou na cobrança da sua conta da IA.</p>
     </>
@@ -64,7 +70,8 @@ export function AvisoPerguntar() {
 export function AvisoPerguntarBolso() {
   return (
     <>
-      <p>No assunto Bolso, a IA agora pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app passa a enviar também a descrição de cada gasto e os gastos do mês passado.</p>
+      <p>Para responder, vão para a IA os seus gastos, metas, entradas extras e quem te deve, com o que cada um deve. Nada disso fica salvo lá.</p>
+      <p style={{ marginTop: 8 }}>No assunto Bolso, a IA pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app envia também a descrição de cada gasto e os gastos do mês passado.</p>
       <p style={{ marginTop: 8 }}>Ela não grava nada sozinha: só o seu toque em "Confirmar" grava, e dá para desfazer.</p>
     </>
   )
@@ -78,7 +85,7 @@ interface Item { tipo: 'voce' | 'ia' | 'assunto'; texto: string; cortada?: boole
  */
 interface CartaoDaConversa {
   id: number
-  proposta: Proposta | PropostaAgenda
+  proposta: Proposta | PropostaAgenda | PropostaHoje
   estado: 'pendente' | 'salvando' | 'feito' | 'desfeito' | 'descartada' | 'vencida'
   nota: string
   desfazer: (() => Promise<boolean>) | null
@@ -96,8 +103,9 @@ const SITUACAO: Record<CartaoDaConversa['estado'], PropostaDaConversa['situacao'
   pendente: 'pendente', salvando: 'pendente', feito: 'confirmada', desfeito: 'descartada', descartada: 'descartada', vencida: 'expirada',
 }
 
-/** O que o cartão desenha, do Bolso ou da Agenda, no mesmo formato. */
-function vistaDo(ctx: Ctx, p: Proposta | PropostaAgenda): CartaoAgenda {
+/** O que o cartão desenha, do Bolso, da Agenda ou do Hoje, no mesmo formato. */
+function vistaDo(ctx: Ctx, p: Proposta | PropostaAgenda | PropostaHoje): CartaoAgenda {
+  if (ehPropostaHoje(p)) return cartaoDoHoje(p, { nomeArea: (slug) => nomeDaArea(slug, ctx.dados.config) })
   if (ehPropostaAgenda(p)) {
     const local = localDe(ctx.agora)
     return cartaoDaAgenda(p, { events: ctx.dados.events, hoje: local.dia, agora: local.hora, nomeArea: (slug) => nomeDaArea(slug, ctx.dados.config) })
@@ -169,6 +177,8 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
   const [erro, setErro] = useState<string | null>(null)
   const [vendo, setVendo] = useState<string | null>(null)
   const [aceitando, setAceitando] = useState(false)
+  // cartão de peso esperando a segunda confirmação (peso fora da faixa de 3 kg)
+  const [pesoEmConferencia, setPesoEmConferencia] = useState<{ id: number; kg: number; ultimoKg: number | null } | null>(null)
   const campo = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const emCurso = useRef<AbortController | null>(null)
@@ -213,11 +223,13 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
   // quem aceitou o aviso antigo precisa do aceite novo antes do primeiro envio no Bolso; os outros assuntos seguem (RN325)
   const faltaAceiteBolso = assunto === 'bolso' && perguntarBolsoAceito === null
   /** O que aconteceu com as propostas da conversa, contado à IA no envio seguinte; cartão inválido não conta, e cada assunto vê só as suas. */
-  const situacoes = () => cartoes.filter((c) => !c.proposta.invalida && !ehPropostaAgenda(c.proposta)).map((c) => itemDaConversa(c.proposta as Proposta, SITUACAO[c.estado]))
+  const situacoes = () => cartoes.filter((c) => !c.proposta.invalida && !ehPropostaAgenda(c.proposta) && !ehPropostaHoje(c.proposta)).map((c) => itemDaConversa(c.proposta as Proposta, SITUACAO[c.estado]))
+  const situacoesHoje = () => cartoes.flatMap((c) => (!c.proposta.invalida && ehPropostaHoje(c.proposta) ? [itemDaConversaHoje(c.proposta, SITUACAO[c.estado])] : []))
   const situacoesAgenda = () => cartoes.flatMap((c) => (!c.proposta.invalida && ehPropostaAgenda(c.proposta) ? [itemDaConversaAgenda(c.proposta, SITUACAO[c.estado])] : []))
   /** O texto exato do bloco de dados do assunto: é o que "Ver o que vai" mostra e o que o envio leva. */
   const oQueVai = (a: Assunto) => (a === 'bolso' ? contextoDoBolso(entradaDe(ctx), situacoes()).texto
-    : a === 'agenda' ? contextoDaAgenda(entradaDe(ctx), situacoesAgenda()).texto : textoDoContexto(a, entradaDe(ctx)))
+    : a === 'agenda' ? contextoDaAgenda(entradaDe(ctx), situacoesAgenda()).texto
+      : a === 'hoje' ? contextoDoHoje(entradaDe(ctx), situacoesHoje()).texto : textoDoContexto(a, entradaDe(ctx)))
   const tamanho = texto.trim().length
   const longa = tamanho > LIMITES_CONVERSA.pergunta
   const cheia = trocas.length >= LIMITES_CONVERSA.perguntas
@@ -225,6 +237,7 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
   const livre = online && !pensando && !cheia && !ouvindo
   const ultimo = itens[itens.length - 1]
   const mostraSugestoes = !pensando && !cheia && (!ultimo || ultimo.tipo === 'assunto')
+  const sugestaoDeAjuste = assunto === 'bolso' ? SUGESTAO_DE_AJUSTE : assunto === 'agenda' ? SUGESTAO_DE_AJUSTE_AGENDA : assunto === 'hoje' ? SUGESTAO_DE_AJUSTE_HOJE : null
 
   async function enviar(bruto: string) {
     const pergunta = bruto.trim()
@@ -237,7 +250,7 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
     setDemorando(false)
     const relogio = window.setTimeout(() => setDemorando(true), LIMITES_CONVERSA.demoraMs)
     let r: RespostaConversa
-    let propostas: (Proposta | PropostaAgenda)[] = []
+    let propostas: (Proposta | PropostaAgenda | PropostaHoje)[] = []
     let aviso: string | null = null
     try {
       const chave = await lerChaveIa(ctx.db)
@@ -252,6 +265,17 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
         if (!bruto.ok) r = bruto
         else {
           const lido = lerAjustesAgenda(bruto.dados, mapa, entrada.events, (await lerUltimaAreaAgenda(ctx.db).catch(() => null)) ?? 'trabalho')
+          r = lido.texto ? { ok: true, texto: lido.texto, cortada: lido.cortada } : { ok: false, erro: 'indisponivel' }
+          propostas = lido.propostas
+          aviso = lido.aviso
+        }
+      } else if (assunto === 'hoje') {
+        // no Hoje a resposta pode trazer água, meta do dia e peso; o mapa dos identificadores curtos vale só para esta resposta
+        const { texto: contexto, mapa } = contextoDoHoje(entradaDe(ctx), situacoesHoje())
+        const bruto = await perguntarNoHoje(contexto, pergunta, historico, chave, { sinal: controle.signal })
+        if (!bruto.ok) r = bruto
+        else {
+          const lido = lerAjustesHoje(bruto.dados, mapa)
           r = lido.texto ? { ok: true, texto: lido.texto, cortada: lido.cortada } : { ok: false, erro: 'indisponivel' }
           propostas = lido.propostas
           aviso = lido.aviso
@@ -302,15 +326,22 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
    * "Confirmar" (RN312, RN314, RN322): grava esta proposta, e só ela, pelas mesmas funções da tela, que releem o alvo e validam de novo
    * dentro da transação, com o `hoje` do toque. O que não passa vira "Vencida", sem gravar; nunca existe "aplicar mesmo assim".
    */
-  async function confirmar(c: CartaoDaConversa) {
+  async function confirmar(c: CartaoDaConversa, pesoConferido = false) {
     const p = c.proposta
     if (c.estado !== 'pendente' || p.invalida || travados.current.has(c.id)) return
     if (new Date().getTime() - c.nasceu <ESPERA_DO_CONFIRMAR_MS) return // toque que vinha para outro botão: não grava
+    // peso fora da faixa de 3 kg, recalculado no toque: a mesma segunda confirmação do check-in, sem gravar até "Confirmar peso"
+    // a proposta é conferida antes: vencida nunca abre a conferência de peso, e segue para virar "Vencida" no confirmarNoHoje
+    if (ehPropostaHoje(p) && !pesoConferido) {
+      const passo = passoDoConfirmarHoje(p, atualDoHoje(), false)
+      if (passo.passo === 'conferir_peso') return setPesoEmConferencia({ id: c.id, kg: passo.kg, ultimoKg: passo.ultimoKg })
+    }
     travados.current.add(c.id)
     mudarCartao(c.id, { estado: 'salvando', nota: '' })
     let vencida: MotivoVencida | null
     let desfazer: CartaoDaConversa['desfazer'] = null
     if (ehPropostaAgenda(p)) return confirmarNaAgenda(c, p)
+    if (ehPropostaHoje(p)) return confirmarNoHoje(c, p)
     try {
       const hoje = diaLogico(new Date())
       const conferida = conferirProposta(p, { expenses: ctx.dados.expenses, bolso: ctx.dados.config.bolso, hoje })
@@ -367,10 +398,51 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
     await ctx.recarregar().catch(() => undefined)
   }
 
+  /** Registros de agora para conferir uma proposta do Hoje, com o dia lógico do toque. */
+  const atualDoHoje = () => {
+    const d = ctx.dados
+    return { hoje: diaLogico(new Date()), water_logs: d.water_logs, goals: d.goals, weights: d.weights, pesos: pesosPorDia(d) }
+  }
+
+  /**
+   * "Confirmar" no Hoje: confere o dia e o registro com os dados de agora e grava pelas funções do banco, que conferem o carimbo dentro da
+   * transação (`esperado`) e recalculam o XP. Água é sempre acréscimo; a meta é definida, nunca alternada.
+   */
+  async function confirmarNoHoje(c: CartaoDaConversa, p: PropostaHoje) {
+    let vencida: string | null = null
+    let desfazer: CartaoDaConversa['desfazer'] = null
+    try {
+      const conferida = conferirPropostaHoje(p, atualDoHoje())
+      if (!conferida.ok) vencida = textoDaVencidaHoje(p, conferida.motivo)
+      else if (p.acao === 'registrar_agua') {
+        const r = await somarAgua(ctx.db, p.dia, p.acrescimoMl, p.esperado)
+        if (r.estado === 'ok') desfazer = () => desfazerAgua(ctx.db, r.antes, r.depois)
+        else vencida = r.estado === 'invalido' ? textoDoInvalidoHoje(p) : textoDaVencidaHoje(p, 'mudou')
+      } else if (p.acao === 'registrar_peso') {
+        const r = await registrarPeso(ctx.db, p.dia, p.kg, p.esperado, p.esperadoAtalhos)
+        if (r.estado === 'ok') desfazer = () => desfazerPeso(ctx.db, r.antes, r.depois)
+        else vencida = r.estado === 'invalido' ? textoDoInvalidoHoje(p) : textoDaVencidaHoje(p, 'mudou')
+      } else {
+        const r = await definirMetaDoDia(ctx.db, p.meta.id, p.acao === 'marcar_meta', p.meta.updated_at)
+        if (r.estado === 'ok') desfazer = () => desfazerMetaDoDia(ctx.db, r.antes ?? p.meta, r.depois)
+        else vencida = textoDaVencidaHoje(p, r.estado === 'mudou' && r.atual === null ? 'sumiu' : 'mudou')
+      }
+    } catch {
+      travados.current.delete(c.id)
+      mudarCartao(c.id, { estado: 'pendente', nota: TEXTO_HOJE.falhaAoSalvar })
+      return
+    }
+    mudarCartao(c.id, vencida === null ? { estado: 'feito', nota: '', desfazer } : { estado: 'vencida', nota: vencida })
+    await ctx.recarregar().catch(() => undefined)
+  }
+
   /** "Desfazer" (RN316): o mesmo desfazer da tela, disponível enquanto a folha estiver aberta. Não sobrescreve o que mudou depois. */
   async function desfazer(c: CartaoDaConversa) {
     const acao = c.desfazer
     if (c.estado !== 'feito' || !acao || desfazendo.current.has(c.id)) return
+    // virou o dia: o desfazer do Hoje trava, para não mexer no dia anterior por aqui
+    const travado = ehPropostaHoje(c.proposta) ? desfazerTravadoHoje(c.proposta, diaLogico(new Date())) : null
+    if (travado) return mudarCartao(c.id, { desfazer: null, nota: travado })
     desfazendo.current.add(c.id)
     mudarCartao(c.id, { desfazer: null, nota: '' })
     let ok: boolean
@@ -383,7 +455,10 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
       return
     }
     // desfeito ou recusado, o botão não volta: a trava fica. A falha ao reler a tela não devolve o "Desfazer"
-    mudarCartao(c.id, ok ? { estado: 'desfeito' } : { nota: ehPropostaAgenda(c.proposta) ? TEXTO_DESFAZER_RECUSADO_AGENDA : textoDoDesfazerRecusado(c.proposta) })
+    const p = c.proposta
+    mudarCartao(c.id, ok ? { estado: 'desfeito' } : {
+      nota: ehPropostaAgenda(p) ? TEXTO_DESFAZER_RECUSADO_AGENDA : ehPropostaHoje(p) ? textoDoDesfazerRecusadoHoje(p) : textoDoDesfazerRecusado(p),
+    })
     await ctx.recarregar().catch(() => undefined)
   }
 
@@ -499,7 +574,9 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
                 ? 'A IA lê um resumo dos seus registros, responde e pode propor ajustes em gastos e metas. Nada muda sem o seu toque em Confirmar.'
                 : assunto === 'agenda'
                   ? 'A IA lê seus eventos, responde e pode propor criar, mudar ou apagar um evento, ou mudar um dia de uma série. Nada muda sem o seu toque em Confirmar.'
-                  : 'A IA lê um resumo dos seus registros e responde. Ela não altera nada.'}</div>
+                  : assunto === 'hoje'
+                    ? 'A IA lê o seu dia, responde e pode propor somar água, marcar ou desmarcar uma meta e registrar o peso. Nada muda sem o seu toque em Confirmar.'
+                    : 'A IA lê um resumo dos seus registros e responde. Ela não altera nada.'}</div>
             )}
             {conversa}
             {pendente !== null && <div className="pergmsg voce"><b>Você</b><p>{pendente}</p></div>}
@@ -509,9 +586,9 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
                   <button key={s} type="button" disabled={!livre} onClick={() => void enviar(s)}><Icone nome="chat" />{s}</button>
                 ))}
                 {/* exemplo de ajuste: só preenche o campo, não envia */}
-                {(assunto === 'bolso' || assunto === 'agenda') && (
-                  <button type="button" disabled={!livre} onClick={() => { setTexto(assunto === 'bolso' ? SUGESTAO_DE_AJUSTE : SUGESTAO_DE_AJUSTE_AGENDA); campo.current?.focus() }}>
-                    <Icone nome="chat" />{assunto === 'bolso' ? SUGESTAO_DE_AJUSTE : SUGESTAO_DE_AJUSTE_AGENDA}
+                {sugestaoDeAjuste && (
+                  <button type="button" disabled={!livre} onClick={() => { setTexto(sugestaoDeAjuste); campo.current?.focus() }}>
+                    <Icone nome="chat" />{sugestaoDeAjuste}
                   </button>
                 )}
               </div>
@@ -563,18 +640,25 @@ function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto;
               <span className="sp">Um resumo dos seus dados deste assunto vai para a IA do Google.</span>
               <button type="button" className="ghost" onClick={() => setVendo(oQueVai(assunto))}>Ver o que vai</button>
             </p>
-            {(assunto === 'bolso' || assunto === 'agenda') && <p className="fnota">A IA propõe; só o seu toque em Confirmar grava.</p>}
+            {assunto !== 'semana' && <p className="fnota">A IA propõe; só o seu toque em Confirmar grava.</p>}
             <p className="fnota">Os totais vêm do app. Outras contas são da IA: confira. A conversa some ao fechar.</p>
           </div>
         </>
       )}
+      <ConfirmarPeso kg={pesoEmConferencia?.kg ?? null} ultimoKg={pesoEmConferencia?.ultimoKg ?? null} idTitulo={`${id}-peso`}
+        aoFechar={() => setPesoEmConferencia(null)} aoCorrigir={() => setPesoEmConferencia(null)}
+        aoConfirmar={() => {
+          const alvo = pesoEmConferencia && cartoes.find((x) => x.id === pesoEmConferencia.id)
+          setPesoEmConferencia(null)
+          if (alvo) void confirmar(alvo, true)
+        }} />
     </div>
   )
 }
 
 /**
- * Folha "Perguntar" (RN266 a RN288, RN309 a RN328): conversa com a IA sobre os próprios registros. Em Hoje e Semana é só leitura.
- * No Bolso e na Agenda a IA pode propor ajustes, e as únicas gravações da folha são os aceites dos avisos e o "Confirmar" e o "Desfazer"
+ * Folha "Perguntar" (RN266 a RN288, RN309 a RN328): conversa com a IA sobre os próprios registros. Na Semana é só leitura.
+ * No Bolso, na Agenda e no Hoje a IA pode propor ajustes, e as únicas gravações da folha são os aceites dos avisos e o "Confirmar" e o "Desfazer"
  * de um cartão, pelas funções da tela. `assunto` nulo é a folha fechada. `falada` é a frase do botão de falar, enviada ao abrir.
  */
 export function Conversar({ ctx, assunto, falada = null, aoFechar }: { ctx: Ctx; assunto: Assunto | null; falada?: string | null; aoFechar: () => void }) {

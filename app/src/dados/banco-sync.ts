@@ -8,6 +8,7 @@ import {
   TABELA_CONFIG, TABELAS_SYNC, vence, type Conteudo, type Mudanca, type Pendente, type RegistroRemoto, type ResultadoItem, type TabelaRemota, type TabelaSync,
   type TipoErroSync,
 } from '../dominio/sync'
+import { juntarExtras } from '../dominio/bolso'
 import type { Personalizacao } from '../dominio/personalizacao'
 import type { Expense, SavingsDeposit, TabelasApp, WaterLog } from '../dominio/tipos'
 
@@ -30,6 +31,18 @@ export async function lerEstadoSync(db: Banco): Promise<EstadoSync> {
 }
 
 // Evento da agenda não tem "dia do registro": não gera XP nem conta para sequência, então nunca entra nos dias recalculados (RN231).
+/** A configuração sem as listas que se juntam por item: só o que difere aqui é conflito do documento. */
+const semExtras = (c: Conteudo): Conteudo => {
+  const b = (c as unknown as Personalizacao).bolso
+  if (!b) return c
+  const resto = { ...b }
+  delete resto.entradas_extras
+  delete resto.me_devem
+  delete resto.extrato
+  delete resto.apagados
+  return { ...c, bolso: resto } as unknown as Conteudo
+}
+
 const diaDe = (tabela: TabelaRemota, dados: Conteudo | null): string | null => {
   if (!dados || tabela === TABELA_CONFIG || tabela === 'events') return null
   const d = tabela === 'savings_deposits' ? dados.registered_day : tabela === 'fixed_removals' ? dados.mes : dados.day
@@ -168,18 +181,21 @@ export async function aplicarRemotos(db: Banco, registros: RegistroRemoto[], op:
       }
       const guardada = await valor(tx, ID_CONFIG)
       const local = guardada ? (lerConfig(guardada) as unknown as Conteudo) : null
-      const igual = local !== null && mesmoConteudo(local, remota)
-      if (p && !igual && local) {
-        const venceu = localVence(p, r)
-        guardar(r, local, p.alterado_em, venceu)
-        if (venceu) continue
-      }
-      if (p) await fila.delete([r.tabela, r.id])
-      if (!igual) {
-        await por(tx, ID_CONFIG, JSON.stringify(remota))
+      // O documento inteiro segue a última gravação, mas entradas extras, me devem e extrato se juntam por item (`juntarExtras`):
+      // o que um aparelho criou não some porque o outro gravou a configuração depois. RN393: a configuração de um app antigo
+      // (formato menor que 7) não traz essas listas, e a junção mantém as do aparelho.
+      const venceu = p && local && !mesmoConteudo(semExtras(local), semExtras(remota)) ? localVence(p, r) : null
+      if (venceu !== null && local) guardar(r, local, (p as Pendente).alterado_em, venceu)
+      const [ganha, perde] = (venceu ? [local, remota] : [remota, local]) as unknown as [Personalizacao, Personalizacao | null]
+      const juntada = (ganha.bolso && perde?.bolso ? { ...ganha, bolso: juntarExtras(ganha.bolso, perde.bolso) } : ganha) as unknown as Conteudo
+      if (!venceu && p) await fila.delete([r.tabela, r.id])
+      if (!local || !mesmoConteudo(local, juntada)) {
+        await por(tx, ID_CONFIG, JSON.stringify(juntada))
         configMudou = true
         res.aplicados++
       }
+      // a junção trouxe algo que o servidor não tem: volta para lá (a pendência que venceu já está na fila)
+      if (!venceu && !mesmoConteudo(juntada, remota)) await pendenciaDaConfig(tx)
       continue
     }
 

@@ -351,7 +351,7 @@ describe('banco na versão 5 e backup', () => {
     await salvarEvento(db, 'c', campos({ title: 'Sono', start: '22:30', duration_min: 490 }))
     const d = await carregarTudo(db)
     const arquivo = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-07T12:00:00.000Z'), d.config)))
-    expect(arquivo.schema_version).toBe(6)
+    expect(arquivo.schema_version).toBe(7)
     expect(arquivo.tabelas.events).toHaveLength(3)
     const lido = validarBackup(arquivo)
     if (!lido.ok) throw new Error(lido.erro)

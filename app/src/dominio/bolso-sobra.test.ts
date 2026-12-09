@@ -98,19 +98,19 @@ describe('De onde vem: abas Planejada e Prevista (RN354, RN355, CA379, CA380)', 
   it('Prevista explica pelo real ou pelo plano e fecha em menos R$ 1.209,80, igual ao número grande', () => {
     const c = conta('prevista')
     expect(c.linhas.map((l) => [l.nome, l.valor, l.detalhe])).toEqual([
-      ['Moradia e contas', 220000, 'pelo real, R$ 1.000,00 acima do plano de R$ 1.200,00'],
-      ['Alimentação', 115000, 'pelo real, R$ 350,00 acima do plano de R$ 800,00'],
-      ['Transporte', 35000, 'pelo real, R$ 50,00 acima do plano de R$ 300,00'],
-      ['Lazer e pessoal', 30000, 'pelo plano, já saiu R$ 200,00'],
-      ['Assinaturas', 5980, 'pelo plano, já saiu R$ 0,00'],
-      ['Metas', 15000, 'pelo plano'],
+      ['Moradia e contas', 220000, 'já saiu R$ 2.200,00 · R$ 1.000,00 acima do plano'],
+      ['Alimentação', 115000, 'já saiu R$ 1.150,00 · R$ 350,00 acima do plano'],
+      ['Transporte', 35000, 'já saiu R$ 350,00 · R$ 50,00 acima do plano'],
+      ['Lazer e pessoal', 30000, 'já saiu R$ 200,00 · ainda vai sair R$ 100,00'],
+      ['Assinaturas', 5980, 'já saiu R$ 0,00 · ainda vai sair R$ 59,80'],
+      ['Metas', 15000, 'já guardou R$ 100,00 · ainda vai guardar R$ 50,00'],
     ])
     expect(c.total).toBe(-120980)
     expect(c.total).toBe(sobraPrevista(resumo))
   })
   it('categoria sem plano aparece como fora do plano, e não na Planejada (EB20)', () => {
     const e = [g('2026-12-05', 'Pet', 3000)]
-    expect(conta('prevista', e).linhas.find((l) => l.id === 'outros')?.detalhe).toBe('fora do plano')
+    expect(conta('prevista', e).linhas.find((l) => l.id === 'outros')?.detalhe).toBe('já saiu R$ 30,00 · fora do plano')
     expect(conta('planejada', e).linhas.some((l) => l.id === 'outros')).toBe(false)
   })
 })

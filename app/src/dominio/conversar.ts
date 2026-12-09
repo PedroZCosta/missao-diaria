@@ -3,7 +3,10 @@
 // Totais e médias vêm prontos das funções de domínio; a IA não soma lista. Nada daqui tem dado pessoal.
 import { blocosDeHoje, fimDe, minutosDe, ocorrencias, textoRepeticao, type Ocorrencia } from './agenda'
 import { metaAguaBatida, totalAgua } from './agua'
-import { CHAVES, CHAVES_ORCAMENTO, ehFixo, estadoMeta, gastoEditavel, janelaDeGastos, MAX_METAS, resumoDoMes, sobraPrevista, type Bolso, type MetaPoupanca } from './bolso'
+import {
+  CHAVES, CHAVES_ORCAMENTO, ehDoExtrato, ehFixo, entradasDe, estadoMeDevem, estadoMeta, gastoEditavel, jaSaiuEAinda, janelaDeGastos, MAX_METAS, meDevemDe, resumoDoMes,
+  sobraPrevista, TIPOS_ENTRADA, type Bolso, type EntradaExtra, type MetaPoupanca, type ResumoBolso,
+} from './bolso'
 import { CATEGORIAS_GASTO, CONFIG } from './config'
 import { localDe, minutosDoDiaLogico, nomeDia, nomeDiaCurto, somarDias } from './datas'
 import type { ErroIa } from './falar'
@@ -13,7 +16,7 @@ import { limitesDaSemana, resumoDaSemana, type QualSemana } from './semana'
 import { calcularSequencia, ehFolga } from './sequencia'
 import { metaSono } from './sono'
 import { areasDisponiveis, nomeDaArea, type AreaPropria } from './areas'
-import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type Expense, type TabelasApp } from './tipos'
+import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type DayGoal, type Expense, type TabelasApp, type WaterLog, type WeightEntry } from './tipos'
 
 export const VERSAO_PROMPT_CONVERSA = 1
 /** Constante própria: hoje é o mesmo modelo do Falar, mas pode divergir sem mexer nele. */
@@ -33,9 +36,11 @@ export const SUGESTOES_CONVERSA: Record<Assunto, string[]> = {
 export const LIMITES_CONVERSA = {
   // a pergunta comporta um áudio de até 1 minuto transcrito (cerca de 1.000 caracteres)
   pergunta: 1000, resposta: 1200, perguntas: 10, trocas: 5, historico: 6000, tempoMs: 20_000, demoraMs: 5_000, saidaTokens: 1024,
-  contexto: { hoje: 3000, semana: 5000, agenda: 11000, bolso: 12000 },
+  contexto: { hoje: 3600, semana: 5000, agenda: 11000, bolso: 12000 },
   titulo: 60, area: 30, nomeMeta: 40, categoria: 30, descricao: 40,
   metasDoDia: MAX_METAS_DIA, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
+  // Adendo 3 (RN394): entradas extras e me devem do mês, com o primeiro nome de quem deve até 40 caracteres
+  entradasExtras: 20, meDevem: 20, quem: 40, descricaoEntrada: 80,
   // Bolso com ajustes (Adendo 1): gastos do mês anterior na lista, propostas por resposta, propostas anteriores no contexto e saída em JSON
   lancamentosAnterior: 40, propostas: 3, propostasNoContexto: 6, saidaTokensBolso: 2048,
   // Agenda com ajustes: dias permitidos para criar e mover, a partir de hoje
@@ -96,6 +101,8 @@ export function limparResposta(bruto: string): { texto: string; cortada: boolean
  */
 export interface EntradaConversa extends Pick<TabelasApp, 'checkins' | 'goals' | 'water_logs' | 'rest_days' | 'expenses' | 'savings_deposits' | 'events'> {
   pesos: PontoPeso[]
+  /** Registros de peso, para o Hoje guardar o carimbo do peso manual do dia; sem a lista, o peso de hoje vale como sem registro manual. */
+  weights?: WeightEntry[]
   areas: Record<AreaPronta, string>
   areas_proprias?: AreaPropria[] // sem a lista, área própria sai como "Área não encontrada"
   bolso: Bolso | null
@@ -203,7 +210,30 @@ const fimTexto = (inicio: string, duracao: number) => {
   return f.diaSeguinte ? `${f.hora}+1` : f.hora
 }
 
-function dadosHoje(e: EntradaConversa) {
+/**
+ * Identificadores curtos de um envio do Hoje: `h1` a `h6` apontam a cópia da meta do dia, na ordem das metas. Fica só na memória da
+ * folha e vale só para a resposta daquele envio; o id da meta (`dia:posição`) nunca entra no texto enviado. Guarda também as cópias da
+ * água e do peso manual do dia, com o carimbo que a gravação confere.
+ */
+export interface MapaRefsHoje {
+  metas: Map<string, DayGoal>
+  /** Dia lógico do envio. */
+  hoje: string
+  agua: WaterLog | null
+  pesoManual: WeightEntry | null
+  /** Peso de hoje vindo de Atalhos (`${dia}:shortcuts`), conferido de novo na gravação do peso. */
+  pesoAtalhos: WeightEntry | null
+  /** Peso de hoje mostrado (manual ou de Atalhos). */
+  pesoHojeKg: number | null
+  /** Último peso antes de hoje, como no check-in da manhã. */
+  ultimoPesoKg: number | null
+}
+
+/**
+ * Bloco do Hoje. As metas vão em tabela com `ref` na primeira coluna e nunca são cortadas; `ajustes` traz os números que a IA precisa
+ * para propor água e peso sem fazer conta de cabeça. Só `agenda_hoje` é cortada para caber no teto.
+ */
+function montarHoje(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { dados: object; mapa: MapaRefsHoje } {
   const hoje = diaDe(e, e.hoje)
   const ontem = diaDe(e, somarDias(e.hoje, -1))
   const sete = resumoDosDias(diasDeRotina(e, 7))
@@ -211,12 +241,35 @@ function dadosHoje(e: EntradaConversa) {
   const blocos = blocosDeHoje(e.events, e.hoje, minutosDoDiaLogico(e.agora) + CONFIG.rolloverHour * 60, CONFIG.rolloverHour)
   const linhas = blocos.slice(0, LIMITES_CONVERSA.blocosDeHoje)
     .map((o) => [o.start, fimTexto(o.start, o.duration_min), titulo(o.title), nomeArea(e, o.area_slug), o.principal, o.passou ? 'passou' : o.agora ? 'agora' : 'depois'])
-  return cortarAteCaber({
+  const agua = e.water_logs.find((w) => w.day === e.hoje) ?? null
+  const totalMl = agua ? totalAgua(agua) : 0
+  const pesoManual = e.weights?.find((w) => w.id === `${e.hoje}:manual`) ?? null
+  const pesoAtalhos = e.weights?.find((w) => w.id === `${e.hoje}:shortcuts`) ?? null
+  const pesoHoje = e.pesos.find((p) => p.dia === e.hoje) ?? null
+  const ultimo = [...e.pesos].reverse().find((p) => p.dia < e.hoje) ?? null
+  const mapa: MapaRefsHoje = {
+    metas: new Map(metas.map((g, i) => [`h${i + 1}`, { ...g }])), hoje: e.hoje, agua: agua && { ...agua }, pesoManual: pesoManual && { ...pesoManual },
+    pesoAtalhos: pesoAtalhos && { ...pesoAtalhos },
+    pesoHojeKg: pesoHoje?.kg ?? null, ultimoPesoKg: ultimo?.kg ?? null,
+  }
+  const dados = cortarAteCaber({
     manha: { feito: hoje.manha, peso_kg: hoje.peso_kg, sono_h: hoje.sono_h, meta_sono_h: metaSono(e.hoje), energia: hoje.energia },
     noite: { feito: hoje.noite, treino: hoje.treino, dieta: hoje.dieta },
     // hoje sem registro de água é zero bebido até agora, como a tela mostra; nos outros dias, sem registro é null
     agua_ml: hoje.agua_ml ?? 0, meta_agua_ml: CONFIG.waterGoalMl, folga: hoje.folga,
-    metas: metas.map((g) => ({ n: g.position, titulo: titulo(g.title), area: nomeArea(e, g.area_slug), feita: g.done })),
+    // "a segunda meta" é a segunda linha; o ref muda a cada envio
+    metas: { colunas: ['ref', 'titulo', 'area', 'feita'], linhas: metas.map((g, i) => [`h${i + 1}`, titulo(g.title), nomeArea(e, g.area_slug), g.done]) },
+    ajustes: {
+      hoje: e.hoje, dia_semana: nomeDiaCurto(e.hoje), agora: localDe(e.agora).hora, teto_propostas: LIMITES_CONVERSA.propostas,
+      agua: {
+        total_ml: totalMl, maximo_dia_ml: CONFIG.waterMaxMl, cabe_ml: Math.max(0, CONFIG.waterMaxMl - totalMl),
+        garrafa_ml: CONFIG.bottleMl, copo_ml: 2 * CONFIG.halfCupMl, meio_copo_ml: CONFIG.halfCupMl,
+      },
+      peso: {
+        hoje_kg: pesoHoje?.kg ?? null, hoje_origem: pesoManual ? 'manual' : pesoHoje ? 'atalhos' : null, ultimo_kg: ultimo?.kg ?? null, ultimo_dia: ultimo?.dia ?? null,
+        faixa_kg: [CONFIG.weightMin, CONFIG.weightMax], confirmar_acima_de_kg: CONFIG.weightConfirmDelta,
+      },
+    },
     sequencia_dias: sequencia(e),
     agenda_hoje: e.events.length ? { colunas: ['inicio', 'fim', 'titulo', 'area', 'principal', 'situacao'], linhas } : 'sem eventos cadastrados',
     ontem: {
@@ -224,8 +277,10 @@ function dadosHoje(e: EntradaConversa) {
       metas_feitas: ontem.metas_feitas, metas_total: ontem.metas_total,
     },
     media_7d: { sono_h: sete.sono?.media_h ?? null, energia: sete.energia?.media ?? null, agua_ml: sete.agua?.media_ml ?? null, peso_kg: sete.peso?.media_kg ?? null },
+    propostas_da_conversa: propostas.slice(-LIMITES_CONVERSA.propostasNoContexto),
     cortados: blocos.length - linhas.length,
   }, [linhas], LIMITES_CONVERSA.contexto.hoje)
+  return { dados, mapa }
 }
 
 function dadosSemana(e: EntradaConversa) {
@@ -372,6 +427,28 @@ export interface MapaRefs {
 /** O que o app conta à IA sobre uma proposta anterior da conversa: o rótulo é montado aqui, nunca pela IA. */
 export interface PropostaDaConversa { acao: string; item: string; situacao: 'pendente' | 'confirmada' | 'descartada' | 'expirada' }
 
+// ---------- nomes de terceiros (Adendo 3, revisão de segurança) ----------
+// Do extrato vêm nomes completos de outras pessoas ("Pix para Fulano de Tal") e o "me devem" guarda quem deve. Para a IA vai só
+// o primeiro nome; a tela continua mostrando o nome inteiro.
+
+const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] ?? ''
+const PIX_COM_NOME = /^(Pix para|Pix de) (.+)$/
+const ME_DEVIA = /^(.+) \(me devia\)$/
+
+/** "Pix para Fulano de Tal" vira "Pix para Fulano"; "Fulano de Tal (me devia)" vira "Fulano (me devia)". O resto fica como está. */
+function soPrimeiroNome(texto: string): string {
+  const pix = PIX_COM_NOME.exec(texto)
+  if (pix) return `${pix[1]} ${primeiroNome(pix[2])}`
+  const devia = ME_DEVIA.exec(texto)
+  return devia ? `${primeiroNome(devia[1])} (me devia)` : texto
+}
+
+/** Descrição do gasto como vai para a IA: a do gasto importado do extrato leva só o primeiro nome da pessoa. */
+export const notaParaIa = (x: Pick<Expense, 'id' | 'note'>): string | null => (x.note !== null && ehDoExtrato(x) ? soPrimeiroNome(x.note) : x.note)
+
+/** Descrição da entrada extra como vai para a IA: a do extrato e a do "Recebi" levam só o primeiro nome. */
+const descricaoParaIa = (e: EntradaExtra) => (e.id.startsWith('extrato:') || e.tipo === 'me_devem' ? soPrimeiroNome(e.descricao) : e.descricao)
+
 /**
  * Bloco do Bolso. Os totais são do mês corrente; a lista de gastos cobre a janela de ajuste (mês corrente e anterior), com a descrição
  * e um identificador curto por linha ajustável (RN317, RN324). A numeração é feita depois dos cortes, sobre as linhas que ficaram.
@@ -393,7 +470,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
   const passados = doAnterior.slice(0, LIMITES_CONVERSA.lancamentosAnterior)
   let cortadosTotal = doMes.slice(LIMITES_CONVERSA.lancamentos).reduce((s, x) => s + x.amount_cents, 0)
   const b = e.bolso
-  const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes) : null
+  const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes, e.hoje) : null
   const ativas = b ? b.metas.filter((m) => m.ativa).slice(0, LIMITES_CONVERSA.metasPoupanca) : []
   const mapa: MapaRefs = { gastos: new Map(), metas: new Map(), hoje: e.hoje, janelaDe: janela.min, totalMetas: b?.metas.length ?? 0 }
   ativas.forEach((m, i) => mapa.metas.set(`m${i + 1}`, { ...m }))
@@ -408,7 +485,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
       refDe.set(x.id, ref)
       mapa.gastos.set(ref, { ...x })
     }
-    const origem = (x: Expense) => (ehFixo(x) ? 'fixo' : x.checkin_id !== null ? 'checkin' : 'avulso')
+    const origem = (x: Expense) => (ehFixo(x) ? 'fixo' : ehDoExtrato(x) ? 'extrato' : x.checkin_id !== null ? 'checkin' : 'avulso')
     return {
       mes, dia_do_mes: diaDoMes, dias_no_mes: diasNoMes, dias_restantes: diasNoMes - diaDoMes,
       // só o que é do bolso do usuário: itens pagos por outra pessoa e as estimativas de referência ficam de fora, e os itens não vão pelo nome
@@ -417,6 +494,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
         aportes_planejados: emReais(r.aportesPlanejados), aportes_no_mes: emReais(r.aportesNoMes),
         sobra_planejada: emReais(r.sobraPlanejada), sobra_real: emReais(r.sobraReal), sobra_prevista: emReais(sobraPrevista(r)),
         metas_pedem_a_mais: emReais(r.metasPedemAMais),
+        ...extrasDoBolso(b, r),
         categorias: {
           colunas: ['categoria', 'planejado', 'gasto', 'saldo'],
           linhas: CHAVES.map((k) => [CHAVES_ORCAMENTO[k].nome, emReais(r.planejadoPorChave[k]), emReais(r.realPorChave[k]), emReais(r.planejadoPorChave[k] - r.realPorChave[k])]),
@@ -441,7 +519,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
         colunas: ['ref', 'data', 'dia', 'categoria', 'valor', 'descricao', 'origem'],
         linhas: [...atuais, ...passados].map((x) => [
           refDe.get(x.id) ?? null, x.day, nomeDiaCurto(x.day), categoria(x.category), emReais(x.amount_cents),
-          ehFixo(x) || x.note === null ? null : textoSeguro(x.note, LIMITES_CONVERSA.descricao) || null, origem(x),
+          ehFixo(x) || x.note === null ? null : textoSeguro(notaParaIa(x) ?? '', LIMITES_CONVERSA.descricao) || null, origem(x),
         ]),
       },
       // do mês anterior vão só as linhas, sem total nem orçamento (RN324)
@@ -462,7 +540,37 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
   }
 }
 
-const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: dadosHoje, semana: dadosSemana, agenda: (e) => montarAgenda(e).dados, bolso: (e) => montarBolso(e).dados }
+/**
+ * RN394: entradas extras do mês e quem te deve, só leitura. O item pago com a entrada vai pela categoria e o valor, sem o nome
+ * (como os itens do orçamento). Não vão impressões, períodos, identificadores do banco nem nomes de arquivo.
+ */
+function extrasDoBolso(b: Bolso, r: ResumoBolso) {
+  const contribuicoes = r.extras.contribuicoes
+  const doMes = contribuicoes.slice(0, LIMITES_CONVERSA.entradasExtras)
+  const totalDoMes = contribuicoes.reduce((s, c) => s + c.entrada.valor_cents, 0)
+  const abertos = meDevemDe(b).map((m) => ({ m, s: estadoMeDevem(m, entradasDe(b)) })).filter((x) => !x.s.quitado)
+  const { jaSaiu, aindaVaiSair } = jaSaiuEAinda(r)
+  return {
+    renda_com_extras: emReais(r.renda + totalDoMes),
+    ja_saiu: emReais(jaSaiu), ainda_vai_sair: emReais(aindaVaiSair), ainda_vai_entrar: emReais(r.extras.aindaVaiEntrar),
+    entradas_extras: {
+      total: emReais(totalDoMes),
+      colunas: ['dia', 'tipo', 'descricao', 'valor', 'entrou', 'paga'],
+      linhas: doMes.map((c) => [
+        c.entrada.dia, TIPOS_ENTRADA[c.entrada.tipo], textoSeguro(descricaoParaIa(c.entrada), LIMITES_CONVERSA.descricaoEntrada), emReais(c.entrada.valor_cents), c.entrou,
+        c.vinculos.flatMap((v) => (v.item ? [{ categoria: CHAVES_ORCAMENTO[v.item.categoria].nome, valor: emReais(v.comprometido) }] : [])),
+      ]),
+      cortados: contribuicoes.length - doMes.length,
+    },
+    me_devem: {
+      total_em_aberto: emReais(abertos.reduce((s, x) => s + x.s.falta, 0)),
+      colunas: ['quem', 'falta', 'desde'],
+      linhas: abertos.slice(0, LIMITES_CONVERSA.meDevem).map((x) => [textoSeguro(primeiroNome(x.m.quem), LIMITES_CONVERSA.quem), emReais(x.s.falta), x.m.desde]),
+    },
+  }
+}
+
+const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: (e) => montarHoje(e).dados, semana: dadosSemana, agenda: (e) => montarAgenda(e).dados, bolso: (e) => montarBolso(e).dados }
 
 /** Contexto de um assunto: a linha `agora` e só o bloco daquele assunto (RN274). Nunca leva o bloco de outro. */
 export function contextoDe(assunto: Assunto, e: EntradaConversa) {
@@ -494,6 +602,15 @@ export function textoDoContexto(assunto: Assunto, e: EntradaConversa): string {
 export function contextoDoBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefs } {
   const { dados, mapa } = montarBolso(e, propostas)
   return { texto: emTexto(envelope('bolso', e, dados)), mapa }
+}
+
+/**
+ * Contexto do Hoje para um envio com ajustes: o mesmo texto de `textoDoContexto('hoje', e)`, mais o que aconteceu com as propostas da
+ * conversa, e o mapa dos identificadores curtos daquele texto. "Ver o que vai" mostra este texto.
+ */
+export function contextoDoHoje(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefsHoje } {
+  const { dados, mapa } = montarHoje(e, propostas)
+  return { texto: emTexto(envelope('hoje', e, dados)), mapa }
 }
 
 /**

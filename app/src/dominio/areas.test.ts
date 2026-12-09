@@ -175,7 +175,7 @@ describe('backup e configuração no formato 6 (RN349, RN350)', () => {
     tabelas: { checkins: [], goals, weights: [], expenses: [], water_logs: [], xp_events: [], rest_days: [], savings_deposits: [], fixed_removals: [], events: [] },
   })
   it('backup 6 aceita posição 6 e área própria; posição 7 e área fora do formato são recusadas (CA358, CA374)', () => {
-    expect(CONFIG.schemaVersion).toBe(6)
+    expect(CONFIG.schemaVersion).toBe(7)
     const cfg = com(propria('minha-aaaaaaaa', 'Igreja'))
     const r = validarBackup(backup(6, [meta(HOJE, 6, 'minha-aaaaaaaa'), meta(HOJE, 1, 'minha-zz99zz99')], cfg))
     expect(r.ok && r.tabelas.goals?.map((g) => g.position)).toEqual([6, 1])
@@ -183,12 +183,12 @@ describe('backup e configuração no formato 6 (RN349, RN350)', () => {
     expect(validarBackup(backup(6, [meta(HOJE, 7, 'trabalho')])).ok).toBe(false)
     expect(validarBackup(backup(6, [meta(HOJE, 1, 'Reunião!')])).ok).toBe(false)
   })
-  it('backup 5 com 3 metas importa sem erro; versão 7 é recusada como mais nova (EM15, EM16)', () => {
+  it('backup 5 com 3 metas importa sem erro; versão 8 é recusada como mais nova (EM15, EM16)', () => {
     const cinco = { ...padrao() } as Record<string, unknown>
     delete cinco.areas_proprias
     const r = validarBackup(backup(5, [1, 2, 3].map((p) => meta(HOJE, p, 'treino')), cinco))
     expect(r.ok && r.configuracao?.areas_proprias).toEqual([])
-    expect(validarBackup(backup(7, []))).toMatchObject({ ok: false, erro: expect.stringContaining('versão mais nova') })
+    expect(validarBackup(backup(8, []))).toMatchObject({ ok: false, erro: expect.stringContaining('versão mais nova') })
   })
   it('configuração: 20 chaves em areas, areas_proprias validadas e área "pet" recusada (CA373, EM19)', () => {
     const arq = { app: 'missao-diaria', tipo: 'configuracao', versao: 2 }

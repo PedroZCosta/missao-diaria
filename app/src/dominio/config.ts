@@ -31,7 +31,7 @@ export const CONFIG = {
   weightMax: 300,
   weightConfirmDelta: 3,
   expenseMaxCents: 9_999_999, // RN5
-  schemaVersion: 6, // versão do arquivo de backup. v2: configuração pessoal; v3: aportes e fixos removidos; v4: updated_at nos registros; v5: eventos da agenda; v6: até 6 metas por dia e áreas próprias (v1 a v5 continuam importáveis)
+  schemaVersion: 7, // versão do arquivo de backup. v2: configuração pessoal; v3: aportes e fixos removidos; v4: updated_at nos registros; v5: eventos da agenda; v6: até 6 metas por dia e áreas próprias; v7: entradas extras, me devem e dados de extrato no bolso (v1 a v6 continuam importáveis)
 } as const
 
 export const CATEGORIAS_GASTO = [
