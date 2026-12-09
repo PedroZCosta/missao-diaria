@@ -1,20 +1,28 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  aceitarPerguntar, aceitarPerguntarBolso, apagarGasto, criarMeta, desfazerGasto, desfazerMeta, editarGasto, editarMeta, encerrarMeta, lancarGasto, lerChaveIa, marcarChaveIa,
+  aceitarPerguntar, aceitarPerguntarBolso, apagarEvento, apagarGasto, apagarOcorrencia, criarMeta, desfazerEvento, desfazerGasto, desfazerMeta, editarGasto, editarMeta,
+  encerrarMeta, lancarGasto, lerChaveIa, lerUltimaAreaAgenda, marcarChaveIa, salvarEvento, salvarExcecao, type ResultadoEvento,
 } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { pesosPorDia } from '../dados/derivados'
-import { perguntar, perguntarNoBolso, type RespostaConversa } from '../dados/ia'
+import { perguntar, perguntarNaAgenda, perguntarNoBolso, type RespostaConversa } from '../dados/ia'
+import { nomeDaArea } from '../dominio/areas'
 import {
-  ASSUNTOS, contextoDoBolso, LIMITES_CONVERSA, MENSAGEM_ERRO_CONVERSA, NOME_ASSUNTO, SUGESTOES_CONVERSA, textoDoContexto, trocasDoAssunto,
+  ASSUNTOS, contextoDaAgenda, contextoDoBolso, LIMITES_CONVERSA, MENSAGEM_ERRO_CONVERSA, NOME_ASSUNTO, SUGESTOES_CONVERSA, textoDoContexto, trocasDoAssunto,
   type Assunto, type EntradaConversa, type PropostaDaConversa, type Troca,
 } from '../dominio/conversar'
 import {
+  cartaoDaAgenda, conferirPropostaAgenda, ehPropostaAgenda, itemDaConversaAgenda, lerAjustesAgenda, SUGESTAO_DE_AJUSTE_AGENDA, TEXTO_AGENDA,
+  TEXTO_DESFAZER_RECUSADO_AGENDA, textoDaVencidaAgenda, type CartaoAgenda, type PropostaAgenda,
+} from '../dominio/conversar-agenda'
+import {
   cartaoDe, conferirProposta, itemDaConversa, lerAjustes, SUGESTAO_DE_AJUSTE, TEXTO_AJUSTE, textoDaVencida, textoDoDesfazerRecusado, type MotivoVencida, type Proposta,
 } from '../dominio/conversar-ajustes'
-import { diaLogico } from '../dominio/datas'
+import { diaLogico, localDe } from '../dominio/datas'
+import { juntarAoCampo } from '../dominio/transcrever'
 import { Dialogo } from './Dialogo'
 import { assinarRede } from './Falar'
+import { BotaoMic, PainelGravador, useGravador } from './Gravador'
 import { Icone } from './Icone'
 
 const ehLargo = () => window.matchMedia('(min-width:1024px)').matches
@@ -40,12 +48,13 @@ export function AvisoPerguntar() {
       <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
         <li>Hoje: os check-ins de hoje e de ontem, as médias de 7 dias (sono, energia, água e peso), as metas do dia, a sequência e a agenda de hoje (título, horário e área);</li>
         <li>Semana: os check-ins dos últimos 14 dias (sono, energia, treino, dieta, água, peso e metas do dia);</li>
-        <li>Agenda: seus eventos dos próximos 30 dias (título, dia, horário e área);</li>
+        <li>Agenda: seus eventos dos próximos 30 dias (título, dia, horário, duração e área);</li>
         <li>Bolso: o mês atual (renda, orçamento por categoria e metas de poupança) e os gastos deste mês e do mês passado, com a descrição que você escreveu em cada um.</li>
       </ul>
       <p>Não envia: seu nome, as notas dos eventos, os nomes dos itens do orçamento, o XP, os meses mais antigos do Bolso, o backup, a conta de sincronização nem a chave. O que você escrever na pergunta vai como está. Os títulos dos eventos e das metas, os nomes das áreas e das metas de poupança e a descrição dos gastos vão como foram escritos.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a pergunta, o resumo e a resposta para melhorar os produtos dele,</b> e revisores humanos podem ler esse conteúdo. Se isso incomoda, ative o faturamento no projeto da chave ou não use o Perguntar.</p>
-      <p style={{ marginTop: 8 }}>No Bolso, a IA pode propor ajustes em gastos e metas. Ela não grava nada: você vê o antes e o depois e só o seu toque em "Confirmar" grava. Nos outros assuntos, ela só responde.</p>
+      <p style={{ marginTop: 8 }}>No Bolso, a IA pode propor ajustes em gastos e metas; na Agenda, criar, mudar ou apagar um evento avulso, ou mudar e apagar um dia de uma série. Ela não grava nada: você vê o antes e o depois e só o seu toque em "Confirmar" grava. Em Hoje e Semana, ela só responde.</p>
+      <p style={{ marginTop: 8 }}>Se você gravar um áudio, a voz vai para o Google só para virar texto, e o texto aparece no campo para você conferir antes de enviar.</p>
       <p style={{ marginTop: 8 }}>A conversa não é guardada e some ao fechar. O uso conta no limite ou na cobrança da sua conta da IA.</p>
     </>
   )
@@ -59,7 +68,7 @@ interface Item { tipo: 'voce' | 'ia' | 'assunto'; texto: string; cortada?: boole
  */
 interface CartaoDaConversa {
   id: number
-  proposta: Proposta
+  proposta: Proposta | PropostaAgenda
   estado: 'pendente' | 'salvando' | 'feito' | 'desfeito' | 'descartada' | 'vencida'
   nota: string
   desfazer: (() => Promise<boolean>) | null
@@ -77,15 +86,25 @@ const SITUACAO: Record<CartaoDaConversa['estado'], PropostaDaConversa['situacao'
   pendente: 'pendente', salvando: 'pendente', feito: 'confirmada', desfeito: 'descartada', descartada: 'descartada', vencida: 'expirada',
 }
 
+/** O que o cartão desenha, do Bolso ou da Agenda, no mesmo formato. */
+function vistaDo(ctx: Ctx, p: Proposta | PropostaAgenda): CartaoAgenda {
+  if (ehPropostaAgenda(p)) {
+    const local = localDe(ctx.agora)
+    return cartaoDaAgenda(p, { events: ctx.dados.events, hoje: local.dia, agora: local.hora, nomeArea: (slug) => nomeDaArea(slug, ctx.dados.config) })
+  }
+  const v = cartaoDe(p, { expenses: ctx.dados.expenses, savings_deposits: ctx.dados.savings_deposits, hoje: ctx.hoje })
+  return { ...v, avisos: v.repetido ? [TEXTO_AJUSTE.repetido] : [], apaga: p.acao === 'apagar_gasto' }
+}
+
 /** O cartão é montado pelo app: o "antes" vem do registro local e o "depois" dos campos validados, nunca do texto da IA (RN313). */
 function CartaoProposta({ ctx, c, aoConfirmar, aoDescartar, aoDesfazer }: {
   ctx: Ctx; c: CartaoDaConversa; aoConfirmar: () => void; aoDescartar: () => void; aoDesfazer: () => void
 }) {
-  const v = cartaoDe(c.proposta, { expenses: ctx.dados.expenses, savings_deposits: ctx.dados.savings_deposits, hoje: ctx.hoje })
+  const v = vistaDo(ctx, c.proposta)
   const aberto = c.estado === 'pendente' || c.estado === 'salvando'
   const invalida = c.proposta.invalida
   return (
-    <div className={`pergcard${c.proposta.acao === 'apagar_gasto' ? ' apaga' : ''}${aberto ? '' : ' fechado'}`} role="group" aria-label={v.nome}>
+    <div className={`pergcard${v.apaga ? ' apaga' : ''}${aberto ? '' : ' fechado'}`} role="group" aria-label={v.nome}>
       <h5>{v.titulo}</h5>
       <p className="pergalvo">{v.alvo}</p>
       {v.mudancas.length > 0 && (
@@ -98,7 +117,7 @@ function CartaoProposta({ ctx, c, aoConfirmar, aoDescartar, aoDesfazer }: {
         </ul>
       )}
       {v.notas.map((n) => <p key={n} className="pergnota">{n}</p>)}
-      {aberto && !invalida && v.repetido && <p className="pergnota alerta"><Icone nome="alert" />{TEXTO_AJUSTE.repetido}</p>}
+      {aberto && !invalida && v.avisos.map((a) => <p key={a} className="pergnota alerta"><Icone nome="alert" />{a}</p>)}
       {aberto && invalida && <p className="err">{invalida.texto}</p>}
       {c.nota && <p className={c.estado === 'vencida' ? 'pergnota' : 'err'} role="alert">{c.nota}</p>}
       {aberto ? (
@@ -142,6 +161,17 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
   const campo = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const emCurso = useRef<AbortController | null>(null)
+  // áudio: o texto transcrito entra no campo, no lugar do cursor, para conferir e editar antes de enviar
+  const gravador = useGravador({
+    ctx, online,
+    cursor: () => campo.current?.selectionStart ?? null,
+    aoTexto: (novo, cursor) => {
+      setTexto((t) => juntarAoCampo(t, novo, cursor))
+      setErro(null)
+      campo.current?.focus()
+    },
+  })
+  const ouvindo = gravador.fase === 'gravando' || gravador.fase === 'transcrevendo'
 
   // fechar a folha abandona a chamada: a resposta atrasada é descartada (RN282)
   useEffect(() => () => {
@@ -166,15 +196,17 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
 
   // quem aceitou o aviso antigo precisa do aceite novo antes do primeiro envio no Bolso; os outros assuntos seguem (RN325)
   const faltaAceiteBolso = assunto === 'bolso' && perguntarBolsoAceito === null
-  /** O que aconteceu com as propostas da conversa, contado à IA no envio seguinte; cartão inválido não conta. */
-  const situacoes = () => cartoes.filter((c) => !c.proposta.invalida).map((c) => itemDaConversa(c.proposta, SITUACAO[c.estado]))
+  /** O que aconteceu com as propostas da conversa, contado à IA no envio seguinte; cartão inválido não conta, e cada assunto vê só as suas. */
+  const situacoes = () => cartoes.filter((c) => !c.proposta.invalida && !ehPropostaAgenda(c.proposta)).map((c) => itemDaConversa(c.proposta as Proposta, SITUACAO[c.estado]))
+  const situacoesAgenda = () => cartoes.flatMap((c) => (!c.proposta.invalida && ehPropostaAgenda(c.proposta) ? [itemDaConversaAgenda(c.proposta, SITUACAO[c.estado])] : []))
   /** O texto exato do bloco de dados do assunto: é o que "Ver o que vai" mostra e o que o envio leva. */
-  const oQueVai = (a: Assunto) => (a === 'bolso' ? contextoDoBolso(entradaDe(ctx), situacoes()).texto : textoDoContexto(a, entradaDe(ctx)))
+  const oQueVai = (a: Assunto) => (a === 'bolso' ? contextoDoBolso(entradaDe(ctx), situacoes()).texto
+    : a === 'agenda' ? contextoDaAgenda(entradaDe(ctx), situacoesAgenda()).texto : textoDoContexto(a, entradaDe(ctx)))
   const tamanho = texto.trim().length
   const longa = tamanho > LIMITES_CONVERSA.pergunta
   const cheia = trocas.length >= LIMITES_CONVERSA.perguntas
   const pensando = pendente !== null
-  const livre = online && !pensando && !cheia
+  const livre = online && !pensando && !cheia && !ouvindo
   const ultimo = itens[itens.length - 1]
   const mostraSugestoes = !pensando && !cheia && (!ultimo || ultimo.tipo === 'assunto')
 
@@ -189,14 +221,26 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
     setDemorando(false)
     const relogio = window.setTimeout(() => setDemorando(true), LIMITES_CONVERSA.demoraMs)
     let r: RespostaConversa
-    let propostas: Proposta[] = []
+    let propostas: (Proposta | PropostaAgenda)[] = []
     let aviso: string | null = null
     try {
       const chave = await lerChaveIa(ctx.db)
       // só as trocas do assunto marcado acompanham a pergunta: depois de trocar de assunto, as anteriores ficam na tela e não são reenviadas
       const historico = trocasDoAssunto(trocas, assunto)
       if (!chave) r = { ok: false, erro: 'chave_recusada' }
-      else if (assunto !== 'bolso') r = await perguntar(textoDoContexto(assunto, entradaDe(ctx)), pergunta, historico, chave, { sinal: controle.signal })
+      else if (assunto === 'agenda') {
+        // na Agenda a resposta também pode trazer propostas; o mapa dos identificadores curtos vale só para esta resposta
+        const entrada = entradaDe(ctx)
+        const { texto: contexto, mapa } = contextoDaAgenda(entrada, situacoesAgenda())
+        const bruto = await perguntarNaAgenda(contexto, pergunta, historico, mapa.areas, chave, { sinal: controle.signal })
+        if (!bruto.ok) r = bruto
+        else {
+          const lido = lerAjustesAgenda(bruto.dados, mapa, entrada.events, (await lerUltimaAreaAgenda(ctx.db).catch(() => null)) ?? 'trabalho')
+          r = lido.texto ? { ok: true, texto: lido.texto, cortada: lido.cortada } : { ok: false, erro: 'indisponivel' }
+          propostas = lido.propostas
+          aviso = lido.aviso
+        }
+      } else if (assunto !== 'bolso') r = await perguntar(textoDoContexto(assunto, entradaDe(ctx)), pergunta, historico, chave, { sinal: controle.signal })
       else {
         // só no Bolso a resposta pode trazer propostas (RN309). O mapa dos identificadores curtos vale só para esta resposta (RN317)
         const entrada = entradaDe(ctx)
@@ -250,6 +294,7 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
     mudarCartao(c.id, { estado: 'salvando', nota: '' })
     let vencida: MotivoVencida | null
     let desfazer: CartaoDaConversa['desfazer'] = null
+    if (ehPropostaAgenda(p)) return confirmarNaAgenda(c, p)
     try {
       const hoje = diaLogico(new Date())
       const conferida = conferirProposta(p, { expenses: ctx.dados.expenses, bolso: ctx.dados.config.bolso, hoje })
@@ -276,6 +321,36 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
     await ctx.recarregar().catch(() => undefined)
   }
 
+  /**
+   * "Confirmar" na Agenda: confere o alvo com os eventos de agora e grava pelas mesmas funções da tela, que conferem o carimbo dentro da
+   * transação (`esperado`). Série inteira nunca é gravada aqui: só um evento avulso ou um dia de série.
+   */
+  async function confirmarNaAgenda(c: CartaoDaConversa, p: PropostaAgenda) {
+    let vencida: ReturnType<typeof textoDaVencidaAgenda> | null = null
+    let desfazer: CartaoDaConversa['desfazer'] = null
+    try {
+      const conferida = conferirPropostaAgenda(p, { events: ctx.dados.events, hoje: localDe(new Date()).dia })
+      if (!conferida.ok) vencida = textoDaVencidaAgenda(p, conferida.motivo)
+      else {
+        const { esperado } = conferida
+        let r: ResultadoEvento
+        if (p.acao === 'criar_evento') r = await salvarEvento(ctx.db, crypto.randomUUID(), p.campos, null)
+        else if (p.acao === 'editar_evento') r = await salvarEvento(ctx.db, p.antes.id, p.campos, p.antes, esperado)
+        else if (p.acao === 'apagar_evento') r = await apagarEvento(ctx.db, p.antes.id, esperado)
+        else if (p.acao === 'mover_ocorrencia') r = await salvarExcecao(ctx.db, p.antes.id, p.oc.chave, p.x, esperado)
+        else r = await apagarOcorrencia(ctx.db, p.antes.id, p.oc.chave, esperado)
+        if (r.estado === 'ok') desfazer = () => desfazerEvento(ctx.db, r.antes, r.depois)
+        else vencida = textoDaVencidaAgenda(p, r.estado === 'apagado' ? 'sumiu' : r.estado)
+      }
+    } catch {
+      travados.current.delete(c.id)
+      mudarCartao(c.id, { estado: 'pendente', nota: TEXTO_AGENDA.falhaAoSalvar })
+      return
+    }
+    mudarCartao(c.id, vencida === null ? { estado: 'feito', nota: '', desfazer } : { estado: 'vencida', nota: vencida })
+    await ctx.recarregar().catch(() => undefined)
+  }
+
   /** "Desfazer" (RN316): o mesmo desfazer da tela, disponível enquanto a folha estiver aberta. Não sobrescreve o que mudou depois. */
   async function desfazer(c: CartaoDaConversa) {
     const acao = c.desfazer
@@ -292,7 +367,7 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
       return
     }
     // desfeito ou recusado, o botão não volta: a trava fica. A falha ao reler a tela não devolve o "Desfazer"
-    mudarCartao(c.id, ok ? { estado: 'desfeito' } : { nota: textoDoDesfazerRecusado(c.proposta) })
+    mudarCartao(c.id, ok ? { estado: 'desfeito' } : { nota: ehPropostaAgenda(c.proposta) ? TEXTO_DESFAZER_RECUSADO_AGENDA : textoDoDesfazerRecusado(c.proposta) })
     await ctx.recarregar().catch(() => undefined)
   }
 
@@ -407,7 +482,9 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
             {itens.length === 0 && !pensando && (
               <div className="pergvazio"><span><Icone nome="chat" /></span><b>Pergunte sobre {NOME_ASSUNTO[assunto]}.</b>{assunto === 'bolso'
                 ? 'A IA lê um resumo dos seus registros, responde e pode propor ajustes em gastos e metas. Nada muda sem o seu toque em Confirmar.'
-                : 'A IA lê um resumo dos seus registros e responde. Ela não altera nada.'}</div>
+                : assunto === 'agenda'
+                  ? 'A IA lê seus eventos, responde e pode propor criar, mudar ou apagar um evento, ou mudar um dia de uma série. Nada muda sem o seu toque em Confirmar.'
+                  : 'A IA lê um resumo dos seus registros e responde. Ela não altera nada.'}</div>
             )}
             {conversa}
             {pendente !== null && <div className="pergmsg voce"><b>Você</b><p>{pendente}</p></div>}
@@ -417,8 +494,10 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
                   <button key={s} type="button" disabled={!livre} onClick={() => void enviar(s)}><Icone nome="chat" />{s}</button>
                 ))}
                 {/* exemplo de ajuste: só preenche o campo, não envia */}
-                {assunto === 'bolso' && (
-                  <button type="button" disabled={!livre} onClick={() => { setTexto(SUGESTAO_DE_AJUSTE); campo.current?.focus() }}><Icone nome="chat" />{SUGESTAO_DE_AJUSTE}</button>
+                {(assunto === 'bolso' || assunto === 'agenda') && (
+                  <button type="button" disabled={!livre} onClick={() => { setTexto(assunto === 'bolso' ? SUGESTAO_DE_AJUSTE : SUGESTAO_DE_AJUSTE_AGENDA); campo.current?.focus() }}>
+                    <Icone nome="chat" />{assunto === 'bolso' ? SUGESTAO_DE_AJUSTE : SUGESTAO_DE_AJUSTE_AGENDA}
+                  </button>
                 )}
               </div>
             )}
@@ -445,17 +524,19 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
             <>
               <div className="pergcampo">
                 <label htmlFor={id} className="sr">Sua pergunta</label>
-                <textarea id={id} ref={campo} rows={1} value={texto} placeholder="Sua pergunta" disabled={!online} readOnly={pensando}
+                <textarea id={id} ref={campo} rows={1} value={texto} placeholder="Sua pergunta" disabled={!online} readOnly={pensando || ouvindo}
                   enterKeyHint="send" aria-describedby={`${id}-nota`} aria-invalid={longa ? true : undefined} data-foco={ehLargo() ? '' : undefined}
-                  onChange={(e) => { setTexto(e.target.value); setErro(null) }}
+                  onChange={(e) => { setTexto(e.target.value); setErro(null); gravador.limparAvisos() }}
                   onKeyDown={(e) => {
                     // Enter envia; Shift e Enter quebram a linha (RN281)
                     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
                     e.preventDefault()
                     void enviar(texto)
                   }} />
+                <BotaoMic g={gravador} desativado={pensando} />
                 <button type="button" className="fbtn" disabled={!livre || !tamanho || longa} onClick={() => void enviar(texto)}>Enviar</button>
               </div>
+              <PainelGravador g={gravador} />
               <div id={`${id}-nota`}>
                 {!online ? <p className="fnota alerta" role="status"><Icone nome="alert" />Sem internet. Perguntar precisa de conexão.</p>
                   : longa ? <p className="fnota over" role="alert">{tamanho} de {LIMITES_CONVERSA.pergunta}. Encurte a pergunta.</p> : null}
@@ -467,7 +548,7 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
               <span className="sp">Um resumo dos seus dados deste assunto vai para a IA do Google.</span>
               <button type="button" className="ghost" onClick={() => setVendo(oQueVai(assunto))}>Ver o que vai</button>
             </p>
-            {assunto === 'bolso' && <p className="fnota">A IA propõe; só o seu toque em Confirmar grava.</p>}
+            {(assunto === 'bolso' || assunto === 'agenda') && <p className="fnota">A IA propõe; só o seu toque em Confirmar grava.</p>}
             <p className="fnota">Os totais vêm do app. Outras contas são da IA: confira. A conversa some ao fechar.</p>
           </div>
         </>
@@ -477,9 +558,9 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
 }
 
 /**
- * Folha "Perguntar" (RN266 a RN288, RN309 a RN328): conversa com a IA sobre os próprios registros. Em Hoje, Semana e Agenda é só leitura.
- * No Bolso a IA pode propor ajustes, e as únicas gravações da folha são os aceites dos avisos e o "Confirmar" e o "Desfazer" de um
- * cartão, pelas funções da tela. `assunto` nulo é a folha fechada.
+ * Folha "Perguntar" (RN266 a RN288, RN309 a RN328): conversa com a IA sobre os próprios registros. Em Hoje e Semana é só leitura.
+ * No Bolso e na Agenda a IA pode propor ajustes, e as únicas gravações da folha são os aceites dos avisos e o "Confirmar" e o "Desfazer"
+ * de um cartão, pelas funções da tela. `assunto` nulo é a folha fechada.
  */
 export function Conversar({ ctx, assunto, aoFechar }: { ctx: Ctx; assunto: Assunto | null; aoFechar: () => void }) {
   return (

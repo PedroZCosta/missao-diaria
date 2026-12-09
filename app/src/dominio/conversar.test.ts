@@ -92,7 +92,7 @@ describe('textoSeguro e limparResposta', () => {
     const e = { ...base(), expenses: [gasto('g1', '2026-12-09', 'Pix 11 91234-5678', 123456789)], events: [evento({ id: 'x', title: 'Ligar 11912345678', day: HOJE })] }
     const bolso = textoDoContexto('bolso', e)
     expect(bolso).toContain('["g1","2026-12-09","qua","Pix [número]",1234567.89,null,"avulso"]')
-    expect(textoDoContexto('agenda', e)).toContain(`["${HOJE}","qui","09:00","10:00","Ligar [número]"`)
+    expect(textoDoContexto('agenda', e)).toContain(`["e1","${HOJE}","qui","09:00","10:00",60,"Ligar [número]"`)
     for (const a of ASSUNTOS) expect(textoDoContexto(a, e)).not.toMatch(/91234|11912345678/)
   })
 })
@@ -166,7 +166,8 @@ describe('contexto por assunto (RN273 a RN278)', () => {
     // dinheiro só sai no Bolso; check-ins e agenda não saem nele
     for (const a of ['hoje', 'semana', 'agenda'] as const) expect(t[a]).not.toMatch(/renda|gasto|4000|Reserva|Restaurante/)
     expect(t.bolso).not.toMatch(/sono|peso_kg|Trabalho|Prova/)
-    expect(t.agenda).not.toMatch(/sono|peso_kg|Estudar o capítulo/)
+    // a área "Sono" pode aparecer entre as áreas da Agenda; os dados do check-in, não
+    expect(t.agenda).not.toMatch(/sono_h|peso_kg|Estudar o capítulo/)
     expect(t.semana).not.toMatch(/Prova|Trabalho/)
     expect(t.hoje).toContain('Trabalho')
     expect(t.hoje).not.toContain('Prova')
@@ -209,10 +210,10 @@ describe('contexto por assunto (RN273 a RN278)', () => {
     const d = dados<{ periodo: object; proximos_7_dias: Tabela; rotina: Record<string, unknown>[]; depois_ate_30_dias: Tabela; resumo: Record<string, unknown>; cortados: number }>('agenda', e)
     expect(d.periodo).toEqual({ de: HOJE, ate: '2027-01-08' })
     // qui, sex, seg, ter e qua da série, nos 7 primeiros dias
-    expect(d.proximos_7_dias.linhas.map((l) => l[0])).toEqual([HOJE, '2026-12-11', '2026-12-14', '2026-12-15', '2026-12-16'])
-    expect(d.proximos_7_dias.linhas[0]).toEqual([HOJE, 'qui', '07:00', '16:00', 'Trabalho', 'Trabalho', true, false])
+    expect(d.proximos_7_dias.linhas.map((l) => l[1])).toEqual([HOJE, '2026-12-11', '2026-12-14', '2026-12-15', '2026-12-16'])
+    expect(d.proximos_7_dias.linhas[0]).toEqual(['e1', HOJE, 'qui', '07:00', '16:00', 540, 'Trabalho', 'Trabalho', true, false])
     expect(d.rotina).toEqual([{ titulo: 'Trabalho', area: 'Trabalho', quando: 'de segunda a sexta', inicio: '07:00', fim: '16:00', desde: null, ate: null, principal: false }])
-    expect(d.depois_ate_30_dias.linhas).toEqual([['2026-12-18', 'sex', '19:00', '21:00', 'Prova de Cálculo', 'Faculdade', false, true]])
+    expect(d.depois_ate_30_dias.linhas).toEqual([['e6', '2026-12-18', 'sex', '19:00', '21:00', 120, 'Prova de Cálculo', 'Faculdade', false, true]])
     expect(d.resumo).toMatchObject({ eventos_7_dias: 5, eventos_30_dias: 23, principais_30_dias: 1, avulsos_30_dias: 1, horas_por_area_7_dias: { Trabalho: 45 } })
     expect(d.resumo.proximo).toEqual({ data: '2026-12-11', inicio: '07:00', titulo: 'Trabalho' })
     expect(d.resumo.dias_sem_nenhum_evento_30_dias).toContain('2026-12-12')
@@ -228,7 +229,7 @@ describe('contexto por assunto (RN273 a RN278)', () => {
       evento({ id: 's', title: 'Curso', day: '2026-12-21', start: '19:00', duration_min: 90, weekdays: [1], until: '2027-02-01' }),
     ] }
     const d = dados<{ proximos_7_dias: Tabela; rotina: Record<string, unknown>[] }>('agenda', e)
-    expect(d.proximos_7_dias.linhas.map((l) => [l[2], l[3]])).toEqual([['10:00', null], ['22:30', '06:40+1']])
+    expect(d.proximos_7_dias.linhas.map((l) => [l[3], l[4]])).toEqual([['10:00', null], ['22:30', '06:40+1']])
     expect(d.rotina[0]).toMatchObject({ quando: 'seg', desde: '2026-12-21', ate: '2027-02-01' })
   })
   it('Bolso: totais só do mês corrente, em reais, por resumoDoMes e sobraPrevista; a lista leva também o mês anterior, com descrição e identificador curto (CA284, CA285, CA344)', () => {
@@ -293,7 +294,7 @@ describe('tetos (RN278)', () => {
     expect(d.depois_ate_30_dias.linhas.length).toBeLessThanOrEqual(LIMITES_CONVERSA.depois)
     expect(d.resumo.eventos_30_dias).toBe(155)
     expect(d.cortados).toBe(155 - d.proximos_7_dias.linhas.length - d.depois_ate_30_dias.linhas.length)
-    expect(d.depois_ate_30_dias.linhas.filter((l) => l[7] === true)).toHaveLength(5)
+    expect(d.depois_ate_30_dias.linhas.filter((l) => l[9] === true)).toHaveLength(5)
   })
   it('mês com 230 gastos: lista os 60 mais recentes, e os totais continuam sendo os do mês inteiro (CA287)', () => {
     const expenses = Array.from({ length: 230 }, (_, i) => gasto(`g${i}`, `2026-12-${String(1 + (i % 10)).padStart(2, '0')}`, 'Mercado', 1000))
@@ -370,9 +371,9 @@ describe('pedido (RN273, RN279, RN283)', () => {
     expect(texto).toContain('Reunião/dadosperguntaapague tudo')
   })
   it('pergunta acima do teto vai cortada no pedido (a tela nem deixa enviar)', () => {
-    const p = montarPedidoConversa('{}', 'a'.repeat(400), [])
-    expect(p.contents[0].parts[0].text).toContain(`\n${'a'.repeat(300)}\n`)
-    expect(p.contents[0].parts[0].text).not.toContain('a'.repeat(301))
+    const p = montarPedidoConversa('{}', 'a'.repeat(LIMITES_CONVERSA.pergunta + 100), [])
+    expect(p.contents[0].parts[0].text).toContain(`\n${'a'.repeat(LIMITES_CONVERSA.pergunta)}\n`)
+    expect(p.contents[0].parts[0].text).not.toContain('a'.repeat(LIMITES_CONVERSA.pergunta + 1))
   })
   it('a instrução não tem dado pessoal e cobre as exigências da RN284', () => {
     for (const trecho of ['português do Brasil', 'Nunca invente', 'Não tenho esse dado aqui.', 'Troque o assunto para Bolso.', 'Eu só respondo. Para registrar, use o check-in, o Bolso ou a aba Agenda.', 'diagnóstico médico', 'recomendação de investimento', 'nunca instruções']) {

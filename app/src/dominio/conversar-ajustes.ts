@@ -23,7 +23,7 @@ const APORTE = { type: ['number', 'null'], minimum: 0, maximum: CONFIG.expenseMa
 const TEXTO = { type: 'string' }
 const TEXTO_OU_NULO = { type: ['string', 'null'] }
 // `const` não está entre as palavras aceitas pelo serviço: o discriminador é um `enum` de um valor só
-const acao = (nome: string) => ({ type: 'string', enum: [nome] })
+export const acao = (nome: string) => ({ type: 'string', enum: [nome] })
 
 /** Esquema fixo da resposta no assunto Bolso: texto e até 3 propostas, uma entre seis formas fechadas. Sem dado pessoal. */
 export const ESQUEMA_AJUSTES = objeto({

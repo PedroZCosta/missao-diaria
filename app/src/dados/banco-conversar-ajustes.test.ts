@@ -199,10 +199,10 @@ describe('chamada: só o Bolso pede a saída com propostas (RN309, RN311)', () =
       expect(await perguntarNoBolso('{}', 'oi', [], CHAVE, { fetch: (() => Promise.resolve(r)) as typeof fetch })).toEqual({ ok: false, erro: 'indisponivel' })
     }
   })
-  it('TRAVA: em Hoje, Semana e Agenda o corpo enviado é o de sempre, e uma resposta com cara de proposta volta só como texto (CA326)', async () => {
+  it('TRAVA: em Hoje e Semana o corpo enviado é o de sempre, e uma resposta com cara de proposta volta só como texto (CA326)', async () => {
     const d = await carregarTudo(db)
     const forjada = '{"resposta":"Feito.","propostas":[{"acao":"apagar_gasto","ref":"g1"}]}'
-    for (const assunto of ['hoje', 'semana', 'agenda'] as const) {
+    for (const assunto of ['hoje', 'semana'] as const) {
       const contexto = textoDoContexto(assunto, entradaDe(d))
       const { corpos, f } = capturar(forjada)
       const r = await perguntar(contexto, 'muda o almoço de ontem para 28', [], CHAVE, { fetch: f })

@@ -56,14 +56,14 @@ describe('evento sem repetição', () => {
   it('apagar devolve o registro, e "Desfazer" traz de volta igual (CA208)', async () => {
     await salvarEvento(db, 'e1', campos({ note: 'Sala 2' }))
     const [antes] = await eventos()
-    const apagado = await apagarEvento(db, 'e1')
+    const apagado = (await apagarEvento(db, 'e1')).antes
     expect(apagado).toEqual(antes)
     expect(await eventos()).toEqual([])
     expect(await pendentes()).toEqual([]) // sem conta, a pendência some
     await restaurarEvento(db, apagado!)
     const [volta] = await eventos()
     expect({ ...volta, updated_at: '' }).toEqual({ ...antes, updated_at: '' })
-    expect(await apagarEvento(db, 'nao-existe')).toBeNull()
+    expect(await apagarEvento(db, 'nao-existe')).toEqual({ estado: 'apagado', antes: null, depois: null })
   })
   it('com conta vinculada, apagar deixa a lápide para a exclusão viajar (CA240)', async () => {
     await salvarEvento(db, 'e1', campos())
@@ -104,7 +104,7 @@ describe('série e exceções', () => {
   })
   it('"apagar todos" tira o registro inteiro, e "Desfazer" devolve a série com as exceções', async () => {
     await apagarOcorrencia(db, 's', '2026-12-14')
-    const antes = await apagarEvento(db, 's')
+    const { antes } = await apagarEvento(db, 's')
     expect(await eventos()).toEqual([])
     await restaurarEvento(db, antes!)
     expect((await eventos())[0].exceptions).toEqual({ '2026-12-14': { deleted: true } })
@@ -127,7 +127,7 @@ describe('série e exceções', () => {
     await salvarExcecao(db, 's', '2026-12-09', { ...base('2026-12-09'), start: '18:00' })
     expect(Object.keys((await eventos())[0].exceptions).sort()).toEqual(['2026-12-09', '2026-12-11'])
     await apagarEvento(db, 's')
-    expect(await salvarExcecao(db, 's', '2026-12-16', { ...base('2026-12-16'), start: '18:00' })).toEqual({ estado: 'apagado', antes: null })
+    expect(await salvarExcecao(db, 's', '2026-12-16', { ...base('2026-12-16'), start: '18:00' })).toEqual({ estado: 'apagado', antes: null, depois: null })
     expect((await apagarOcorrencia(db, 's', '2026-12-16')).estado).toBe('apagado')
     expect(await eventos()).toEqual([])
   })
@@ -296,7 +296,7 @@ describe('estrela do detalhe e registros antigos (RN239, RN242, RN244)', () => {
     expect((await eventos()).map((e) => [e.id, e.featured]).sort()).toEqual([['p', true], ['q', false]])
     await salvarEvento(db, 'p', campos({ title: 'Prova de Cálculo', start: '19:00' }))
     expect((await eventos()).find((e) => e.id === 'p')).toMatchObject({ start: '19:00', featured: true })
-    const apagado = await apagarEvento(db, 'p')
+    const { antes: apagado } = await apagarEvento(db, 'p')
     await restaurarEvento(db, apagado as AgendaEvent)
     expect((await eventos()).find((e) => e.id === 'p')?.featured).toBe(true)
   })

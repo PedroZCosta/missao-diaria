@@ -512,6 +512,20 @@ dialog:has(.perg) h3{flex:none;padding-right:84px}
 .pergcampo textarea:focus{outline:none}
 .pergcampo textarea:disabled{opacity:.5}
 .pergpe{flex:none}
+/* áudio no Perguntar e no Falar: microfone ao lado do campo, linha de gravação e aviso da voz */
+.gravmic{flex:none;width:44px;height:44px;border-radius:var(--r-sm);display:grid;place-items:center;color:var(--ac);background:transparent;transition:transform var(--dur-tap),background var(--dur-ui)}
+.gravmic .ico{width:22px;height:22px}
+.gravmic:active{transform:scale(.95);background:var(--ac-soft)}
+.gravmic.gravando{background:var(--er);color:var(--bg)}
+.gravmic[disabled]{opacity:.45;cursor:not-allowed}
+.gravando-lin{display:flex;align-items:center;gap:var(--sp2);min-height:44px;font-size:15px;font-weight:650;font-variant-numeric:tabular-nums}
+.gravando-lin .fbtn{padding:0 var(--sp4)}
+.gravponto{width:10px;height:10px;border-radius:50%;background:var(--er);flex:none;animation:pisca 1s ease-in-out infinite}
+@keyframes pisca{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.gravponto{animation:none}}
+.gravaviso{display:grid;gap:6px;margin:var(--sp2) 0;padding:12px 14px;border-radius:var(--r-md);background:var(--s2);border:1px solid var(--line);font-size:14px;line-height:1.45}
+.gravaviso h4{font-size:15px}
+.gravacoes{display:flex;align-items:center;gap:var(--sp2);margin-top:4px}
 .pergpe .fnota{line-height:16px}
 .pergpe .fnota .ghost{flex:none;white-space:nowrap}
 .pergoff,.perglim{flex:none;display:grid;gap:var(--sp3);padding:var(--sp3) 0 var(--sp2)}

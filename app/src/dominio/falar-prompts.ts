@@ -9,7 +9,7 @@ export const MODELO_IA = 'gemini-3.5-flash-lite'
 export type TelaFalar = 'manha' | 'noite' | 'bolso'
 
 /** Limites da spec (RN75, RN77, RN96, RN100). */
-export const LIMITES = { frase: 300, gastos: 10, tempoMs: 15_000, demoraMs: 5_000, descricao: 80, trecho: 200 } as const
+export const LIMITES = { frase: 1000, gastos: 10, tempoMs: 15_000, demoraMs: 5_000, descricao: 80, trecho: 200 } as const
 
 /** Motivos fechados de um trecho entendido que não pode entrar. O texto mostrado ao usuário é escolhido no aparelho. */
 export const MOTIVOS = ['outro_dia', 'duvida', 'gasto', 'manha', 'noite', 'agua_acrescimo', 'meta_inexistente'] as const

@@ -7,7 +7,7 @@ import {
 import type { Ctx } from '../dados/contexto'
 import { lerArquivosIcs, MENSAGEM_MUITOS_ARQUIVOS, type ArquivoIcs } from '../dados/ics-arquivos'
 import {
-  diasDaGradeDoMes, inicioPadrao, marcar, ocorrencias, principaisPorDia, segmentosDoDia, textoDaSemana, textoDoMes, type CamposEvento, type Ocorrencia,
+  diasDaGradeDoMes, ERRO_TETO_EXCECOES, inicioPadrao, marcar, ocorrencias, principaisPorDia, segmentosDoDia, textoDaSemana, textoDoMes, type CamposEvento, type Ocorrencia,
 } from '../dominio/agenda'
 import { dataLonga, diaDaSemana, localDe, mudarMes, segundaDaSemana, somarDias } from '../dominio/datas'
 import { LIMITES_ICS } from '../dominio/ics'
@@ -21,7 +21,7 @@ import { AgendaMes, FolhaDoDia } from './AgendaMes'
 import { AgendaSemana } from './AgendaSemana'
 
 const ERRO_SALVAR = 'Não consegui salvar o evento. Tente de novo.'
-const ERRO_TETO = 'Esta série já tem alterações avulsas demais. Edite ou apague todos.'
+const ERRO_TETO = ERRO_TETO_EXCECOES
 const ERRO_APAGADO = 'Este evento foi apagado em outro aparelho.'
 const ERRO_IMPORTAR = 'Não consegui importar. Nada foi alterado.'
 const LETRA_DIA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
@@ -150,7 +150,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
           return ctx.avisar(r.estado === 'teto' ? ERRO_TETO : ERRO_APAGADO, 'erro')
         }
         antes = r.antes
-      } else antes = await apagarEvento(db, oc.evento_id)
+      } else antes = (await apagarEvento(db, oc.evento_id)).antes
       await ctx.recarregar()
       const texto = alcance === 'unico' ? 'Evento apagado.' : alcance === 'so_este' ? 'Este dia foi apagado.' : 'Todos os dias foram apagados.'
       if (!antes) return ctx.avisar(texto)

@@ -2,9 +2,11 @@
 // Uma chamada por toque, sem reenvio automático (RN76), cortada aos 15 s no Falar (RN77) e aos 20 s no Perguntar. Nada daqui escreve no console:
 // frase, pergunta, contexto, resposta e chave não podem aparecer em log, aviso ou texto de erro (RN69).
 import { LIMITES_CONVERSA, limparResposta, MODELO_CONVERSA, montarPedidoConversa, type Troca } from '../dominio/conversar'
+import { montarPedidoAgenda } from '../dominio/conversar-agenda'
 import { montarPedidoBolso } from '../dominio/conversar-ajustes'
 import { validarChave, type ErroIa } from '../dominio/falar'
 import { LIMITES, MODELO_IA, montarPedido, PEDIDO_DE_TESTE, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
+import { LIMITES_AUDIO, lerTranscricao, montarPedidoTranscricao, type Transcricao } from '../dominio/transcrever'
 import type { EstadoChave } from './banco'
 
 // A chave vai no cabeçalho x-goog-api-key, nunca na URL: endereço fica em histórico e em log de servidor.
@@ -123,6 +125,26 @@ export async function perguntar(contexto: string, pergunta: string, historico: r
 export async function perguntarNoBolso(contexto: string, pergunta: string, historico: readonly Troca[], chave: string, op: OpcoesIa = {}): Promise<RespostaIa> {
   const r = await enviar(montarPedidoBolso(contexto, pergunta, historico), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_CONVERSA.tempoMs }, MODELO_CONVERSA)
   return r.ok ? lerResposta(r.corpo) : r
+}
+
+/**
+ * Perguntar no assunto Agenda: igual ao Bolso, com a instrução e o esquema da Agenda (`areas` são os identificadores que a proposta pode
+ * usar). Devolve o JSON bruto, ainda não confiável: quem confere é `lerAjustesAgenda`, em dominio/conversar-agenda. Daqui nada grava.
+ */
+export async function perguntarNaAgenda(contexto: string, pergunta: string, historico: readonly Troca[], areas: readonly string[], chave: string, op: OpcoesIa = {}): Promise<RespostaIa> {
+  const r = await enviar(montarPedidoAgenda(contexto, pergunta, historico, areas), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_CONVERSA.tempoMs }, MODELO_CONVERSA)
+  return r.ok ? lerResposta(r.corpo) : r
+}
+
+/**
+ * Primeira das duas chamadas do áudio: só o áudio (base64) e uma instrução fixa saem do aparelho, e volta o texto, que só preenche o
+ * campo. Nada é reenviado sozinho (RN76). O áudio não passa por log nem por texto de erro.
+ */
+export async function transcrever(audioBase64: string, mime: string, chave: string, op: OpcoesIa = {}): Promise<Transcricao> {
+  const r = await enviar(montarPedidoTranscricao(audioBase64, mime), chave, { ...op, tempoMs: op.tempoMs ?? LIMITES_AUDIO.tempoMs }, MODELO_CONVERSA)
+  if (!r.ok) return r
+  const lido = lerResposta(r.corpo)
+  return lido.ok ? lerTranscricao(lido.dados) : lido
 }
 
 /** Teste da chave (RN65): passou vira "ativa"; o serviço recusou vira "recusada"; sem rede, tempo ou limite fica "não testada". */

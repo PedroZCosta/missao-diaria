@@ -137,6 +137,8 @@ export interface ResumoFalar {
   perguntarAceito: string | null
   /** Data do aceite do aviso que cobre a descrição dos gastos e o mês anterior, exigido só no assunto Bolso, ou nulo (RN325). */
   perguntarBolsoAceito: string | null
+  /** Data do aceite do aviso da voz (o áudio vai ao Google para virar texto), exigido antes da primeira gravação, ou nulo. */
+  vozAceita: string | null
 }
 
 export interface Dados extends TabelasApp {
@@ -189,6 +191,8 @@ const META_ESTADO = 'ia_estado'
 const META_AVISO = 'ia_aviso_aceito'
 const META_PERGUNTAR = 'ia_perguntar_aceito'
 const META_PERGUNTAR_BOLSO = 'ia_perguntar_bolso_aceito'
+// versionado: um texto novo do aviso da voz troca a chave, e o aceite antigo deixa de valer
+const META_VOZ = 'ia_voz_aceito_v1'
 const ESTADOS_CHAVE: readonly string[] = ['ativa', 'nao_testada', 'recusada']
 
 /** A chave é lida sob demanda, só na hora da chamada; não entra em `Dados` nem em estado de tela. */
@@ -197,13 +201,14 @@ export async function lerChaveIa(db: Banco): Promise<string | null> {
 }
 
 async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
-  const [chave, estado, aviso, perguntar, doBolso] = await Promise.all([
-    db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO), db.get('meta', META_PERGUNTAR), db.get('meta', META_PERGUNTAR_BOLSO),
+  const [chave, estado, aviso, perguntar, doBolso, voz] = await Promise.all([
+    db.get('meta', META_CHAVE), db.get('meta', META_ESTADO), db.get('meta', META_AVISO), db.get('meta', META_PERGUNTAR), db.get('meta', META_PERGUNTAR_BOLSO), db.get('meta', META_VOZ),
   ])
   const avisoAceito = aviso?.value ?? null
   const perguntarAceito = perguntar?.value ?? null
   const perguntarBolsoAceito = doBolso?.value ?? null
-  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito, perguntarAceito, perguntarBolsoAceito }
+  const vozAceita = voz?.value ?? null
+  if (!chave?.value) return { estado: 'sem_chave', final: '', testadaEm: null, avisoAceito, perguntarAceito, perguntarBolsoAceito, vozAceita }
   let lido: { estado?: unknown; testada_em?: unknown } = {}
   try {
     lido = JSON.parse(estado?.value ?? '{}')
@@ -212,7 +217,7 @@ async function lerResumoFalar(db: Banco): Promise<ResumoFalar> {
   if (!validarChave(chave.value).ok) lido = { estado: 'recusada' }
   return {
     estado: ESTADOS_CHAVE.includes(lido.estado as string) ? (lido.estado as EstadoChave) : 'nao_testada',
-    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito, perguntarAceito, perguntarBolsoAceito,
+    final: chave.value.slice(-4), testadaEm: typeof lido.testada_em === 'string' ? lido.testada_em : null, avisoAceito, perguntarAceito, perguntarBolsoAceito, vozAceita,
   }
 }
 
@@ -234,13 +239,14 @@ export async function marcarChaveIa(db: Banco, estado: EstadoChave): Promise<voi
   await tx.done
 }
 
-/** Apaga a chave, o estado dela e os aceites do Perguntar (com chave nova, o aviso completo volta, RN271 e RN325); o aceite do Falar e todos os registros ficam (RN67). */
+/** Apaga a chave, o estado dela e os aceites do Perguntar e da voz (com chave nova, o aviso completo volta, RN271 e RN325); o aceite do Falar e todos os registros ficam (RN67). */
 export async function apagarChaveIa(db: Banco): Promise<void> {
   const tx = db.transaction('meta', 'readwrite')
   await tx.store.delete(META_CHAVE)
   await tx.store.delete(META_ESTADO)
   await tx.store.delete(META_PERGUNTAR)
   await tx.store.delete(META_PERGUNTAR_BOLSO)
+  await tx.store.delete(META_VOZ)
   await tx.done
 }
 
@@ -259,6 +265,11 @@ export async function aceitarPerguntar(db: Banco): Promise<void> {
  */
 export async function aceitarPerguntarBolso(db: Banco): Promise<void> {
   await db.put('meta', { key: META_PERGUNTAR_BOLSO, value: agora() })
+}
+
+/** Aceite do aviso da voz, antes da primeira gravação no Perguntar ou no Falar: só neste aparelho, fora do backup e da sincronização. */
+export async function aceitarVoz(db: Banco): Promise<void> {
+  await db.put('meta', { key: META_VOZ, value: agora() })
 }
 
 const agora = () => new Date().toISOString()
@@ -921,16 +932,42 @@ export async function lerUltimaAreaAgenda(db: Banco): Promise<AreaId | null> {
 }
 
 /**
+ * Resultado das gravações de agenda. `apagado`: o registro não existe mais (apagado em outro aparelho). `teto`: a série já tem 400
+ * exceções (RN197). `mudou`: com `esperado`, o carimbo atual não é o da cópia; nada foi gravado. `antes` é o registro relido na
+ * transação e `depois` o registro relido depois de gravar (nulo quando saiu): os dois servem ao `desfazerEvento`.
+ */
+export interface ResultadoEvento { estado: 'ok' | 'apagado' | 'teto' | 'mudou'; antes: AgendaEvent | null; depois: AgendaEvent | null }
+export type ResultadoOcorrencia = ResultadoEvento
+
+/** Relê o registro na transação. Com `esperado` (o `updated_at` da cópia), confere o carimbo: sumiu ou mudou não grava. */
+async function eventoParaAlterar(tx: Tx, id: string, esperado?: string): Promise<AgendaEvent | null | ResultadoEvento> {
+  const lido = (await tx.objectStore('events').get(id)) ?? null
+  if (esperado === undefined) return lido
+  if (!lido) return { estado: 'apagado', antes: null, depois: null }
+  if (lido.updated_at !== esperado) return { estado: 'mudou', antes: lido, depois: null }
+  return lido
+}
+const ehResultado = (x: AgendaEvent | null | ResultadoEvento): x is ResultadoEvento => x !== null && 'estado' in x
+
+/**
  * Cria ou edita um evento inteiro ("Novo evento", "Editar" e "Editar todos"). O registro é relido dentro da transação:
  * vale o que está na folha, mantendo `id`, `created_at` e as exceções atuais. Se ele foi apagado em outro aparelho com a
  * folha aberta, é recriado a partir de `original` (RN230). Sem `original` e sem registro, é um evento novo (RN184).
+ * Com `esperado` (a conversa com a IA), nada é recriado: sumiu ou mudou devolve o estado sem gravar.
  */
-export async function salvarEvento(db: Banco, id: string, campos: CamposEvento, original: AgendaEvent | null = null): Promise<void> {
+export async function salvarEvento(db: Banco, id: string, campos: CamposEvento, original: AgendaEvent | null = null, esperado?: string): Promise<ResultadoEvento> {
   const tx = abrirTx(db)
-  const atual = (await tx.objectStore('events').get(id)) ?? original
+  const lido = await eventoParaAlterar(tx, id, esperado)
+  if (ehResultado(lido)) {
+    await tx.done
+    return lido
+  }
+  const atual = lido ?? original
   await gravar(tx, 'events', atual ? editarEvento(atual, campos) : novoEvento(id, campos, agora()))
   if (!atual) await tx.objectStore('meta').put({ key: META_ULTIMA_AREA, value: campos.area_slug })
+  const depois = (await tx.objectStore('events').get(id)) ?? null
   await tx.done
+  return { estado: 'ok', antes: lido, depois }
 }
 
 /**
@@ -945,13 +982,36 @@ export async function marcarPrincipal(db: Banco, id: string, featured: boolean):
   return Boolean(atual)
 }
 
-/** Apaga o evento ou a série inteira. Devolve o registro como estava, para o "Desfazer" (RN186). */
-export async function apagarEvento(db: Banco, id: string): Promise<AgendaEvent | null> {
+/** Apaga o evento ou a série inteira. Devolve o registro como estava em `antes`, para o "Desfazer" (RN186). */
+export async function apagarEvento(db: Banco, id: string, esperado?: string): Promise<ResultadoEvento> {
   const tx = abrirTx(db)
-  const antes = (await tx.objectStore('events').get(id)) ?? null
-  await apagar(tx, 'events', id)
+  const antes = await eventoParaAlterar(tx, id, esperado)
+  if (ehResultado(antes)) {
+    await tx.done
+    return antes
+  }
+  if (antes) await apagar(tx, 'events', id)
   await tx.done
-  return antes
+  return { estado: antes ? 'ok' : 'apagado', antes, depois: null }
+}
+
+/**
+ * "Desfazer" de criar, editar, apagar, mover ou apagar um dia (conversa com a IA e tela): devolve o registro a `antes`, com carimbo
+ * novo, ou apaga quando `antes` é nulo (desfazer uma criação). Devolve falso, sem gravar, se o registro já não é o `depois` da ação
+ * (mudou ou voltou por outro aparelho).
+ */
+export async function desfazerEvento(db: Banco, antes: AgendaEvent | null, depois: AgendaEvent | null): Promise<boolean> {
+  const id = antes?.id ?? depois?.id
+  if (!id) return false
+  const tx = abrirTx(db)
+  const atual = (await tx.objectStore('events').get(id)) ?? null
+  const intacto = depois ? atual?.updated_at === depois.updated_at : atual === null
+  if (intacto) {
+    if (antes) await gravar(tx, 'events', antes)
+    else await apagar(tx, 'events', id)
+  }
+  await tx.done
+  return intacto
 }
 
 /** "Desfazer": regrava o registro como estava, com data de alteração nova (RN186, RN196). */
@@ -961,30 +1021,37 @@ export async function restaurarEvento(db: Banco, registro: AgendaEvent): Promise
   await tx.done
 }
 
-/** `apagado`: o registro não existe mais (apagado em outro aparelho). `teto`: a série já tem 400 exceções (RN197). */
-export interface ResultadoOcorrencia { estado: 'ok' | 'apagado' | 'teto'; antes: AgendaEvent | null }
-
 /** "Editar só este": a exceção é aplicada sobre o registro atual, relido na transação, e a série inteira é regravada (RN194, RN225, RN230). */
-export async function salvarExcecao(db: Banco, id: string, chave: string, x: Omit<ExcecaoAlterada, 'deleted'>): Promise<ResultadoOcorrencia> {
+export async function salvarExcecao(db: Banco, id: string, chave: string, x: Omit<ExcecaoAlterada, 'deleted'>, esperado?: string): Promise<ResultadoOcorrencia> {
   const tx = abrirTx(db)
-  const antes = (await tx.objectStore('events').get(id)) ?? null
+  const antes = await eventoParaAlterar(tx, id, esperado)
+  if (ehResultado(antes)) {
+    await tx.done
+    return antes
+  }
   const r = antes ? comOcorrenciaAlterada(antes, chave, x) : null
   if (r?.ok && r.evento) await gravar(tx, 'events', r.evento)
+  const depois = r?.ok ? (await tx.objectStore('events').get(id)) ?? null : null
   await tx.done
-  return { estado: !r ? 'apagado' : r.ok ? 'ok' : 'teto', antes }
+  return { estado: !r ? 'apagado' : r.ok ? 'ok' : 'teto', antes, depois }
 }
 
 /** "Apagar só este dia": exceção apagada na chave; se não sobra nenhuma ocorrência, o registro inteiro sai (RN196). */
-export async function apagarOcorrencia(db: Banco, id: string, chave: string): Promise<ResultadoOcorrencia> {
+export async function apagarOcorrencia(db: Banco, id: string, chave: string, esperado?: string): Promise<ResultadoOcorrencia> {
   const tx = abrirTx(db)
-  const antes = (await tx.objectStore('events').get(id)) ?? null
+  const antes = await eventoParaAlterar(tx, id, esperado)
+  if (ehResultado(antes)) {
+    await tx.done
+    return antes
+  }
   const r = antes ? comOcorrenciaApagada(antes, chave) : null
   if (r?.ok) {
     if (r.evento) await gravar(tx, 'events', r.evento)
     else await apagar(tx, 'events', id)
   }
+  const depois = r?.ok ? (await tx.objectStore('events').get(id)) ?? null : null
   await tx.done
-  return { estado: !r ? 'apagado' : r.ok ? 'ok' : 'teto', antes }
+  return { estado: !r ? 'apagado' : r.ok ? 'ok' : 'teto', antes, depois }
 }
 
 /**

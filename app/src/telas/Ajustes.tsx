@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { AvisoPerguntar } from '../componentes/Conversar'
+import { AvisoVoz } from '../componentes/Gravador'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import { apagarChaveIa, importarConfiguracao, importarTabelas, lerChaveIa, marcarChaveIa, salvarChaveIa } from '../dados/banco'
@@ -297,7 +298,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 }
 
 /** Com a chave da IA guardada, o que sai do aparelho: a frase do Falar e, no Perguntar, a pergunta com o resumo do assunto. */
-const SAI_PARA_A_IA = 'Com a chave da IA guardada, vão para a IA do Google a frase que você dita no Falar e, quando você usa o Perguntar, a pergunta com um resumo dos dados do assunto.'
+const SAI_PARA_A_IA = 'Com a chave da IA guardada, vão para a IA do Google: no Falar, a frase que você dita; no Perguntar, a pergunta com um resumo dos dados do assunto; no áudio, quando você grava, a sua voz, só para virar texto.'
 
 /** Linha dos eventos no diálogo de restauração: só o backup v5 os traz; os mais antigos não mexem neles (RN227). */
 const eventosDoBackup = (b: Extract<ResultadoBackup, { ok: true }>) =>
@@ -319,6 +320,8 @@ function OQueSai() {
       <p className="mut" style={{ marginTop: 8 }}>A chave fica só neste aparelho e não entra no backup. O nível gratuito tem limite de uso por minuto e por dia. Prefira uma chave só para este app, restrita à API do Gemini.</p>
       <h4 className="saih">Perguntar</h4>
       <AvisoPerguntar />
+      <h4 className="saih">Voz</h4>
+      <AvisoVoz />
     </>
   )
 }
