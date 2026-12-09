@@ -80,7 +80,7 @@ describe('backup v1 e v2', () => {
   const cfg = config.ok ? config.config : personalizacaoPadrao()
   it('o backup atual (v6) leva a configuração e ela sobrevive ao ciclo exportar e validar', () => {
     const b = montarBackup(vazio, agora, cfg)
-    expect(b.schema_version).toBe(6)
+    expect(b.schema_version).toBe(7)
     const r = validarBackup(JSON.parse(JSON.stringify(b)))
     expect(r.ok && r.configuracao).toEqual(cfg)
   })

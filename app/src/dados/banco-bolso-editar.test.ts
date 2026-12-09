@@ -479,7 +479,7 @@ describe('importar arquivo mantém as metas do aparelho (RN306, CA322)', () => {
 
 describe('sem mudança de formato (CA325)', () => {
   it('as versões continuam 5 e o backup leva as metas criadas na tela, restaurando igual', async () => {
-    expect([VERSAO_BANCO, CONFIG.schemaVersion, FORMATO]).toEqual([5, 6, 6]) // Adendo 1 das metas e áreas subiu backup e formato (RN350)
+    expect([VERSAO_BANCO, CONFIG.schemaVersion, FORMATO]).toEqual([5, 7, 7]) // Adendo 1 das metas e áreas subiu backup e formato (RN350); o Adendo 3 do Bolso, para 7
     await importarConfiguracao(db, cfg(), '2026-12-01')
     const nova = ok(await criarMeta(db, camposMeta({ nome: 'Reserva' })))
     await lancar(db)

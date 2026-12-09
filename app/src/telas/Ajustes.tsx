@@ -10,6 +10,7 @@ import { exportarBackup } from '../dados/exportar'
 import { testarChave } from '../dados/ia'
 import { restaurarComConta } from '../dados/sync'
 import { ErroHttp } from '../dados/sync-http'
+import { entradasDe, meDevemDe } from '../dominio/bolso'
 import { backupAtrasado, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
 import { dataCompleta, localDe } from '../dominio/datas'
 import { reais } from '../dominio/dinheiro'
@@ -17,6 +18,7 @@ import { CONFIG } from '../dominio/config'
 import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 import { TABELAS_SYNC } from '../dominio/sync'
+import { BotaoImportar } from './BolsoImportar'
 import { SecaoAreas } from './SecaoAreas'
 import { SecaoSync } from './SecaoSync'
 import { MENSAGEM_COTA, MENSAGEM_NAO_LIBERADA, milhar, quando, ROTULOS } from './sync-textos'
@@ -36,6 +38,12 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   const conta = ctx.sync.deps ? dados.sync.conta : null
   // restaurar com conta troca também a conta: precisa de rede, sessão válida e a primeira sincronização concluída (RN165)
   const podeRestaurarNaConta = ctx.sync.online && !dados.sync.expirada && dados.sync.vinculada
+  // RN393: backup de antes da v7 com configuração troca o bolso inteiro e leva as entradas extras e os me devem de agora
+  const nEntradas = entradasDe(dados.config.bolso).length
+  const nDevem = meDevemDe(dados.config.bolso).length
+  const avisoExtras = pendente?.configuracao && pendente.backup.schema_version <= 6 && nEntradas + nDevem > 0
+    ? <p className="mut">Este backup é de antes das entradas extras. {nEntradas === 1 ? 'A entrada extra' : `As ${nEntradas} entradas extras`} e {nDevem === 1 ? 'o me devem' : `os ${nDevem} me devem`} de agora serão apagados.</p>
+    : null
   const [palavra, setPalavra] = useState('')
   const [restaurando, setRestaurando] = useState(false)
   const totalAtual = TABELAS_SYNC.reduce((n, t) => n + dados[t].length, 0)
@@ -185,6 +193,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
         <div className="kv"><span>Agenda do arquivo</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : dados.events.length ? 'carregada, sem uso' : 'carregada'}</b></div>
         <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas${dados.config.bolso.origem ? ` · importado em ${dataCompleta(localDe(new Date(dados.config.bolso.origem.importado_em)).dia)}` : ''}` : 'não importado'}</b></div>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
+        <BotaoImportar ctx={ctx} classe="btn2" />
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
         {dados.events.length > 0 && <p className="help">Com eventos na aba Agenda, a agenda do arquivo deixa de aparecer em Hoje.</p>}
@@ -211,7 +220,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <h2>Sobre</h2>
       <section className="card">
         <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v5 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e só a v5 e a v6 trazem os eventos da agenda). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
+        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v5 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e da v5 em diante trazem os eventos da agenda, e só a v7 traz entradas extras e me devem). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
       </div>
       </div>
@@ -229,6 +238,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </ul>
             {!configPendente.bolso && <p className="mut">O orçamento atual será mantido.</p>}
             {configPendente.bolso && dados.config.bolso && <p className="mut">As metas do aparelho serão mantidas. Agora elas são editadas no Bolso.</p>}
+            {configPendente.bolso && dados.config.bolso && <p className="mut">Entradas extras e Me devem continuam as do app.</p>}
             {configPendente.areas_proprias.length > 0 && dados.config.areas_proprias.length > 0 && <p className="mut">Suas áreas do aparelho serão mantidas.</p>}
             <p><b>Isto substitui a configuração atual. Seus registros não mudam.</b></p>
             {conta && <p className="mut">Vale para todos os aparelhos da conta.</p>}
@@ -257,6 +267,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
             {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados serão mantidos.</p>}
+            {avisoExtras}
             <p style={{ marginTop: 8 }}>Agora: <span className="num">{milhar(totalAtual)}</span> {totalAtual === 1 ? 'registro' : 'registros'} neste aparelho e na conta.</p>
             <p style={{ marginTop: 8 }}><b>{pendente.backup.schema_version < 3
               ? 'Isto vai apagar e substituir os registros listados acima.'
@@ -283,6 +294,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
             </ul>
             <p className="mut">{pendente.configuracao ? 'A configuração pessoal do backup também será restaurada.' : 'Este backup não traz configuração: a atual será mantida.'}</p>
             {pendente.backup.schema_version < 3 && <p className="mut">Metas e valores guardados do aparelho serão mantidos.</p>}
+            {avisoExtras}
             <p><b>{pendente.backup.schema_version < 3
               ? 'Isto vai apagar e substituir os registros listados acima neste aparelho.'
               : 'Isto vai apagar e substituir tudo o que está neste aparelho.'}</b></p>

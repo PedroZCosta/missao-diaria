@@ -3,7 +3,10 @@
 // Totais e médias vêm prontos das funções de domínio; a IA não soma lista. Nada daqui tem dado pessoal.
 import { blocosDeHoje, fimDe, minutosDe, ocorrencias, textoRepeticao, type Ocorrencia } from './agenda'
 import { metaAguaBatida, totalAgua } from './agua'
-import { CHAVES, CHAVES_ORCAMENTO, ehFixo, estadoMeta, gastoEditavel, janelaDeGastos, MAX_METAS, resumoDoMes, sobraPrevista, type Bolso, type MetaPoupanca } from './bolso'
+import {
+  CHAVES, CHAVES_ORCAMENTO, ehDoExtrato, ehFixo, entradasDe, estadoMeDevem, estadoMeta, gastoEditavel, jaSaiuEAinda, janelaDeGastos, MAX_METAS, meDevemDe, resumoDoMes,
+  sobraPrevista, TIPOS_ENTRADA, type Bolso, type EntradaExtra, type MetaPoupanca, type ResumoBolso,
+} from './bolso'
 import { CATEGORIAS_GASTO, CONFIG } from './config'
 import { localDe, minutosDoDiaLogico, nomeDia, nomeDiaCurto, somarDias } from './datas'
 import type { ErroIa } from './falar'
@@ -36,6 +39,8 @@ export const LIMITES_CONVERSA = {
   contexto: { hoje: 3000, semana: 5000, agenda: 11000, bolso: 12000 },
   titulo: 60, area: 30, nomeMeta: 40, categoria: 30, descricao: 40,
   metasDoDia: MAX_METAS_DIA, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
+  // Adendo 3 (RN394): entradas extras e me devem do mês, com o primeiro nome de quem deve até 40 caracteres
+  entradasExtras: 20, meDevem: 20, quem: 40, descricaoEntrada: 80,
   // Bolso com ajustes (Adendo 1): gastos do mês anterior na lista, propostas por resposta, propostas anteriores no contexto e saída em JSON
   lancamentosAnterior: 40, propostas: 3, propostasNoContexto: 6, saidaTokensBolso: 2048,
   // Agenda com ajustes: dias permitidos para criar e mover, a partir de hoje
@@ -372,6 +377,28 @@ export interface MapaRefs {
 /** O que o app conta à IA sobre uma proposta anterior da conversa: o rótulo é montado aqui, nunca pela IA. */
 export interface PropostaDaConversa { acao: string; item: string; situacao: 'pendente' | 'confirmada' | 'descartada' | 'expirada' }
 
+// ---------- nomes de terceiros (Adendo 3, revisão de segurança) ----------
+// Do extrato vêm nomes completos de outras pessoas ("Pix para Fulano de Tal") e o "me devem" guarda quem deve. Para a IA vai só
+// o primeiro nome; a tela continua mostrando o nome inteiro.
+
+const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] ?? ''
+const PIX_COM_NOME = /^(Pix para|Pix de) (.+)$/
+const ME_DEVIA = /^(.+) \(me devia\)$/
+
+/** "Pix para Fulano de Tal" vira "Pix para Fulano"; "Fulano de Tal (me devia)" vira "Fulano (me devia)". O resto fica como está. */
+function soPrimeiroNome(texto: string): string {
+  const pix = PIX_COM_NOME.exec(texto)
+  if (pix) return `${pix[1]} ${primeiroNome(pix[2])}`
+  const devia = ME_DEVIA.exec(texto)
+  return devia ? `${primeiroNome(devia[1])} (me devia)` : texto
+}
+
+/** Descrição do gasto como vai para a IA: a do gasto importado do extrato leva só o primeiro nome da pessoa. */
+export const notaParaIa = (x: Pick<Expense, 'id' | 'note'>): string | null => (x.note !== null && ehDoExtrato(x) ? soPrimeiroNome(x.note) : x.note)
+
+/** Descrição da entrada extra como vai para a IA: a do extrato e a do "Recebi" levam só o primeiro nome. */
+const descricaoParaIa = (e: EntradaExtra) => (e.id.startsWith('extrato:') || e.tipo === 'me_devem' ? soPrimeiroNome(e.descricao) : e.descricao)
+
 /**
  * Bloco do Bolso. Os totais são do mês corrente; a lista de gastos cobre a janela de ajuste (mês corrente e anterior), com a descrição
  * e um identificador curto por linha ajustável (RN317, RN324). A numeração é feita depois dos cortes, sobre as linhas que ficaram.
@@ -393,7 +420,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
   const passados = doAnterior.slice(0, LIMITES_CONVERSA.lancamentosAnterior)
   let cortadosTotal = doMes.slice(LIMITES_CONVERSA.lancamentos).reduce((s, x) => s + x.amount_cents, 0)
   const b = e.bolso
-  const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes) : null
+  const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes, e.hoje) : null
   const ativas = b ? b.metas.filter((m) => m.ativa).slice(0, LIMITES_CONVERSA.metasPoupanca) : []
   const mapa: MapaRefs = { gastos: new Map(), metas: new Map(), hoje: e.hoje, janelaDe: janela.min, totalMetas: b?.metas.length ?? 0 }
   ativas.forEach((m, i) => mapa.metas.set(`m${i + 1}`, { ...m }))
@@ -408,7 +435,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
       refDe.set(x.id, ref)
       mapa.gastos.set(ref, { ...x })
     }
-    const origem = (x: Expense) => (ehFixo(x) ? 'fixo' : x.checkin_id !== null ? 'checkin' : 'avulso')
+    const origem = (x: Expense) => (ehFixo(x) ? 'fixo' : ehDoExtrato(x) ? 'extrato' : x.checkin_id !== null ? 'checkin' : 'avulso')
     return {
       mes, dia_do_mes: diaDoMes, dias_no_mes: diasNoMes, dias_restantes: diasNoMes - diaDoMes,
       // só o que é do bolso do usuário: itens pagos por outra pessoa e as estimativas de referência ficam de fora, e os itens não vão pelo nome
@@ -417,6 +444,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
         aportes_planejados: emReais(r.aportesPlanejados), aportes_no_mes: emReais(r.aportesNoMes),
         sobra_planejada: emReais(r.sobraPlanejada), sobra_real: emReais(r.sobraReal), sobra_prevista: emReais(sobraPrevista(r)),
         metas_pedem_a_mais: emReais(r.metasPedemAMais),
+        ...extrasDoBolso(b, r),
         categorias: {
           colunas: ['categoria', 'planejado', 'gasto', 'saldo'],
           linhas: CHAVES.map((k) => [CHAVES_ORCAMENTO[k].nome, emReais(r.planejadoPorChave[k]), emReais(r.realPorChave[k]), emReais(r.planejadoPorChave[k] - r.realPorChave[k])]),
@@ -441,7 +469,7 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
         colunas: ['ref', 'data', 'dia', 'categoria', 'valor', 'descricao', 'origem'],
         linhas: [...atuais, ...passados].map((x) => [
           refDe.get(x.id) ?? null, x.day, nomeDiaCurto(x.day), categoria(x.category), emReais(x.amount_cents),
-          ehFixo(x) || x.note === null ? null : textoSeguro(x.note, LIMITES_CONVERSA.descricao) || null, origem(x),
+          ehFixo(x) || x.note === null ? null : textoSeguro(notaParaIa(x) ?? '', LIMITES_CONVERSA.descricao) || null, origem(x),
         ]),
       },
       // do mês anterior vão só as linhas, sem total nem orçamento (RN324)
@@ -459,6 +487,36 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
     if (JSON.stringify(dados).length <= LIMITES_CONVERSA.contexto.bolso || (!atuais.length && !passados.length)) return { dados, mapa }
     if (passados.length) passados.pop()
     else cortadosTotal += (atuais.pop() as Expense).amount_cents
+  }
+}
+
+/**
+ * RN394: entradas extras do mês e quem te deve, só leitura. O item pago com a entrada vai pela categoria e o valor, sem o nome
+ * (como os itens do orçamento). Não vão impressões, períodos, identificadores do banco nem nomes de arquivo.
+ */
+function extrasDoBolso(b: Bolso, r: ResumoBolso) {
+  const contribuicoes = r.extras.contribuicoes
+  const doMes = contribuicoes.slice(0, LIMITES_CONVERSA.entradasExtras)
+  const totalDoMes = contribuicoes.reduce((s, c) => s + c.entrada.valor_cents, 0)
+  const abertos = meDevemDe(b).map((m) => ({ m, s: estadoMeDevem(m, entradasDe(b)) })).filter((x) => !x.s.quitado)
+  const { jaSaiu, aindaVaiSair } = jaSaiuEAinda(r)
+  return {
+    renda_com_extras: emReais(r.renda + totalDoMes),
+    ja_saiu: emReais(jaSaiu), ainda_vai_sair: emReais(aindaVaiSair), ainda_vai_entrar: emReais(r.extras.aindaVaiEntrar),
+    entradas_extras: {
+      total: emReais(totalDoMes),
+      colunas: ['dia', 'tipo', 'descricao', 'valor', 'entrou', 'paga'],
+      linhas: doMes.map((c) => [
+        c.entrada.dia, TIPOS_ENTRADA[c.entrada.tipo], textoSeguro(descricaoParaIa(c.entrada), LIMITES_CONVERSA.descricaoEntrada), emReais(c.entrada.valor_cents), c.entrou,
+        c.vinculos.flatMap((v) => (v.item ? [{ categoria: CHAVES_ORCAMENTO[v.item.categoria].nome, valor: emReais(v.comprometido) }] : [])),
+      ]),
+      cortados: contribuicoes.length - doMes.length,
+    },
+    me_devem: {
+      total_em_aberto: emReais(abertos.reduce((s, x) => s + x.s.falta, 0)),
+      colunas: ['quem', 'falta', 'desde'],
+      linhas: abertos.slice(0, LIMITES_CONVERSA.meDevem).map((x) => [textoSeguro(primeiroNome(x.m.quem), LIMITES_CONVERSA.quem), emReais(x.s.falta), x.m.desde]),
+    },
   }
 }
 

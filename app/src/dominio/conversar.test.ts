@@ -4,7 +4,7 @@ import {
   ASSUNTOS, contextoDe, contextoDoBolso, diasDeRotina, LIMITES_CONVERSA, limparResposta, montarPedidoConversa, PROMPT_CONVERSA, resumoDosDias, textoDoContexto, textoSeguro,
   trocasDoAssunto, trocasEnviadas, type Assunto, type EntradaConversa, type Troca,
 } from './conversar'
-import { montarPedidoBolso } from './conversar-ajustes'
+import { itemDaConversa, montarPedidoBolso } from './conversar-ajustes'
 import { somarDias } from './datas'
 import { personalizacaoPadrao } from './personalizacao'
 import { limitesDaSemana, resumoDaSemana } from './semana'
@@ -437,5 +437,33 @@ describe('TRAVA: o que nunca sai do aparelho (RN273)', () => {
     expect(agenda).toContain('Aula remarcada')
     expect(pedidos.find(([a]) => a === 'bolso')?.[1]).toContain('Reserva [e-mail]')
     expect(pedidos.find(([a]) => a === 'hoje')?.[1]).toContain('Escrever para [e-mail] sobre [link]')
+  })
+})
+
+describe('nomes de terceiros: para a IA vai só o primeiro nome (Adendo 3, revisão de segurança)', () => {
+  const bolso: Bolso = {
+    ...BOLSO,
+    entradas_extras: [
+      { id: 'extrato:nuconta:aaa:e', dia: '2026-12-05', valor_cents: 15000, descricao: 'Pix de Beltrana Souza Lima', tipo: 'reembolso', me_devem_id: null, paga: [], atualizado_em: ISO },
+      { id: 'r1', dia: '2026-12-06', valor_cents: 5000, descricao: 'Ciclano Pereira Neto (me devia)', tipo: 'me_devem', me_devem_id: 'm1', paga: [], atualizado_em: ISO },
+    ],
+    me_devem: [{ id: 'm1', quem: 'Ciclano Pereira Neto', valor_cents: 20000, desde: '2026-11-15', nota: null, atualizado_em: ISO }],
+  }
+  const doExtrato = gasto('extrato:nuconta:bbb:s', '2026-12-08', 'Outros', 3000, 'Pix para Fulano de Tal')
+  const e: EntradaConversa = { ...base(), bolso, expenses: [doExtrato, gasto('g2', '2026-12-08', 'Lazer', 1000, 'Pix para Maria Clara')] }
+
+  it('Pix do extrato, entrada do extrato, recebimento e me devem levam só o primeiro nome', () => {
+    const corpo = JSON.stringify(montarPedidoBolso(contextoDoBolso(e).texto, 'quanto me devem?', []))
+    expect(corpo).toContain('Pix para Fulano\\"')
+    expect(corpo).toContain('Pix de Beltrana\\"')
+    expect(corpo).toContain('Ciclano (me devia)')
+    expect(corpo).toContain('[\\"Ciclano\\",')
+    for (const sobrenome of ['de Tal', 'Souza', 'Lima', 'Pereira', 'Neto']) expect(corpo).not.toContain(sobrenome)
+    // o gasto escrito pelo usuário vai como foi escrito
+    expect(corpo).toContain('Pix para Maria Clara')
+  })
+  it('a proposta sobre um gasto do extrato volta para a IA com o primeiro nome; a tela usa o gasto inteiro', () => {
+    expect(itemDaConversa({ acao: 'apagar_gasto', antes: doExtrato, invalida: null }, 'confirmada').item).toBe('Pix para Fulano, ter. 08/12, R$ 30,00')
+    expect(doExtrato.note).toBe('Pix para Fulano de Tal')
   })
 })

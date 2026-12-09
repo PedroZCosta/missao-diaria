@@ -7,13 +7,15 @@ import {
 import type { Ctx } from '../dados/contexto'
 import { gastosDoMes, xpDoDia } from '../dados/derivados'
 import {
-  CHAVES, CHAVES_ORCAMENTO, contaDaSobra, custoMensal, ehFixo, ERRO_LIMITE_METAS, estadoMeta, fixosDoMes, itemDoFixo, marcaDoPar, MAX_METAS, oQueMaisPesa,
-  provaveisRepetidos, resumoDoMes, textoDaOrigem, validarAporte,
+  CHAVES, CHAVES_ORCAMENTO, contaDaSobra, custoMensal, ehFixo, entradasDe, ERRO_LIMITE_METAS, estadoMeta, extratoDe, fixosDoMes, itemDoFixo, itemPagavel, jaSaiuEAinda,
+  marcaDoPar, MAX_METAS, oQueMaisPesa, provaveisRepetidos, resumoDoMes, textoDaOrigem, TIPOS_ENTRADA, validarAporte, vinculoDoItem, type ItemBolso,
   type Bolso as BolsoCfg, type ChaveOrcamento, type ContaSobra, type DobroIgnorado, type FixoDoMes, type LinhaSobra, type MetaPoupanca, type ParRepetido, type TipoSobra,
 } from '../dominio/bolso'
-import { diaCurto, nomeMes, somarDias } from '../dominio/datas'
+import { diaCurto, mudarMes, nomeMes, somarDias } from '../dominio/datas'
 import { lerReais, reais } from '../dominio/dinheiro'
+import { avisoDoMes } from '../dominio/extrato'
 import type { Expense, SavingsDeposit } from '../dominio/tipos'
+import { FormPagar, SecaoEntradas, SecaoMeDevem, SemOrcamentoExtras } from './BolsoExtras'
 import { GastosDoMes } from './BolsoGastos'
 import { AVISO_META_MUDOU, FormMeta, reabrirNoCartao } from './BolsoMeta'
 
@@ -25,10 +27,28 @@ export function Bolso({ ctx }: { ctx: Ctx }) {
   const { dados, hoje, dispensarAcao } = ctx
   // sair da aba encerra o "Desfazer" de gasto e de meta (RN294, RN305)
   useEffect(() => dispensarAcao, [dispensarAcao])
+  const atual = hoje.slice(0, 7)
+  const [escolhido, setMes] = useState(atual)
+  // RN379: do mês mais antigo com gasto ou entrada extra (até 24 meses antes) ao mês corrente
+  const limite = mudarMes(hoje, -24).slice(0, 7)
+  const datas = [...dados.expenses.map((e) => e.day), ...entradasDe(dados.config.bolso).map((e) => e.dia)].map((d) => d.slice(0, 7)).filter((m) => m >= limite && m <= atual)
+  const primeiro = datas.reduce((a, b) => (b < a ? b : a), atual)
+  const mes = escolhido > atual ? atual : escolhido < primeiro ? primeiro : escolhido
+  const ir = (n: number) => setMes(mudarMes(`${mes}-01`, n).slice(0, 7))
+  const nome = nomeMes(`${mes}-01`)
+  const rotulo = `${nome.charAt(0).toUpperCase()}${nome.slice(1)} de ${mes.slice(0, 4)}`
   return (
     <>
-      <header className="top"><div className="sp"><h1>Bolso</h1><p className="sub" style={{ textTransform: 'capitalize' }}>{nomeMes(hoje)}</p></div></header>
-      {dados.config.bolso ? <ComOrcamento ctx={ctx} bolso={dados.config.bolso} /> : <SemOrcamento ctx={ctx} />}
+      <header className="top">
+        <div className="sp"><h1>Bolso</h1>
+          <div className="seletor-mes" role="group" aria-label="Mês">
+            <button type="button" className="ghost" aria-label="Mês anterior" disabled={mes <= primeiro} onClick={() => ir(-1)}>‹</button>
+            <p className="sub" aria-live="polite">{rotulo}</p>
+            <button type="button" className="ghost" aria-label="Próximo mês" disabled={mes >= atual} onClick={() => ir(1)}>›</button>
+          </div>
+        </div>
+      </header>
+      {mes !== atual ? <MesPassado key={mes} ctx={ctx} mes={mes} /> : dados.config.bolso ? <ComOrcamento ctx={ctx} bolso={dados.config.bolso} /> : <SemOrcamento ctx={ctx} />}
       <button type="button" className="btn2" style={{ marginTop: 16 }} onClick={() => ctx.irPara('noite')}><Icone nome="moon" />Abrir check-in da noite</button>
     </>
   )
@@ -72,7 +92,9 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
           </section>
         </>
       )}
-      <GastosDoMes ctx={ctx} />
+      <GastosDoMes ctx={ctx} mes={mes} />
+      <SemOrcamentoExtras titulo="Entradas extras" />
+      <SemOrcamentoExtras titulo="Me devem" />
       </div>
       <div className="coluna">
       {atual.total === 0 ? (
@@ -116,6 +138,58 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
   )
 }
 
+/** RN379: mês passado, só leitura do que aconteceu. Sem sobra, fixos, avisos de repetido nem metas. */
+function MesPassado({ ctx, mes }: { ctx: Ctx; mes: string }) {
+  const { dados, hoje } = ctx
+  const bolso = dados.config.bolso
+  const { total, lista } = gastosDoMes(dados, mes)
+  const qtd = dados.expenses.filter((e) => e.day.startsWith(mes)).length
+  const entradas = entradasDe(bolso).filter((e) => e.dia.startsWith(mes)).sort((a, b) => b.dia.localeCompare(a.dia))
+  const somaEntradas = entradas.reduce((s, e) => s + e.valor_cents, 0)
+  const aviso = avisoDoMes(extratoDe(bolso).periodos, mes, hoje)
+  return (
+    <div className="grade">
+      <div className="coluna">
+        <h2 className="so-pc">Resumo do mês</h2>
+        <section className="card">
+          {qtd === 0 ? <p className="mut">Nenhum gasto neste mês.</p> : (
+            <p className="num" style={{ fontSize: 17 }}>Saiu <b>{reais(total)}</b> <span className="mut">· {qtd} {qtd === 1 ? 'gasto' : 'gastos'}</span></p>
+          )}
+          {entradas.length > 0 && <p className="num" style={{ marginTop: 6 }}>Entradas extras <b>{reais(somaEntradas)}</b> <span className="mut">· {entradas.length}</span></p>}
+          {aviso && <p className="help">{aviso}</p>}
+          <p className="help">Mês passado: sem sobra, porque a renda e o plano do orçamento valem para o mês atual.</p>
+        </section>
+        {entradas.length > 0 && (
+          <>
+            <h2>Entradas extras</h2>
+            <section className="card gastos">
+              {entradas.map((e) => (
+                <div key={e.id} className="leg">
+                  <span className="nm">{e.descricao}<br /><small className="mut">{diaCurto(e.dia)} · {TIPOS_ENTRADA[e.tipo]}</small></span>
+                  <b className="num">+ {reais(e.valor_cents)}</b>
+                </div>
+              ))}
+            </section>
+          </>
+        )}
+        <GastosDoMes ctx={ctx} mes={mes} />
+      </div>
+      <div className="coluna">
+        <h2>Por categoria</h2>
+        <section className="card" style={{ paddingTop: 8, paddingBottom: 8 }}>
+          {lista.length === 0 && <p className="mut">Nenhum gasto neste mês.</p>}
+          {lista.map((s, i) => (
+            <div key={s.categoria}>
+              <div className="leg"><i className="dot" style={{ ['--c' as string]: CORES[i % CORES.length] }} /><span className="nm">{s.categoria}</span><b className="num">{reais(s.cents)}</b></div>
+              <div className="bar" style={{ marginBottom: 6, ['--c' as string]: CORES[i % CORES.length] }}><i style={{ width: `${(s.cents / lista[0].cents) * 100}%` }} /></div>
+            </div>
+          ))}
+        </section>
+      </div>
+    </div>
+  )
+}
+
 type Dlg =
   | { tipo: 'fixo'; gasto: Expense; remover: boolean }
   | { tipo: 'guardar'; meta: MetaPoupanca }
@@ -149,7 +223,8 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const { dados, hoje } = ctx
   const mes = hoje.slice(0, 7)
   const nomeDoMes = nomeMes(hoje)
-  const r = resumoDoMes(bolso, dados.expenses, dados.savings_deposits, mes)
+  const r = resumoDoMes(bolso, dados.expenses, dados.savings_deposits, mes, hoje)
+  const { jaSaiu, aindaVaiSair } = jaSaiuEAinda(r)
   const [dlg, setDlg] = useState<Dlg | null>(null)
   const fechar = () => setDlg(null)
   const [filtro, setFiltro] = useState<ChaveOrcamento | null>(null)
@@ -179,9 +254,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const mesEstourado = r.planejado > 0 && r.real > r.planejado
   // RN356: a folha e o topo usam a mesma conta; o número grande é o total da aba "Prevista"
   const contas = {
-    prevista: contaDaSobra('prevista', r, bolso, dados.expenses, dados.savings_deposits, mes),
-    real: contaDaSobra('real', r, bolso, dados.expenses, dados.savings_deposits, mes),
-    planejada: contaDaSobra('planejada', r, bolso, dados.expenses, dados.savings_deposits, mes),
+    prevista: contaDaSobra('prevista', r, bolso, dados.expenses, dados.savings_deposits, mes, hoje),
+    real: contaDaSobra('real', r, bolso, dados.expenses, dados.savings_deposits, mes, hoje),
+    planejada: contaDaSobra('planejada', r, bolso, dados.expenses, dados.savings_deposits, mes, hoje),
   }
   const prevista = contas.prevista.total
   const rendaZero = r.renda === 0 && (r.real > 0 || r.aportesNoMes > 0 || r.aportesPlanejados > 0)
@@ -254,6 +329,8 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           {prevista < 0 && <span className="falta">faltam {reais(-prevista)}</span>}
           <span className="help" style={{ marginTop: 2, display: 'block' }}>se o resto do mês seguir o plano</span>
         </button>
+        <p className="mut num jasaiu">Já saiu {reais(jaSaiu)} · Ainda vai sair {reais(aindaVaiSair)}</p>
+        {r.extras.aindaVaiEntrar > 0 && <p className="mut num jasaiu">Ainda vai entrar {reais(r.extras.aindaVaiEntrar)}</p>}
         <button type="button" className="ghost deonde" onClick={() => abrirSobra('prevista')}>De onde vem este número?</button>
         <p className="row num" style={{ marginTop: 14, fontSize: 15 }}>
           <span className="sp">Gasto até hoje <b>{reais(r.real)}</b> <span className="mut">de {reais(r.planejado)} planejado</span></span>
@@ -304,10 +381,12 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         {pares.length > paresVisiveis.length && <button type="button" className="ghost" onClick={() => setMaisAvisos(true)}>Ver mais {pares.length - paresVisiveis.length}</button>}
       </div>
 
-      <GastosDoMes ctx={ctx} aoAbrirFixo={(e) => setDlg({ tipo: 'fixo', gasto: e, remover: false })} filtro={filtro} aoLimparFiltro={() => setFiltro(null)} />
+      <GastosDoMes ctx={ctx} mes={mes} aoAbrirFixo={(e) => setDlg({ tipo: 'fixo', gasto: e, remover: false })} filtro={filtro} aoLimparFiltro={() => setFiltro(null)} />
 
       </div>
       <div className="coluna">
+      <SecaoEntradas ctx={ctx} bolso={bolso} r={r} />
+      <SecaoMeDevem ctx={ctx} bolso={bolso} />
       <div className="h2lin">
         <h2>Metas</h2>
         <button type="button" className="ghost nova" onClick={novaMeta}><Icone nome="plus" />Nova meta</button>
@@ -444,15 +523,18 @@ function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtra
 }) {
   const { hoje } = ctx
   const aba = conta.tipo
-  if (ver) return <PorTrasDaLinha ctx={ctx} bolso={bolso} ver={ver} voltar={() => mudar(aba, null)} verNaMeta={verNaMeta} />
+  if (ver) return <PorTrasDaLinha ctx={ctx} bolso={bolso} ver={ver} voltar={() => mudar(aba, null)} verNaMeta={verNaMeta} fechar={fechar} />
 
   const origem = conta.renda === 0 ? `${reais(0)}, confira o arquivo` : textoDaOrigem(bolso.origem)
   const tocar = (l: LinhaSobra) => {
     if (l.id === 'metas') return mudar(aba, aba === 'planejada' ? 'metas' : 'aportes')
-    if (aba === 'planejada') return mudar(aba, l.id)
+    // F23: na prevista, a linha também abre os itens do plano, com "Pagar com uma entrada"
+    if (aba === 'planejada' || (aba === 'prevista' && temItens(l.id))) return mudar(aba, l.id)
     filtrar(l.id)
   }
-  const acao = (l: LinhaSobra) => (l.id === 'metas' ? (aba === 'planejada' ? 'ver metas' : 'ver valores guardados') : aba === 'planejada' ? 'ver itens do plano' : 'ver gastos')
+  const temItens = (k: ChaveOrcamento) => bolso.itens.some((it) => it.categoria === k && it.ativo && it.pago_por === 'eu')
+  const acao = (l: LinhaSobra) => (l.id === 'metas' ? (aba === 'planejada' ? 'ver metas' : 'ver valores guardados')
+    : aba === 'planejada' || (aba === 'prevista' && temItens(l.id)) ? 'ver itens do plano' : 'ver gastos')
   const semGasto = aba === 'real' && !conta.linhas.some((l) => l.id !== 'metas')
   const negativa = conta.total < 0
   const pesa = negativa ? oQueMaisPesa(conta) : []
@@ -473,6 +555,16 @@ function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtra
             <span className="nm">Renda<small>{origem}</small></span><b className="num">+ {reais(conta.renda)}</b>
           </button>
         </li>
+        {conta.extras.linhas.length > 0 && (
+          <li className="conta-lin conta-extras">
+            <span className="nm">Entradas extras
+              {conta.extras.linhas.map((l) => (
+                <small key={l.entrada.id}>{l.detalhe}{l.falta > 0 && <span className="over"> · {l.entrada.descricao} não cobre tudo: faltam {reais(l.falta)}</span>}</small>
+              ))}
+            </span>
+            <b className="num">+ {reais(conta.extras.total)}</b>
+          </li>
+        )}
         {semGasto && (
           <li className="conta-lin fora"><span className="nm mut">Nenhum gasto lançado neste mês</span><span className="num mut">{reais(0)}</span></li>
         )}
@@ -491,6 +583,8 @@ function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtra
           </span>
         </li>
       </ol>
+      {aba === 'prevista' && <p className="help num">Já saiu {reais(conta.jaSaiu)} · Ainda vai sair {reais(conta.aindaVaiSair)}</p>}
+      {conta.outrosMeses && <p className="help">{conta.outrosMeses}</p>}
 
       {negativa && (
         <div className="pesa">
@@ -514,11 +608,14 @@ function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtra
 }
 
 /** O que está por trás de uma linha da folha (RN358, RN363): só leitura, com "Voltar" para a conta. */
-function PorTrasDaLinha({ ctx, bolso, ver, voltar, verNaMeta }: {
-  ctx: Ctx; bolso: BolsoCfg; ver: Exclude<VerSobra, null>; voltar: () => void; verNaMeta: (metaId: string, nome: string) => void
+function PorTrasDaLinha({ ctx, bolso, ver, voltar, verNaMeta, fechar }: {
+  ctx: Ctx; bolso: BolsoCfg; ver: Exclude<VerSobra, null>; voltar: () => void; verNaMeta: (metaId: string, nome: string) => void; fechar: () => void
 }) {
   const { dados, hoje } = ctx
   const mes = hoje.slice(0, 7)
+  // RN385: "Pagar com uma entrada" abre na mesma folha
+  const [pagar, setPagar] = useState<ItemBolso | null>(null)
+  if (pagar) return <FormPagar ctx={ctx} bolso={bolso} item={pagar} entrada={null} fechar={fechar} />
   let titulo: string
   let corpo: ReactNode
   if (ver === 'renda') {
@@ -546,12 +643,16 @@ function PorTrasDaLinha({ ctx, bolso, ver, voltar, verNaMeta }: {
     titulo = `Itens do plano: ${CHAVES_ORCAMENTO[ver].nome}`
     corpo = (
       <>
-        {bolso.itens.filter((it) => it.categoria === ver && it.ativo && it.pago_por === 'eu').map((it) => (
-          <div key={it.id} className="leg">
-            <span className="nm">{it.nome}<br /><small className="mut">{it.lancamento === 'automatico' ? `automático, dia ${it.dia}` : 'manual'}</small></span>
-            <b className="num">{reais(custoMensal(it.calculo))}</b>
-          </div>
-        ))}
+        {bolso.itens.filter((it) => it.categoria === ver && it.ativo && it.pago_por === 'eu').map((it) => {
+          const pago = vinculoDoItem(bolso, it.id, mes)
+          return (
+            <div key={it.id} className="leg item-pagavel">
+              <span className="nm">{it.nome}<br /><small className="mut">{it.lancamento === 'automatico' ? `automático, dia ${it.dia}` : 'manual'}{pago && ` · paga com ${pago.entrada.descricao}`}</small></span>
+              <b className="num">{reais(custoMensal(it.calculo))}</b>
+              {itemPagavel(it) && <button type="button" className="ghost" onClick={() => setPagar(it)} aria-label={`${pago ? 'Mudar o pago com de' : 'Pagar'} ${it.nome} com uma entrada`}>{pago ? 'Mudar o pago com' : 'Pagar com uma entrada'}</button>}
+            </div>
+          )
+        })}
         <p className="help">Os itens vêm do arquivo de orçamento.</p>
       </>
     )

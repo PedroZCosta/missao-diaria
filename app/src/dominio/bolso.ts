@@ -1,7 +1,7 @@
 // Orçamento do próprio bolso e metas de poupança (spec bolso-e-metas, RN30 a RN55).
 // Regras puras: validação do bloco "bolso" da configuração, fórmulas, mapeamento, fixos e previsões.
 import { CATEGORIAS_GASTO, CONFIG } from './config'
-import { dataCompleta, diaCurto, ehDiaValido, localDe, mudarMes, somarDias } from './datas'
+import { dataCompleta, diaCurto, ehDiaValido, localDe, mudarMes, nomeMes, somarDias } from './datas'
 import { ERRO_VALOR, lerCentavos, lerReais, reais } from './dinheiro'
 import { LIMITES } from './falar-prompts'
 import type { Expense, SavingsDeposit } from './tipos'
@@ -54,7 +54,53 @@ export interface MetaPoupanca {
 }
 /** RN363: de qual arquivo e quando a renda e os itens vieram. Informativo: inválido vira nulo, sem recusar o arquivo. */
 export interface OrigemBolso { arquivo: string; importado_em: string }
-export interface Bolso { renda_mensal_cents: number; itens: ItemBolso[]; metas: MetaPoupanca[]; origem?: OrigemBolso | null }
+export interface Bolso {
+  renda_mensal_cents: number
+  itens: ItemBolso[]
+  metas: MetaPoupanca[]
+  origem?: OrigemBolso | null
+  // Adendo 3: ausentes valem lista vazia e nulo (configuração de antes da versão 7)
+  entradas_extras?: EntradaExtra[]
+  me_devem?: MeDevem[]
+  extrato?: DadosExtrato | null
+  /** Lápides das entradas extras e dos me devem apagados, para a junção entre aparelhos não trazer de volta (Adendo 3, revisão de segurança). */
+  apagados?: Apagado[]
+}
+
+// ---------- entradas extras, "pago com", "me devem" e dados do extrato (Adendo 3, RN381 a RN393) ----------
+
+export type TipoEntrada = 'ferias' | 'decimo_terceiro' | 'venda' | 'pix' | 'reembolso' | 'me_devem' | 'outra'
+export const TIPOS_ENTRADA: Record<TipoEntrada, string> = {
+  ferias: 'Férias', decimo_terceiro: '13º salário', venda: 'Venda', pix: 'Pix recebido', reembolso: 'Reembolso', me_devem: 'Recebi de quem me devia', outra: 'Outra',
+}
+/** RN381: o tipo "Recebi de quem me devia" só nasce pelo "Recebi". */
+export const TIPOS_DA_TELA: TipoEntrada[] = ['ferias', 'decimo_terceiro', 'venda', 'pix', 'reembolso', 'outra']
+/** RN385: um item do plano pago com a entrada naquele mês, com os gastos que são dele. */
+export interface VinculoPago { item_id: string; mes: string; gastos: string[] }
+export interface EntradaExtra {
+  id: string
+  dia: string
+  valor_cents: number
+  descricao: string
+  tipo: TipoEntrada
+  me_devem_id: string | null
+  paga: VinculoPago[]
+  atualizado_em: string
+}
+export interface MeDevem { id: string; quem: string; valor_cents: number; desde: string; nota: string | null; atualizado_em: string }
+export interface PeriodoExtrato { fonte: 'conta' | 'cartao'; de: string; ate: string }
+/**
+ * RN372: impressões (HMAC) das contrapartes, sem o nome, com a chave aleatória que as gerou; RN378: períodos importados, sem nome de arquivo.
+ * `atualizado_em` decide, entre dois aparelhos, de qual ficam a chave e as impressões (os períodos se somam).
+ */
+export interface DadosExtrato { contas_proprias: string[]; fontes_salario: string[]; periodos: PeriodoExtrato[]; chave?: string; atualizado_em?: string }
+/** Marca de um registro apagado de `entradas_extras` ou `me_devem`, com o momento em que saiu. */
+export interface Apagado { lista: 'entradas' | 'me_devem'; id: string; em: string }
+export const LIMITES_EXTRAS = { entradas: 500, meDevem: 50, vinculos: 10, gastosVinculo: 10, impressoes: 20, periodos: 60, descricao: 80, quem: 40, nota: 80, apagados: 600 } as const
+
+export const entradasDe = (b: Bolso | null | undefined): EntradaExtra[] => b?.entradas_extras ?? []
+export const meDevemDe = (b: Bolso | null | undefined): MeDevem[] => b?.me_devem ?? []
+export const extratoDe = (b: Bolso | null | undefined): DadosExtrato => b?.extrato ?? { contas_proprias: [], fontes_salario: [], periodos: [] }
 
 /** RN32: custo mensal em número real, arredondado uma vez para centavo inteiro (meio para cima). */
 export function custoMensal(c: Calculo): number {
@@ -184,7 +230,215 @@ export function lerBolso(bruto: unknown): Bolso | string {
     if (metas.some((x) => x.id === mt.id)) return `id ${mt.id} repetido em metas.`
     metas.push(mt)
   }
-  return { renda_mensal_cents: renda, itens, metas, ...(bruto.origem !== undefined ? { origem: lerOrigem(bruto.origem) } : {}) }
+  const meDevem = lerMeDevem(bruto.me_devem)
+  return {
+    renda_mensal_cents: renda, itens, metas, ...(bruto.origem !== undefined ? { origem: lerOrigem(bruto.origem) } : {}),
+    // RN393: só aparecem quando vieram; registro inválido é descartado sozinho, sem recusar a configuração
+    ...(bruto.entradas_extras !== undefined ? { entradas_extras: lerEntradas(bruto.entradas_extras, meDevem) } : {}),
+    ...(bruto.me_devem !== undefined ? { me_devem: meDevem } : {}),
+    ...(bruto.extrato !== undefined ? { extrato: lerExtrato(bruto.extrato) } : {}),
+    ...(bruto.apagados !== undefined ? { apagados: lerApagados(bruto.apagados) } : {}),
+  }
+}
+
+const MES_RE = /^\d{4}-(0[1-9]|1[0-2])$/
+const HEX16 = /^[0-9a-f]{16}$/
+const HEX64 = /^[0-9a-f]{64}$/
+const umaLinha = (x: unknown, max: number, min = 1): x is string =>
+  typeof x === 'string' && !/[\n\r]/.test(x) && [...x.trim()].length >= min && [...x].length <= max
+const centsOk = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= CONFIG.expenseMaxCents
+const idOk = (x: unknown): x is string => typeof x === 'string' && x.length >= 1 && x.length <= 120
+const isoOk = (x: unknown): x is string => typeof x === 'string' && !Number.isNaN(Date.parse(x))
+
+function lerMeDevem(bruto: unknown): MeDevem[] {
+  const out: MeDevem[] = []
+  if (!Array.isArray(bruto)) return out
+  for (const m of bruto) {
+    if (out.length >= LIMITES_EXTRAS.meDevem) break
+    if (!ehObj(m) || !idOk(m.id) || out.some((x) => x.id === m.id) || !umaLinha(m.quem, LIMITES_EXTRAS.quem) || !centsOk(m.valor_cents)
+      || !ehDiaValido(m.desde) || !(m.nota == null || umaLinha(m.nota, LIMITES_EXTRAS.nota, 0)) || !isoOk(m.atualizado_em)) continue
+    out.push({ id: m.id, quem: m.quem.trim(), valor_cents: m.valor_cents, desde: m.desde, nota: typeof m.nota === 'string' && m.nota.trim() ? m.nota.trim() : null, atualizado_em: m.atualizado_em })
+  }
+  return out
+}
+
+function lerEntradas(bruto: unknown, meDevem: MeDevem[]): EntradaExtra[] {
+  const out: EntradaExtra[] = []
+  if (!Array.isArray(bruto)) return out
+  const gastosUsados = new Set<string>()
+  const itensUsados = new Set<string>()
+  for (const e of bruto) {
+    if (out.length >= LIMITES_EXTRAS.entradas) break
+    if (!ehObj(e) || !idOk(e.id) || out.some((x) => x.id === e.id) || !ehDiaValido(e.dia) || !centsOk(e.valor_cents)
+      || !umaLinha(e.descricao, LIMITES_EXTRAS.descricao) || typeof e.tipo !== 'string' || !(e.tipo in TIPOS_ENTRADA) || !isoOk(e.atualizado_em)) continue
+    if (e.paga !== undefined && (!Array.isArray(e.paga) || e.paga.length > LIMITES_EXTRAS.vinculos)) continue
+    const paga: VinculoPago[] = []
+    let ruim = false
+    for (const v of (e.paga ?? []) as unknown[]) {
+      if (!ehObj(v) || !idOk(v.item_id) || typeof v.mes !== 'string' || !MES_RE.test(v.mes) || !Array.isArray(v.gastos) || v.gastos.length > LIMITES_EXTRAS.gastosVinculo
+        || v.gastos.some((g) => !idOk(g))) {
+        ruim = true
+        break
+      }
+      // um item, num mês, liga a uma entrada só; um gasto, a um vínculo só
+      const chave = `${v.mes}|${v.item_id}`
+      if (itensUsados.has(chave)) continue
+      itensUsados.add(chave)
+      const gastos = [...new Set(v.gastos as string[])].filter((g) => !gastosUsados.has(g))
+      gastos.forEach((g) => gastosUsados.add(g))
+      paga.push({ item_id: v.item_id, mes: v.mes, gastos })
+    }
+    if (ruim) continue
+    const devedor = typeof e.me_devem_id === 'string' && meDevem.some((m) => m.id === e.me_devem_id) ? e.me_devem_id : null
+    out.push({ id: e.id, dia: e.dia, valor_cents: e.valor_cents, descricao: e.descricao.trim(), tipo: e.tipo as TipoEntrada, me_devem_id: devedor, paga, atualizado_em: e.atualizado_em })
+  }
+  return out
+}
+
+function lerExtrato(bruto: unknown): DadosExtrato | null {
+  if (!ehObj(bruto)) return null
+  // impressão sem chave é do SHA-256 sem sal de antes: não serve mais e é descartada
+  const chave = typeof bruto.chave === 'string' && HEX64.test(bruto.chave) ? bruto.chave : null
+  const lista = (x: unknown) => (chave && Array.isArray(x) ? [...new Set(x.filter((h): h is string => typeof h === 'string' && HEX16.test(h)))].slice(-LIMITES_EXTRAS.impressoes) : [])
+  const periodos = (Array.isArray(bruto.periodos) ? bruto.periodos : [])
+    .filter((p): p is PeriodoExtrato => ehObj(p) && (p.fonte === 'conta' || p.fonte === 'cartao') && ehDiaValido(p.de) && ehDiaValido(p.ate) && p.de <= p.ate)
+    .map((p) => ({ fonte: p.fonte, de: p.de, ate: p.ate }))
+    .slice(-LIMITES_EXTRAS.periodos)
+  return {
+    contas_proprias: lista(bruto.contas_proprias), fontes_salario: lista(bruto.fontes_salario), periodos,
+    ...(chave ? { chave } : {}), ...(isoOk(bruto.atualizado_em) ? { atualizado_em: bruto.atualizado_em } : {}),
+  }
+}
+
+function lerApagados(bruto: unknown): Apagado[] {
+  if (!Array.isArray(bruto)) return []
+  const ok = bruto.filter((a): a is Apagado => ehObj(a) && (a.lista === 'entradas' || a.lista === 'me_devem') && idOk(a.id) && isoOk(a.em))
+  return limitarApagados(ok.map((a) => ({ lista: a.lista, id: a.id, em: a.em })))
+}
+
+// ---------- junção entre aparelhos (Adendo 3, revisão de segurança) ----------
+// A configuração sincroniza como documento único; entradas extras e me devem se juntam por `id`, pelo `atualizado_em` de cada um,
+// e o apagado deixa lápide. Assim o que um aparelho criou não some quando o outro grava a configuração inteira depois.
+
+const chaveApagado = (a: Pick<Apagado, 'lista' | 'id'>) => `${a.lista}|${a.id}`
+/** Uma lápide por registro (a mais nova) e, acima do limite, ficam as mais novas. */
+function limitarApagados(lista: Apagado[]): Apagado[] {
+  const mapa = new Map<string, Apagado>()
+  for (const a of lista) {
+    const x = mapa.get(chaveApagado(a))
+    if (!x || a.em > x.em) mapa.set(chaveApagado(a), a)
+  }
+  return [...mapa.values()].sort((a, b) => a.em.localeCompare(b.em) || chaveApagado(a).localeCompare(chaveApagado(b))).slice(-LIMITES_EXTRAS.apagados)
+}
+
+type ComCarimbo = { id: string; atualizado_em: string }
+const LISTAS = [['entradas', 'entradas_extras'], ['me_devem', 'me_devem']] as const
+const semCarimbo = (x: object | null | undefined) => JSON.stringify(x ? { ...x, atualizado_em: undefined } : null)
+
+/**
+ * Antes de gravar o Bolso no aparelho: o registro que sumiu ganha lápide; o que mudou sem carimbo novo (desfazer, "me devem" apagado
+ * que solta a entrada) ou voltou depois de apagado ganha `atualizado_em` de agora; o extrato que mudou também.
+ */
+export function carimbarExtras(antes: Bolso | null | undefined, depois: Bolso, agoraIso: string): Bolso {
+  let apagados = [...(antes?.apagados ?? []), ...(depois.apagados ?? [])]
+  const novo: Bolso = { ...depois }
+  for (const [lista, campo] of LISTAS) {
+    const velhos: ComCarimbo[] = antes?.[campo] ?? []
+    const atuais: ComCarimbo[] | undefined = depois[campo]
+    if (!atuais && !velhos.length) continue
+    const ficam = new Set((atuais ?? []).map((x) => x.id))
+    for (const v of velhos) if (!ficam.has(v.id)) apagados.push({ lista, id: v.id, em: agoraIso })
+    const carimbados = (atuais ?? []).map((x) => {
+      const velho = velhos.find((v) => v.id === x.id)
+      const lapide = apagados.find((a) => a.lista === lista && a.id === x.id)
+      const mudouSemCarimbo = velho ? semCarimbo(velho) !== semCarimbo(x) && x.atualizado_em <= velho.atualizado_em : false
+      return mudouSemCarimbo || (lapide && x.atualizado_em <= lapide.em) ? { ...x, atualizado_em: agoraIso } : x
+    })
+    apagados = apagados.filter((a) => a.lista !== lista || !ficam.has(a.id))
+    ;(novo as unknown as Record<string, unknown>)[campo] = carimbados
+  }
+  const ext = depois.extrato
+  if (ext && semCarimbo(ext) !== semCarimbo(antes?.extrato) && !(ext.atualizado_em && (!antes?.extrato?.atualizado_em || ext.atualizado_em > antes.extrato.atualizado_em))) {
+    novo.extrato = { ...ext, atualizado_em: agoraIso }
+  }
+  if (apagados.length || depois.apagados) novo.apagados = limitarApagados(apagados)
+  else delete novo.apagados
+  return novo
+}
+
+/** O mais novo pelo carimbo; no empate, o de maior conteúdo, para os dois aparelhos chegarem ao mesmo resultado. */
+const maisNovo = <T extends ComCarimbo>(a: T, b: T): T =>
+  a.atualizado_em !== b.atualizado_em ? (a.atualizado_em > b.atualizado_em ? a : b) : JSON.stringify(a) >= JSON.stringify(b) ? a : b
+
+/**
+ * Junta o Bolso que venceu a configuração (`base`: renda, itens, metas e origem ficam dele) com o do outro aparelho:
+ * entradas extras e me devem por `id`, o mais novo de cada; lápide mais nova que o registro apaga; o extrato mais novo
+ * dá a chave e as impressões, e os períodos dos dois se somam. Comutativa nas listas e no extrato: os dois aparelhos chegam ao mesmo.
+ */
+export function juntarExtras(base: Bolso, outro: Bolso | null | undefined): Bolso {
+  if (!outro) return base
+  const apagados = limitarApagados([...(base.apagados ?? []), ...(outro.apagados ?? [])])
+  const novo: Bolso = { ...base }
+  for (const [lista, campo] of LISTAS) {
+    const a: ComCarimbo[] | undefined = base[campo]
+    const b: ComCarimbo[] | undefined = outro[campo]
+    if (!a && !b) continue
+    const porId = new Map<string, ComCarimbo>()
+    for (const x of [...(a ?? []), ...(b ?? [])]) {
+      const y = porId.get(x.id)
+      porId.set(x.id, y ? maisNovo(y, x) : x)
+    }
+    const vivos = [...porId.values()].filter((x) => !apagados.some((l) => l.lista === lista && l.id === x.id && l.em >= x.atualizado_em))
+    ;(novo as unknown as Record<string, unknown>)[campo] = vivos
+  }
+  if (novo.entradas_extras && novo.me_devem) {
+    const devedores = new Set(novo.me_devem.map((m) => m.id))
+    novo.entradas_extras = novo.entradas_extras.map((e) => (e.me_devem_id && !devedores.has(e.me_devem_id) ? { ...e, me_devem_id: null } : e))
+  }
+  const vivos = new Set([...(novo.entradas_extras ?? []).map((e) => `entradas|${e.id}`), ...(novo.me_devem ?? []).map((m) => `me_devem|${m.id}`)])
+  const lapides = apagados.filter((l) => !vivos.has(chaveApagado(l)))
+  if (lapides.length || base.apagados || outro.apagados) novo.apagados = lapides
+  const [ea, eb] = [base.extrato, outro.extrato]
+  if (ea && eb) {
+    const ca = ea.atualizado_em ?? ''
+    const cb = eb.atualizado_em ?? ''
+    const vence = ca !== cb ? (ca > cb ? ea : eb) : JSON.stringify(ea) >= JSON.stringify(eb) ? ea : eb
+    novo.extrato = { ...vence, periodos: juntarPeriodos([...ea.periodos, ...eb.periodos]) }
+  } else if (ea || eb) novo.extrato = ea ?? eb
+  return novo
+}
+
+/** RN378: períodos da mesma fonte que se tocam ou se sobrepõem viram um só; até 60, os mais antigos saem. */
+export function juntarPeriodos(lista: PeriodoExtrato[]): PeriodoExtrato[] {
+  const saida: PeriodoExtrato[] = []
+  for (const fonte of ['conta', 'cartao'] as const) {
+    const da = lista.filter((p) => p.fonte === fonte).sort((a, b) => a.de.localeCompare(b.de))
+    for (const p of da) {
+      const ultimo = saida[saida.length - 1]
+      if (ultimo && ultimo.fonte === fonte && somarDias(ultimo.ate, 1) >= p.de) {
+        if (p.ate > ultimo.ate) ultimo.ate = p.ate
+      } else saida.push({ ...p })
+    }
+  }
+  return saida.sort((a, b) => a.ate.localeCompare(b.ate)).slice(-LIMITES_EXTRAS.periodos)
+}
+
+/** RN393: o que o aparelho guarda do Adendo 3 e que importar o arquivo de configuração ou um app antigo não podem apagar. */
+export function comExtrasDe(novo: Bolso, atual: Bolso | null | undefined): Bolso {
+  const limpo: Bolso = { ...novo }
+  delete limpo.entradas_extras
+  delete limpo.me_devem
+  delete limpo.extrato
+  delete limpo.apagados
+  if (!atual) return limpo
+  const { entradas_extras, me_devem, extrato, apagados } = atual
+  return {
+    ...limpo,
+    ...(entradas_extras !== undefined ? { entradas_extras } : {}),
+    ...(me_devem !== undefined ? { me_devem } : {}),
+    ...(extrato !== undefined ? { extrato } : {}),
+    ...(apagados !== undefined ? { apagados } : {}),
+  }
 }
 
 const MAX_ARQUIVO = 120
@@ -335,22 +589,58 @@ export function provaveisRepetidos(expenses: Expense[], b: Bolso | null, mes: st
 
 const zeros = () => Object.fromEntries(CHAVES.map((k) => [k, 0])) as Record<ChaveOrcamento, number>
 
+/** RN386: um vínculo calculado. `valor` é V (custo do item hoje, 0 se saiu do plano); `pago` é G (gastos do vínculo, do mês dele). */
+export interface CalcVinculo { v: VinculoPago; nome: string; item: ItemBolso | null; valor: number; gastos: Expense[]; pago: number; comprometido: number }
+/** RN387: quanto a entrada soma em cada aba, já tirados os itens que ela paga. */
+export interface ContribEntrada { entrada: EntradaExtra; entrou: boolean; real: number; planejada: number; prevista: number; vinculos: CalcVinculo[]; livre: number }
+/** Um item do plano do mês pago com uma entrada (de qualquer mês). */
+export interface PagoNoMes { chave: ChaveOrcamento; item: ItemBolso; entrada: EntradaExtra; valor: number; pago: number }
+
+/** RN385: item que pode ser pago com uma entrada: ativo, pago por mim e com custo. */
+export const itemPagavel = (it: ItemBolso | undefined | null): it is ItemBolso => !!it && it.ativo && it.pago_por === 'eu' && custoMensal(it.calculo) > 0
+
+export function calcularVinculo(b: Bolso, v: VinculoPago, expenses: Expense[]): CalcVinculo {
+  const bruto = b.itens.find((x) => x.id === v.item_id)
+  const item = itemPagavel(bruto) ? bruto : null
+  // o fixo automático do item naquele mês entra no vínculo sozinho (RN385)
+  const ids = new Set([...v.gastos, idFixo(v.mes, v.item_id)])
+  const gastos = expenses.filter((e) => ids.has(e.id) && e.day.startsWith(v.mes))
+  const valor = item ? custoMensal(item.calculo) : 0
+  const pago = gastos.reduce((s, e) => s + e.amount_cents, 0)
+  return { v, nome: bruto?.nome ?? v.item_id, item, valor, gastos, pago, comprometido: Math.max(valor, pago) }
+}
+
+export function contribuicao(b: Bolso, e: EntradaExtra, expenses: Expense[], hoje: string): ContribEntrada {
+  const vinculos = e.paga.map((v) => calcularVinculo(b, v, expenses))
+  const soma = (f: (c: CalcVinculo) => number) => vinculos.reduce((s, c) => s + f(c), 0)
+  const entrou = e.dia <= hoje
+  const livre = e.valor_cents - soma((c) => c.comprometido)
+  return { entrada: e, entrou, real: entrou ? e.valor_cents - soma((c) => c.pago) : 0, planejada: e.valor_cents - soma((c) => c.valor), prevista: livre, vinculos, livre }
+}
+
 export interface ResumoBolso {
   renda: number
-  planejado: number
-  planejadoPorChave: Record<ChaveOrcamento, number>
-  real: number
-  realPorChave: Record<ChaveOrcamento, number>
+  planejado: number // soma de planejadoPorChave
+  planejadoPorChave: Record<ChaveOrcamento, number> // plan' (RN387): sem os itens pagos com entrada neste mês
+  real: number // soma de realPorChave
+  realPorChave: Record<ChaveOrcamento, number> // realR: sem os gastos dos vínculos cuja entrada já entrou
+  realPrevistoPorChave: Record<ChaveOrcamento, number> // realP: sem os gastos de todos os vínculos do mês
   aportesPlanejados: number
   aportesNoMes: number
   sobraPlanejada: number
   sobraReal: number
-  metasPedemAMais: number // RN38: quanto os aportes planejados passam da sobra; 0 se cabem
+  metasPedemAMais: number // RN38: quanto os aportes planejados passam da sobra; 0 se cabem (sem entradas extras, DC5)
   totalEstimado: number // RN39, referência
   morandoSozinho: number
+  extras: { real: number; planejada: number; prevista: number; contribuicoes: ContribEntrada[]; aindaVaiEntrar: number }
+  pagos: PagoNoMes[]
 }
 
-export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string): ResumoBolso {
+/**
+ * Visão do mês (RN34 a RN39) com as entradas extras e o "pago com" (Adendo 3, RN383, RN387). `hoje` decide se uma entrada do mês
+ * já entrou; sem ele, todas as do mês contam como entradas. Sem entrada nem vínculo, os números são os de antes.
+ */
+export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string, hoje = `${mes}-31`): ResumoBolso {
   const planejadoPorChave = zeros()
   const realPorChave = zeros()
   let totalEstimado = 0
@@ -363,6 +653,32 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
   }
   for (const e of expenses) if (e.day.startsWith(mes)) realPorChave[chaveDoGasto(e.category)] += e.amount_cents
   const soma = (r: Record<ChaveOrcamento, number>) => CHAVES.reduce((s, k) => s + r[k], 0)
+  const planejadoBruto = soma(planejadoPorChave)
+  const realPrevistoPorChave = { ...realPorChave }
+  const pagos: PagoNoMes[] = []
+  const entradas = entradasDe(b)
+  for (const e of entradas) {
+    for (const v of e.paga) {
+      if (v.mes !== mes) continue
+      const c = calcularVinculo(b, v, expenses)
+      if (c.item) {
+        planejadoPorChave[c.item.categoria] -= c.valor
+        pagos.push({ chave: c.item.categoria, item: c.item, entrada: e, valor: c.valor, pago: c.pago })
+      }
+      for (const g of c.gastos) {
+        const k = chaveDoGasto(g.category)
+        realPrevistoPorChave[k] -= g.amount_cents
+        if (e.dia <= hoje) realPorChave[k] -= g.amount_cents
+      }
+    }
+  }
+  const contribuicoes = entradas.filter((e) => e.dia.startsWith(mes)).sort((x, y) => x.dia.localeCompare(y.dia) || x.id.localeCompare(y.id))
+    .map((e) => contribuicao(b, e, expenses, hoje))
+  const somaC = (f: (c: ContribEntrada) => number) => contribuicoes.reduce((s, c) => s + f(c), 0)
+  const extras = {
+    real: somaC((c) => c.real), planejada: somaC((c) => c.planejada), prevista: somaC((c) => c.prevista), contribuicoes,
+    aindaVaiEntrar: somaC((c) => (c.entrou ? 0 : c.entrada.valor_cents)),
+  }
   const planejado = soma(planejadoPorChave)
   const real = soma(realPorChave)
   const aportesPlanejados = b.metas
@@ -371,35 +687,65 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
   const aportesNoMes = aportes.filter((a) => a.day.startsWith(mes)).reduce((s, a) => s + a.amount_cents, 0)
   const renda = b.renda_mensal_cents
   return {
-    renda, planejado, planejadoPorChave, real, realPorChave, aportesPlanejados, aportesNoMes,
-    sobraPlanejada: renda - planejado - aportesPlanejados,
-    sobraReal: renda - real - aportesNoMes,
-    metasPedemAMais: Math.max(0, aportesPlanejados - (renda - planejado)),
-    totalEstimado, morandoSozinho: totalEstimado + moradiaInativa,
+    renda, planejado, planejadoPorChave, real, realPorChave, realPrevistoPorChave, aportesPlanejados, aportesNoMes,
+    sobraPlanejada: renda + extras.planejada - planejado - aportesPlanejados,
+    sobraReal: renda + extras.real - real - aportesNoMes,
+    metasPedemAMais: Math.max(0, aportesPlanejados - (renda - planejadoBruto)),
+    totalEstimado, morandoSozinho: totalEstimado + moradiaInativa, extras, pagos,
   }
 }
 
 /**
- * Sobra prevista no fim do mês (M5): o que já passou do plano conta pelo real, o resto pelo planejado.
- * renda − soma por categoria de max(planejado, real) − max(aportes planejados, aportes do mês).
+ * Sobra prevista no fim do mês (M5, RN387): o que já passou do plano conta pelo real, o resto pelo planejado.
+ * renda + entradas − soma por categoria de max(planejado, real) − max(aportes planejados, aportes do mês).
  */
 export function sobraPrevista(r: ResumoBolso): number {
-  const gastos = CHAVES.reduce((s, k) => s + Math.max(r.planejadoPorChave[k], r.realPorChave[k]), 0)
-  return r.renda - gastos - Math.max(r.aportesPlanejados, r.aportesNoMes)
+  const gastos = CHAVES.reduce((s, k) => s + Math.max(r.planejadoPorChave[k], r.realPrevistoPorChave[k]), 0)
+  return r.renda + r.extras.prevista - gastos - Math.max(r.aportesPlanejados, r.aportesNoMes)
+}
+
+/** RN389: o que já saiu e o que ainda vai sair, por chave e nas metas; somados, dão as linhas da aba "Prevista". */
+export function jaSaiuEAinda(r: ResumoBolso): { jaSaiu: number; aindaVaiSair: number } {
+  let jaSaiu = r.aportesNoMes
+  let aindaVaiSair = Math.max(0, r.aportesPlanejados - r.aportesNoMes)
+  for (const k of CHAVES) {
+    jaSaiu += r.realPrevistoPorChave[k]
+    aindaVaiSair += Math.max(0, r.planejadoPorChave[k] - r.realPrevistoPorChave[k])
+  }
+  return { jaSaiu, aindaVaiSair }
 }
 
 // ---------- "De onde vem" a sobra (Adendo 2, RN352 a RN356, RN365) ----------
 
 export type TipoSobra = 'prevista' | 'real' | 'planejada'
 /** Uma parcela que sai da renda: uma chave do orçamento ou as metas. `quantidade` é de gastos, itens, valores ou metas, conforme a aba. */
-export interface LinhaSobra { id: ChaveOrcamento | 'metas'; nome: string; valor: number; quantidade: number; detalhe: string }
+export interface LinhaSobra { id: ChaveOrcamento | 'metas'; nome: string; valor: number; quantidade: number; detalhe: string; jaSaiu?: number; aindaVaiSair?: number }
+/** RN388: uma entrada extra na conta da aba, com quanto ela soma ali. */
+export interface LinhaEntrada { entrada: EntradaExtra; valor: number; detalhe: string; falta: number }
 export interface ContaSobra {
   tipo: TipoSobra
   renda: number
+  extras: { total: number; linhas: LinhaEntrada[] } // RN388: "+ Entradas extras", logo depois da renda
   linhas: LinhaSobra[]
-  total: number // renda menos a soma das linhas, centavo a centavo
+  total: number // renda mais entradas menos a soma das linhas, centavo a centavo
   acimaDoPlano: { nome: string; excesso: number }[] // abas real e prevista
   semGasto: string[] // aba real: chaves planejadas sem gasto
+  jaSaiu: number // aba prevista (RN389)
+  aindaVaiSair: number
+  outrosMeses: string | null // RN388: itens deste mês pagos com entrada de outro mês, fora da conta
+}
+
+/** "Férias R$ 2.000,00, menos Tatuagem R$ 1.100,00, entra dia 20" (RN388), com o valor que a aba tira por item. */
+function detalheDaEntrada(c: ContribEntrada, tipo: TipoSobra, hoje: string): string {
+  const e = c.entrada
+  const partes = [`${e.descricao} ${reais(e.valor_cents)}`]
+  for (const v of c.vinculos) {
+    if (!v.item) partes.push(`${v.nome}: item que saiu do plano`)
+    else partes.push(`menos ${v.nome} ${reais(tipo === 'real' ? v.pago : tipo === 'planejada' ? v.valor : v.comprometido)}`)
+  }
+  let texto = partes.join(', ')
+  if (e.dia > hoje) texto += `, entra dia ${+e.dia.slice(8)}`
+  return texto
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
@@ -408,7 +754,7 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
  * RN356: as três contas saem do mesmo `resumoDoMes` que o topo da tela, sem outro caminho de cálculo.
  * As quantidades vêm de uma passada sobre os gastos e os aportes do mês (RN33: categoria desconhecida conta em Outros).
  */
-export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string): ContaSobra {
+export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string, hoje = `${mes}-31`): ContaSobra {
   const qtd = zeros()
   const fixos = zeros()
   const qtdFixos = zeros()
@@ -423,6 +769,7 @@ export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses
   }
   const linhas: LinhaSobra[] = []
   const nome = (k: ChaveOrcamento) => CHAVES_ORCAMENTO[k].nome
+  const semOsPagos = (k: ChaveOrcamento) => r.pagos.filter((p) => p.chave === k).map((p) => `sem ${p.item.nome} (paga com ${p.entrada.descricao})`)
   if (tipo === 'real') {
     for (const k of CHAVES) {
       if (r.realPorChave[k] <= 0) continue
@@ -432,17 +779,20 @@ export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses
   } else if (tipo === 'planejada') {
     for (const k of CHAVES) {
       if (r.planejadoPorChave[k] <= 0) continue
-      const n = b.itens.filter((it) => it.categoria === k && it.ativo && it.pago_por === 'eu').length
-      linhas.push({ id: k, nome: nome(k), valor: r.planejadoPorChave[k], quantidade: n, detalhe: plural(n, 'item', 'itens') })
+      const n = b.itens.filter((it) => it.categoria === k && it.ativo && it.pago_por === 'eu' && !r.pagos.some((p) => p.item.id === it.id)).length
+      linhas.push({ id: k, nome: nome(k), valor: r.planejadoPorChave[k], quantidade: n, detalhe: [plural(n, 'item', 'itens'), ...semOsPagos(k)].join(' · ') })
     }
   } else {
     for (const k of CHAVES) {
       const plan = r.planejadoPorChave[k]
-      const real = r.realPorChave[k]
+      const real = r.realPrevistoPorChave[k]
       const valor = Math.max(plan, real)
       if (valor <= 0) continue
-      const detalhe = plan === 0 ? 'fora do plano' : real > plan ? `pelo real, ${reais(real - plan)} acima do plano de ${reais(plan)}` : `pelo plano, já saiu ${reais(real)}`
-      linhas.push({ id: k, nome: nome(k), valor, quantidade: qtd[k], detalhe })
+      // RN389: já saiu X, ainda vai sair Y; X + Y é o valor da linha
+      const ainda = Math.max(0, plan - real)
+      const segundo = plan === 0 ? 'fora do plano' : real > plan ? `${reais(real - plan)} acima do plano` : `ainda vai sair ${reais(ainda)}`
+      const detalhe = [`já saiu ${reais(real)}`, segundo, ...semOsPagos(k)].join(' · ')
+      linhas.push({ id: k, nome: nome(k), valor, quantidade: qtd[k], detalhe, jaSaiu: real, aindaVaiSair: ainda })
     }
   }
   // do maior para o menor; o sort é estável, então o empate fica na ordem de CHAVES
@@ -455,20 +805,36 @@ export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses
     const n = b.metas.filter((m) => m.ativa && !estadoMeta(m, aportes, mes).concluida).length
     linhas.push({ id: 'metas', nome: 'Guardar nas metas', valor: r.aportesPlanejados, quantidade: n, detalhe: plural(n, 'meta', 'metas') })
   } else if (tipo === 'prevista' && Math.max(r.aportesPlanejados, r.aportesNoMes) > 0) {
-    const peloGuardado = r.aportesNoMes > r.aportesPlanejados
+    const ainda = Math.max(0, r.aportesPlanejados - r.aportesNoMes)
     linhas.push({
       id: 'metas', nome: 'Metas', valor: Math.max(r.aportesPlanejados, r.aportesNoMes), quantidade: doMes.length,
-      detalhe: peloGuardado ? 'pelo que já guardou' : 'pelo plano',
+      detalhe: `já guardou ${reais(r.aportesNoMes)} · ainda vai guardar ${reais(ainda)}`, jaSaiu: r.aportesNoMes, aindaVaiSair: ainda,
     })
   }
 
+  const realDaAba = tipo === 'prevista' ? r.realPrevistoPorChave : r.realPorChave
   const acimaDoPlano = tipo === 'planejada' ? [] : CHAVES
-    .filter((k) => r.planejadoPorChave[k] > 0 && r.realPorChave[k] > r.planejadoPorChave[k])
-    .map((k) => ({ nome: nome(k), excesso: r.realPorChave[k] - r.planejadoPorChave[k] }))
+    .filter((k) => r.planejadoPorChave[k] > 0 && realDaAba[k] > r.planejadoPorChave[k])
+    .map((k) => ({ nome: nome(k), excesso: realDaAba[k] - r.planejadoPorChave[k] }))
     .sort((x, y) => y.excesso - x.excesso)
   const semGasto = tipo === 'real' ? CHAVES.filter((k) => r.planejadoPorChave[k] > 0 && r.realPorChave[k] === 0).map(nome) : []
-  return { tipo, renda: r.renda, linhas, total: r.renda - linhas.reduce((s, l) => s + l.valor, 0), acimaDoPlano, semGasto }
+
+  // RN388: entradas do mês; na aba real, só as que já entraram
+  const extrasLinhas: LinhaEntrada[] = r.extras.contribuicoes
+    .filter((c) => tipo !== 'real' || c.entrou)
+    .map((c) => ({ entrada: c.entrada, valor: c[tipo], detalhe: detalheDaEntrada(c, tipo, hoje), falta: Math.max(0, -c.livre) }))
+  const totalExtras = r.extras[tipo]
+  const deFora = r.pagos.filter((p) => !p.entrada.dia.startsWith(mes))
+  const outrosMeses = tipo === 'real' || !deFora.length ? null
+    : `Pago com entradas de outros meses: ${listaCurta(deFora.map((p) => `${p.item.nome} ${reais(p.valor)} (${p.entrada.descricao} de ${nomeMes(p.entrada.dia)})`))}. Não está na conta acima.`
+  const somaLinhas = linhas.reduce((s, l) => s + l.valor, 0)
+  return {
+    tipo, renda: r.renda, extras: { total: totalExtras, linhas: extrasLinhas }, linhas, total: r.renda + totalExtras - somaLinhas, acimaDoPlano, semGasto,
+    jaSaiu: linhas.reduce((s, l) => s + (l.jaSaiu ?? 0), 0), aindaVaiSair: linhas.reduce((s, l) => s + (l.aindaVaiSair ?? 0), 0), outrosMeses,
+  }
 }
+
+const listaCurta = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`)
 
 /** RN365: as até 3 maiores saídas da conta, para "O que mais pesa". */
 export const oQueMaisPesa = (c: ContaSobra): LinhaSobra[] => [...c.linhas].sort((x, y) => y.valor - x.valor).slice(0, 3)
@@ -490,6 +856,20 @@ export function gastoEditavel(e: Pick<Expense, 'id' | 'day'>, hoje: string): boo
   return !ehFixo(e) && e.day >= j.min && e.day <= j.max
 }
 
+/** Gasto importado do extrato do banco (Adendo 3, RN370). */
+export const ehDoExtrato = (e: Pick<Expense, 'id'>) => e.id.startsWith('extrato:')
+
+/** RN380: dias aceitos na edição. O gasto do extrato muda só dentro do próprio mês (até hoje); os outros, na janela da RN290. */
+export function janelaDoGasto(e: Pick<Expense, 'id' | 'day'>, hoje: string): { min: string; max: string } {
+  if (!ehDoExtrato(e)) return janelaDeGastos(hoje)
+  const mes = e.day.slice(0, 7)
+  const fim = `${mes}-${String(ultimoDia(mes)).padStart(2, '0')}`
+  return { min: `${mes}-01`, max: fim < hoje ? fim : hoje }
+}
+
+/** RN380: na tela, o gasto do extrato é editável em qualquer mês; os outros seguem a RN290. A IA continua com `gastoEditavel`. */
+export const gastoEditavelNaTela = (e: Pick<Expense, 'id' | 'day'>, hoje: string): boolean => (ehDoExtrato(e) ? e.day <= hoje : gastoEditavel(e, hoje))
+
 /** RN289: gastos do mês, do dia mais recente para o mais antigo e, no mesmo dia, do gravado por último para o primeiro. */
 export function listaDeGastos(expenses: Expense[], mes: string): Expense[] {
   return expenses.filter((e) => e.day.startsWith(mes)).sort((a, b) => b.day.localeCompare(a.day) || b.updated_at.localeCompare(a.updated_at))
@@ -505,7 +885,7 @@ export type ResultadoGasto = { ok: true; gasto: GastoValidado } | { ok: false; e
  * RN291: valor de R$ 0,01 ao máximo, categoria da lista (ou a `categoriaAtual` de um gasto antigo, se não foi trocada),
  * descrição de uma linha com até 80 caracteres (vazia vira nulo) e dia dentro da janela, nunca futuro.
  */
-export function validarGasto(c: CamposGasto, hoje: string, categoriaAtual?: string): ResultadoGasto {
+export function validarGasto(c: CamposGasto, hoje: string, categoriaAtual?: string, j = janelaDeGastos(hoje)): ResultadoGasto {
   const erros: ErrosGasto = {}
   const valor = lerReais(c.valor)
   if (!valor.ok) erros.valor = valor.erro
@@ -513,8 +893,7 @@ export function validarGasto(c: CamposGasto, hoje: string, categoriaAtual?: stri
   const descricao = c.descricao.replace(/\s+/g, ' ').trim()
   const letras = [...descricao].length
   if (letras > LIMITES.descricao) erros.descricao = `${letras} de ${LIMITES.descricao}. Encurte a descrição.`
-  const j = janelaDeGastos(hoje)
-  if (!ehDiaValido(c.dia) || c.dia < j.min || c.dia > j.max) erros.dia = `Escolha um dia entre ${diaCurto(j.min)} e hoje.`
+  if (!ehDiaValido(c.dia) || c.dia < j.min || c.dia > j.max) erros.dia = `Escolha um dia entre ${diaCurto(j.min)} e ${j.max === hoje ? 'hoje' : diaCurto(j.max)}.`
   if (!valor.ok || Object.keys(erros).length) return { ok: false, erros }
   return { ok: true, gasto: { amount_cents: valor.cents, category: c.categoria, note: descricao || null, day: c.dia } }
 }
@@ -584,4 +963,131 @@ export function mensagemDaEdicao(efeito: EfeitoMeta): string {
   if (efeito?.tipo === 'concluiu') return efeito.xp ? 'Meta concluída! +50 XP' : 'Meta concluída.'
   if (efeito?.tipo === 'reabriu') return efeito.xp ? 'Meta reaberta. Os 50 XP da conclusão saíram.' : 'Meta reaberta.'
   return 'Meta atualizada.'
+}
+
+// ---------- entradas extras e "me devem" na tela (Adendo 3, RN381 a RN392) ----------
+
+export interface CamposEntrada { valor: string; descricao: string; tipo: TipoEntrada; dia: string }
+export type ErrosEntrada = Partial<Record<keyof CamposEntrada, string>>
+export type EntradaValidada = Pick<EntradaExtra, 'valor_cents' | 'descricao' | 'tipo' | 'dia'>
+export const ERRO_LIMITE_ENTRADAS = 'Você chegou a 500 entradas extras. Apague as mais antigas para criar outra.'
+export const AVISO_ENTRADA_IGUAL = 'Já existe uma entrada igual neste dia.'
+
+/** RN381: dias aceitos para uma entrada: de 24 meses antes de hoje até 12 meses depois. */
+export const janelaDeEntradas = (hoje: string) => ({ min: mudarMes(hoje, -24), max: mudarMes(hoje, 12) })
+
+/** RN381: valor de R$ 0,01 ao máximo, descrição de 1 a 80 caracteres numa linha, tipo da lista (ou o atual, na edição) e dia na janela. */
+export function validarEntrada(c: CamposEntrada, hoje: string, tipoAtual?: TipoEntrada): { ok: true; entrada: EntradaValidada } | { ok: false; erros: ErrosEntrada } {
+  const erros: ErrosEntrada = {}
+  const valor = lerReais(c.valor)
+  if (!valor.ok) erros.valor = valor.erro
+  const descricao = c.descricao.replace(/\s+/g, ' ').trim()
+  const letras = [...descricao].length
+  if (!letras) erros.descricao = 'Escreva uma descrição.'
+  else if (letras > LIMITES_EXTRAS.descricao) erros.descricao = `${letras} de ${LIMITES_EXTRAS.descricao}. Encurte a descrição.`
+  if (!TIPOS_DA_TELA.includes(c.tipo) && c.tipo !== tipoAtual) erros.tipo = 'Escolha o tipo.'
+  const j = janelaDeEntradas(hoje)
+  if (!ehDiaValido(c.dia) || c.dia < j.min || c.dia > j.max) erros.dia = `Escolha um dia entre ${dataCompleta(j.min)} e ${dataCompleta(j.max)}.`
+  if (!valor.ok || Object.keys(erros).length) return { ok: false, erros }
+  return { ok: true, entrada: { valor_cents: valor.cents, descricao, tipo: c.tipo, dia: c.dia } }
+}
+
+/** RN381: mesma data, valor e descrição de outra entrada: permitido, com aviso antes de salvar. */
+export const entradaIgual = (lista: EntradaExtra[], e: EntradaValidada, idAtual?: string) =>
+  lista.some((x) => x.id !== idAtual && x.dia === e.dia && x.valor_cents === e.valor_cents && nomeSemAcento(x.descricao) === nomeSemAcento(e.descricao))
+
+/** RN391: o que falta é derivado: quanto, menos a soma das entradas com o `me_devem_id` dela. */
+export function estadoMeDevem(m: MeDevem, entradas: EntradaExtra[]): { recebido: number; falta: number; quitado: boolean; recebidoEm: string | null } {
+  const recebimentos = entradas.filter((e) => e.me_devem_id === m.id)
+  const recebido = recebimentos.reduce((s, e) => s + e.valor_cents, 0)
+  const falta = Math.max(0, m.valor_cents - recebido)
+  const recebidoEm = recebimentos.reduce<string | null>((d, e) => (d === null || e.dia > d ? e.dia : d), null)
+  return { recebido, falta, quitado: falta === 0, recebidoEm }
+}
+
+export interface CamposMeDevem { quem: string; valor: string; desde: string; nota: string }
+export type ErrosMeDevem = Partial<Record<keyof CamposMeDevem, string>>
+export type MeDevemValidado = Pick<MeDevem, 'quem' | 'valor_cents' | 'desde' | 'nota'>
+export const ERRO_LIMITE_ME_DEVEM = 'Você chegou a 50 registros em Me devem. Apague um para anotar outro.'
+
+/** RN390 e RN392: quem com 1 a 40 caracteres, quanto de R$ 0,01 ao máximo (nunca menos que o já recebido), desde de 10 anos atrás até hoje. */
+export function validarMeDevem(c: CamposMeDevem, hoje: string, recebido = 0): { ok: true; meDevem: MeDevemValidado } | { ok: false; erros: ErrosMeDevem } {
+  const erros: ErrosMeDevem = {}
+  const quem = c.quem.replace(/\s+/g, ' ').trim()
+  if (!quem || [...quem].length > LIMITES_EXTRAS.quem) erros.quem = `Diga quem te deve, com até ${LIMITES_EXTRAS.quem} caracteres.`
+  const valor = lerReais(c.valor)
+  if (!valor.ok) erros.valor = valor.erro
+  else if (valor.cents < recebido) erros.valor = `Você já recebeu ${reais(recebido)} desta dívida.`
+  const min = mudarMes(hoje, -120)
+  if (!ehDiaValido(c.desde) || c.desde < min || c.desde > hoje) erros.desde = `Escolha um dia entre ${dataCompleta(min)} e hoje.`
+  const nota = c.nota.replace(/\s+/g, ' ').trim()
+  if ([...nota].length > LIMITES_EXTRAS.nota) erros.nota = `${[...nota].length} de ${LIMITES_EXTRAS.nota}. Encurte a nota.`
+  if (!valor.ok || Object.keys(erros).length) return { ok: false, erros }
+  return { ok: true, meDevem: { quem, valor_cents: valor.cents, desde: c.desde, nota: nota || null } }
+}
+
+/** RN391: o valor não passa do que falta; o dia vai de "desde" até hoje. */
+export function validarRecebi(valor: string, dia: string, m: MeDevem, falta: number, hoje: string): { ok: true; cents: number; dia: string } | { ok: false; erros: { valor?: string; dia?: string } } {
+  const erros: { valor?: string; dia?: string } = {}
+  const v = lerReais(valor)
+  if (!v.ok) erros.valor = v.erro
+  else if (v.cents > falta) erros.valor = `O valor passa do que falta (${reais(falta)}).`
+  if (!ehDiaValido(dia) || dia < m.desde || dia > hoje) erros.dia = `Escolha um dia entre ${dataCompleta(m.desde)} e hoje.`
+  if (!v.ok || Object.keys(erros).length) return { ok: false, erros }
+  return { ok: true, cents: v.cents, dia }
+}
+
+/** RN391: a entrada que nasce do "Recebi". */
+export const descricaoDoRecebi = (m: MeDevem) => [...`${m.quem} (me devia)`].slice(0, LIMITES_EXTRAS.descricao).join('')
+
+// ---------- "pago com" (RN385, RN386) ----------
+
+/** O vínculo do item naquele mês, se houver (um item, num mês, liga a uma entrada só). */
+export function vinculoDoItem(b: Bolso, itemId: string, mes: string): { entrada: EntradaExtra; v: VinculoPago } | null {
+  for (const entrada of entradasDe(b)) {
+    const v = entrada.paga.find((x) => x.item_id === itemId && x.mes === mes)
+    if (v) return { entrada, v }
+  }
+  return null
+}
+
+/** RN385: entradas que podem pagar um item: do mês corrente, de até 12 meses atrás ou das próximas, da mais recente para a mais antiga. */
+export const entradasParaPagar = (b: Bolso, hoje: string): EntradaExtra[] =>
+  entradasDe(b).filter((e) => e.dia >= `${mudarMes(hoje, -12).slice(0, 7)}-01`).sort((x, y) => y.dia.localeCompare(x.dia))
+
+/** RN385: gastos do mês, de qualquer chave e sem outro vínculo, com o valor do item ou a descrição igual ao nome (critérios da RN360). */
+export function gastosParecidos(b: Bolso, item: ItemBolso, mes: string, expenses: Expense[]): Expense[] {
+  const usados = new Set(entradasDe(b).flatMap((e) => e.paga.filter((v) => !(v.item_id === item.id && v.mes === mes)).flatMap((v) => v.gastos)))
+  const custo = custoMensal(item.calculo)
+  return listaDeGastos(expenses, mes).filter((e) => !usados.has(e.id) && e.id !== idFixo(mes, item.id)
+    && (e.amount_cents === custo || (e.note !== null && nomeSemAcento(e.note) === nomeSemAcento(item.nome))))
+}
+
+/**
+ * RN385: liga o item do mês à entrada `alvo` (ou desliga, com `alvo` nulo). Tira o vínculo anterior do item naquele mês e os gastos
+ * escolhidos de qualquer outro vínculo; as entradas que mudam ganham `atualizado_em` novo.
+ */
+export function comVinculo(entradas: EntradaExtra[], itemId: string, mes: string, alvo: { entradaId: string; gastos: string[] } | null, agoraIso: string): EntradaExtra[] {
+  const gastos = new Set(alvo?.gastos ?? [])
+  return entradas.map((e) => {
+    let paga = e.paga.filter((v) => !(v.item_id === itemId && v.mes === mes)).map((v) => ({ ...v, gastos: v.gastos.filter((g) => !gastos.has(g)) }))
+    if (alvo && e.id === alvo.entradaId) paga = [...paga, { item_id: itemId, mes, gastos: [...gastos].slice(0, LIMITES_EXTRAS.gastosVinculo) }].slice(-LIMITES_EXTRAS.vinculos)
+    const mudou = JSON.stringify(paga) !== JSON.stringify(e.paga)
+    return mudou ? { ...e, paga, atualizado_em: agoraIso } : e
+  })
+}
+
+/** RN385: itens pagos com entrada no mês passado que continuam no plano deste mês, sem vínculo: voltaram à conta. */
+export function itensQueVoltaram(b: Bolso, hoje: string): string[] {
+  const mes = hoje.slice(0, 7)
+  const anterior = mudarMes(hoje, -1).slice(0, 7)
+  const nomes: string[] = []
+  for (const e of entradasDe(b)) {
+    for (const v of e.paga) {
+      if (v.mes !== anterior) continue
+      const item = b.itens.find((it) => it.id === v.item_id)
+      if (itemPagavel(item) && !vinculoDoItem(b, item.id, mes) && !nomes.includes(item.nome)) nomes.push(item.nome)
+    }
+  }
+  return nomes
 }

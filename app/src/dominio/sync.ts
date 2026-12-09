@@ -43,7 +43,8 @@ export const carimboDoDia = (day: string, hora: '00' | '12'): string => `${day}T
 
 /** Versão do conteúdo enviado, igual à do backup. Aparelho que recebe um formato maior para e pede atualização (RN159). */
 // 6: até 6 metas por dia e áreas próprias na configuração (Adendo 1, RN350); o app antigo para em vez de descartar registro um a um
-export const FORMATO = 6
+// 7: entradas extras, me devem e dados de extrato no bolso (Adendo 3); o app antigo apagaria esses campos ao regravar a configuração
+export const FORMATO = 7
 export type TabelaRemota = TabelaSync | typeof TABELA_CONFIG
 export const TABELAS_REMOTAS: readonly string[] = [...TABELAS_SYNC, TABELA_CONFIG]
 export type Conteudo = Record<string, unknown>

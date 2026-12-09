@@ -5,9 +5,12 @@ import { validarChave } from '../dominio/falar'
 import { ehDiaValido } from '../dominio/datas'
 import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS_SYNC, type Pendente, type TabelaSync } from '../dominio/sync'
 import {
-  efeitoNaMeta, ehFixo, fixosDoMes, gastoEditavel, idDeMeta, ignorarPar, itemDoFixo, MAX_METAS, mesmaMeta, metasConcluidasNoDia, origemDoArquivo, validarGasto, validarMeta,
-  type Bolso, type CamposGasto, type CamposMeta, type DobroIgnorado, type EfeitoMeta, type ErrosGasto, type ErrosMeta, type MetaPoupanca,
+  carimbarExtras, comExtrasDe, comVinculo, descricaoDoRecebi, efeitoNaMeta, ehDoExtrato, ehFixo, entradasDe, fixosDoMes, gastoEditavelNaTela, idDeMeta, ignorarPar, itemDoFixo,
+  janelaDoGasto, LIMITES_EXTRAS, MAX_METAS, meDevemDe, mesmaMeta, metasConcluidasNoDia, origemDoArquivo, validarEntrada, validarGasto, validarMeDevem, validarMeta,
+  type Bolso, type CamposEntrada, type CamposGasto, type CamposMeDevem, type CamposMeta, type DadosExtrato, type DobroIgnorado, type EfeitoMeta, type EntradaExtra,
+  type ErrosEntrada, type ErrosGasto, type ErrosMeDevem, type ErrosMeta, type MeDevem, type MetaPoupanca,
 } from '../dominio/bolso'
+import { juntarIgnorados, type PlanoImportacao } from '../dominio/extrato'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
 import type { ResultadoArea } from '../dominio/areas'
 import { lerResumoSync, META_SYNC, type ResumoSync } from './sync-estado'
@@ -190,7 +193,8 @@ const META_CHAVE = 'ia_chave_anthropic'
 const META_ESTADO = 'ia_estado'
 const META_AVISO = 'ia_aviso_aceito'
 const META_PERGUNTAR = 'ia_perguntar_aceito'
-const META_PERGUNTAR_BOLSO = 'ia_perguntar_bolso_aceito'
+// versionado: o Adendo 3 manda também entradas extras e quem te deve, e o aceite é pedido de novo uma vez (RN394)
+const META_PERGUNTAR_BOLSO = 'ia_perguntar_bolso_aceito_v2'
 // versionado: um texto novo do aviso da voz troca a chave, e o aceite antigo deixa de valer
 const META_VOZ = 'ia_voz_aceito_v1'
 const ESTADOS_CHAVE: readonly string[] = ['ativa', 'nao_testada', 'recusada']
@@ -533,7 +537,7 @@ async function gastoParaAlterar(tx: Tx, original: Expense, hoje: string): Promis
   const atual = await tx.objectStore('expenses').get(original.id)
   if (!atual) return { estado: 'sumiu' }
   if (atual.updated_at !== original.updated_at) return { estado: 'mudou', atual }
-  if (!gastoEditavel(atual, hoje)) return { estado: 'fora' }
+  if (!gastoEditavelNaTela(atual, hoje)) return { estado: 'fora' }
   return atual
 }
 
@@ -548,7 +552,7 @@ export async function editarGasto(db: Banco, original: Expense, campos: CamposGa
     await tx.done
     return atual
   }
-  const v = validarGasto(campos, hoje, atual.category)
+  const v = validarGasto(campos, hoje, atual.category, janelaDoGasto(atual, hoje))
   if (!v.ok) {
     await tx.done
     return { estado: 'invalido', erros: v.erros }
@@ -572,6 +576,8 @@ export async function apagarGasto(db: Banco, original: Expense, hoje: string): P
     return atual
   }
   await apagar(tx, 'expenses', atual.id)
+  // RN376: gasto do extrato apagado não volta ao reimportar
+  if (ehDoExtrato(atual)) await mudarIgnorados(tx, [atual.id], [])
   await tx.done
   return { estado: 'ok', antes: atual, depois: null }
 }
@@ -589,6 +595,7 @@ export async function desfazerGasto(db: Banco, antes: Expense | null, depois: Ex
   if (intacto) {
     if (antes) await gravar(tx, 'expenses', antes)
     else await apagar(tx, 'expenses', id)
+    if (antes && !depois && ehDoExtrato(antes)) await mudarIgnorados(tx, [], [antes.id])
   }
   await tx.done
   return intacto
@@ -652,7 +659,9 @@ export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: s
   const atual = guardada.bolso
   // RN349: com áreas próprias no aparelho, elas ficam e as do arquivo são ignoradas (mesma lógica das metas)
   const comAreas = guardada.areas_proprias.length ? { ...c, areas_proprias: guardada.areas_proprias } : c
-  const novo = comAreas.bolso && arquivo !== undefined ? { ...comAreas.bolso, origem: origemDoArquivo(arquivo, agora()) } : comAreas.bolso
+  const doArquivo = comAreas.bolso && arquivo !== undefined ? { ...comAreas.bolso, origem: origemDoArquivo(arquivo, agora()) } : comAreas.bolso
+  // RN393: entradas extras, me devem e dados de extrato são do aparelho; os do arquivo são ignorados
+  const novo = doArquivo ? comExtrasDe(doArquivo, atual) : doArquivo
   const bolso = await gravarConfig(tx, novo && atual ? { ...comAreas, bolso: { ...novo, metas: atual.metas } } : { ...comAreas, bolso: novo })
   await gerarFixosTx(tx, bolso, hoje)
   await tx.done
@@ -920,6 +929,294 @@ function lerMarcas(r: { value: string } | undefined): DobroIgnorado[] {
   } catch {
     return []
   }
+}
+
+// ---------- extrato do banco (Adendo 3, RN376 a RN378) ----------
+
+/** RN376: `id` de linhas do extrato deixadas de fora: só neste aparelho, fora de `Dados`, do backup e da sincronização. */
+const META_EXTRATO_IGNORADOS = 'extrato_ignorados'
+function lerLista(r: { value: string } | undefined): string[] {
+  try {
+    const lido: unknown = JSON.parse(r?.value ?? '[]')
+    return Array.isArray(lido) ? lido.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+export async function lerExtratoIgnorados(db: Banco): Promise<string[]> {
+  return lerLista(await db.get('meta', META_EXTRATO_IGNORADOS))
+}
+async function mudarIgnorados(tx: Tx, ignorar: string[], reativar: string[]): Promise<string[]> {
+  const meta = tx.objectStore('meta')
+  const antes = lerLista(await meta.get(META_EXTRATO_IGNORADOS))
+  await meta.put({ key: META_EXTRATO_IGNORADOS, value: JSON.stringify(juntarIgnorados(antes, ignorar, reativar)) })
+  return antes
+}
+
+/** O bastante para o "Desfazer" da importação: os gastos como gravados, as entradas e os me devem criados e as listas de antes. */
+export interface DesfazerImportacao {
+  gastos: Expense[]
+  entradas: Pick<EntradaExtra, 'id' | 'atualizado_em'>[]
+  meDevem: Pick<MeDevem, 'id' | 'atualizado_em'>[]
+  extratoAntes: DadosExtrato | null | undefined
+  ignoradosAntes: string[]
+}
+export interface ResultadoImportacao { gastos: number; entradas: number; meDevem: number; jaEstavam: number; desfazer: DesfazerImportacao }
+
+/** Roda numa transação só; qualquer falha no meio desfaz tudo e segue para quem chamou (RN378: "Nada foi alterado."). */
+async function naTx<R>(db: Banco, acao: (tx: Tx) => Promise<R>): Promise<R> {
+  const tx = abrirTx(db)
+  try {
+    const r = await acao(tx)
+    await tx.done
+    return r
+  } catch (e) {
+    tx.done.catch(() => { /* a falha já segue para quem chamou */ })
+    try { tx.abort() } catch { /* a transação já tinha sido desfeita */ }
+    throw e
+  }
+}
+
+/** Grava o Bolso com lápide do que saiu e carimbo novo no que mudou, para a junção entre aparelhos (`juntarExtras`). */
+async function gravarBolso(tx: Tx, bolso: Bolso) {
+  const c = await configDaTx(tx)
+  await tx.objectStore('meta').put({ key: ID_CONFIG, value: JSON.stringify({ ...c, bolso: carimbarExtras(c.bolso, bolso, agora()) }) })
+  await pendenciaDaConfig(tx)
+}
+
+/**
+ * RN378: grava a prévia numa transação. Relê cada `id` antes de gravar: o que chegou pela sincronização com a prévia aberta é pulado.
+ * Não chama `recalcularXp`, não cria aporte nem fixo e não mexe em metas nem em check-in (gasto importado não dá XP, RN295).
+ */
+export function importarExtrato(db: Banco, plano: PlanoImportacao): Promise<ResultadoImportacao> {
+  return naTx(db, async (tx) => {
+    const store = tx.objectStore('expenses')
+    const gastos: Expense[] = []
+    let jaEstavam = 0
+    for (const g of plano.gastos) {
+      if (await store.get(g.id)) {
+        jaEstavam++
+        continue
+      }
+      await gravar(tx, 'expenses', g)
+      const gravado = await store.get(g.id)
+      if (gravado) gastos.push(gravado)
+    }
+    const bolso = (await configDaTx(tx)).bolso
+    let entradas: EntradaExtra[] = []
+    let meDevem: MeDevem[] = []
+    const extratoAntes = bolso?.extrato
+    if (bolso) {
+      const atuais = entradasDe(bolso)
+      const devedores = meDevemDe(bolso)
+      entradas = plano.entradas.filter((e) => !atuais.some((x) => x.id === e.id)).slice(0, Math.max(0, LIMITES_EXTRAS.entradas - atuais.length))
+      jaEstavam += plano.entradas.length - entradas.length
+      meDevem = plano.meDevem.filter((m) => !devedores.some((x) => x.id === m.id)).slice(0, Math.max(0, LIMITES_EXTRAS.meDevem - devedores.length))
+      await gravarBolso(tx, { ...bolso, entradas_extras: [...atuais, ...entradas], me_devem: [...devedores, ...meDevem], extrato: plano.extrato })
+    }
+    const ignoradosAntes = await mudarIgnorados(tx, plano.ignorar, plano.reativar)
+    return {
+      gastos: gastos.length, entradas: entradas.length, meDevem: meDevem.length, jaEstavam,
+      desfazer: {
+        gastos, entradas: entradas.map(({ id, atualizado_em }) => ({ id, atualizado_em })), meDevem: meDevem.map(({ id, atualizado_em }) => ({ id, atualizado_em })),
+        extratoAntes, ignoradosAntes,
+      },
+    }
+  })
+}
+
+/** RN378: desfaz a importação, numa transação. O que mudou depois fica; devolve quantos gastos voltaram e quantos ficaram. */
+export function desfazerImportacao(db: Banco, d: DesfazerImportacao): Promise<{ desfeitos: number; mudaram: number }> {
+  return naTx(db, async (tx) => {
+    let mudaram = 0
+    for (const g of d.gastos) {
+      const atual = await tx.objectStore('expenses').get(g.id)
+      if (atual && atual.updated_at === g.updated_at) await apagar(tx, 'expenses', g.id)
+      else if (atual) mudaram++
+    }
+    const bolso = (await configDaTx(tx)).bolso
+    if (bolso) {
+      const intacta = (lista: { id: string; atualizado_em: string }[], x: { id: string; atualizado_em: string }) => lista.some((y) => y.id === x.id && y.atualizado_em === x.atualizado_em)
+      const novo: Bolso = {
+        ...bolso,
+        entradas_extras: entradasDe(bolso).filter((e) => !intacta(d.entradas, e)),
+        me_devem: meDevemDe(bolso).filter((m) => !intacta(d.meDevem, m)),
+      }
+      // o extrato volta ao de antes, mas fica com a chave das impressões; sumir com ele não chegaria aos outros aparelhos (a junção soma)
+      const chave = bolso.extrato?.chave
+      novo.extrato = { ...(d.extratoAntes ?? { contas_proprias: [], fontes_salario: [], periodos: [] }), ...(chave ? { chave } : {}) }
+      await gravarBolso(tx, novo)
+    }
+    await tx.objectStore('meta').put({ key: META_EXTRATO_IGNORADOS, value: JSON.stringify(d.ignoradosAntes) })
+    return { desfeitos: d.gastos.length - mudaram, mudaram }
+  })
+}
+
+// ---------- entradas extras e "me devem" na tela (Adendo 3, RN381 a RN392) ----------
+// Moram em `bolso`, na configuração: cada ação relê a configuração na transação, troca só a lista e anota a pendência dela.
+
+export type ResultadoEntrada =
+  | { estado: 'ok'; antes: EntradaExtra | null; depois: EntradaExtra | null }
+  | { estado: 'mudou'; atual: EntradaExtra }
+  | { estado: 'sumiu' }
+  | { estado: 'limite' }
+  | { estado: 'sem_orcamento' }
+  | { estado: 'invalido'; erros: ErrosEntrada }
+
+/** Relê a entrada e confere se ainda é a que a folha abriu (RN384: "mudou em outro aparelho"). */
+function entradaParaAlterar(bolso: Bolso, original: EntradaExtra): EntradaExtra | Exclude<ResultadoEntrada, { estado: 'ok' }> {
+  const atual = entradasDe(bolso).find((e) => e.id === original.id)
+  if (!atual) return { estado: 'sumiu' }
+  if (atual.atualizado_em !== original.atualizado_em) return { estado: 'mudou', atual }
+  return atual
+}
+
+/** RN381 e RN384: cria (`original` nulo) ou edita a entrada. Editar mantém `id`, tipo de recebimento, `me_devem_id` e "pago com". */
+export function salvarEntrada(db: Banco, campos: CamposEntrada, original: EntradaExtra | null, hoje: string): Promise<ResultadoEntrada> {
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso) return { estado: 'sem_orcamento' }
+    const lista = entradasDe(bolso)
+    const atual = original ? entradaParaAlterar(bolso, original) : null
+    if (atual && 'estado' in atual) return atual
+    if (!atual && lista.length >= LIMITES_EXTRAS.entradas) return { estado: 'limite' }
+    const v = validarEntrada(campos, hoje, atual?.tipo)
+    if (!v.ok) return { estado: 'invalido', erros: v.erros }
+    const depois: EntradaExtra = atual
+      ? { ...atual, ...v.entrada, atualizado_em: agora() }
+      : { id: crypto.randomUUID(), ...v.entrada, me_devem_id: null, paga: [], atualizado_em: agora() }
+    await gravarBolso(tx, { ...bolso, entradas_extras: atual ? lista.map((e) => (e.id === atual.id ? depois : e)) : [...lista, depois] })
+    return { estado: 'ok', antes: atual, depois }
+  })
+}
+
+/** RN384: apaga sem perguntar (a tela confirma antes só quando a entrada paga um item). */
+export function apagarEntrada(db: Banco, original: EntradaExtra): Promise<ResultadoEntrada> {
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso) return { estado: 'sem_orcamento' }
+    const atual = entradaParaAlterar(bolso, original)
+    if ('estado' in atual) return atual
+    await gravarBolso(tx, { ...bolso, entradas_extras: entradasDe(bolso).filter((e) => e.id !== atual.id) })
+    return { estado: 'ok', antes: atual, depois: null }
+  })
+}
+
+/** "Desfazer" de criar, editar, apagar ou receber (um nível): volta a `antes` se a entrada ainda é o `depois` da ação. */
+export function desfazerEntrada(db: Banco, antes: EntradaExtra | null, depois: EntradaExtra | null): Promise<boolean> {
+  const id = antes?.id ?? depois?.id
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso || !id) return false
+    const lista = entradasDe(bolso)
+    const atual = lista.find((e) => e.id === id) ?? null
+    const intacta = depois ? atual?.atualizado_em === depois.atualizado_em : atual === null
+    if (!intacta) return false
+    const sem = lista.filter((e) => e.id !== id)
+    await gravarBolso(tx, { ...bolso, entradas_extras: antes ? (atual ? lista.map((e) => (e.id === id ? antes : e)) : [...sem, antes]) : sem })
+    return true
+  })
+}
+
+/**
+ * RN385: liga o item do mês à entrada (ou desliga, com `alvo` nulo). Devolve o vínculo que o item tinha, para o "Desfazer".
+ * Sem orçamento ou sem a entrada, devolve `undefined` e não grava.
+ */
+export function vincularItem(db: Banco, itemId: string, mes: string, alvo: { entradaId: string; gastos: string[] } | null): Promise<{ entradaId: string; gastos: string[] } | null | undefined> {
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso) return undefined
+    const lista = entradasDe(bolso)
+    if (alvo && !lista.some((e) => e.id === alvo.entradaId)) return undefined
+    const anterior = lista.flatMap((e) => e.paga.filter((v) => v.item_id === itemId && v.mes === mes).map((v) => ({ entradaId: e.id, gastos: v.gastos })))[0] ?? null
+    await gravarBolso(tx, { ...bolso, entradas_extras: comVinculo(lista, itemId, mes, alvo, agora()) })
+    return anterior
+  })
+}
+
+export type ResultadoMeDevem =
+  | { estado: 'ok'; antes: MeDevem | null; depois: MeDevem | null; ligadas: string[] }
+  | { estado: 'mudou'; atual: MeDevem }
+  | { estado: 'sumiu' }
+  | { estado: 'limite' }
+  | { estado: 'sem_orcamento' }
+  | { estado: 'invalido'; erros: ErrosMeDevem }
+
+function meDevemParaAlterar(bolso: Bolso, original: MeDevem): MeDevem | Exclude<ResultadoMeDevem, { estado: 'ok' }> {
+  const atual = meDevemDe(bolso).find((m) => m.id === original.id)
+  if (!atual) return { estado: 'sumiu' }
+  if (atual.atualizado_em !== original.atualizado_em) return { estado: 'mudou', atual }
+  return atual
+}
+
+/** RN390 e RN392: cria ou edita; quanto não fica menor que o já recebido. */
+export function salvarMeDevem(db: Banco, campos: CamposMeDevem, original: MeDevem | null, hoje: string): Promise<ResultadoMeDevem> {
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso) return { estado: 'sem_orcamento' }
+    const lista = meDevemDe(bolso)
+    const atual = original ? meDevemParaAlterar(bolso, original) : null
+    if (atual && 'estado' in atual) return atual
+    if (!atual && lista.length >= LIMITES_EXTRAS.meDevem) return { estado: 'limite' }
+    const recebido = atual ? entradasDe(bolso).filter((e) => e.me_devem_id === atual.id).reduce((s, e) => s + e.valor_cents, 0) : 0
+    const v = validarMeDevem(campos, hoje, recebido)
+    if (!v.ok) return { estado: 'invalido', erros: v.erros }
+    const depois: MeDevem = atual ? { ...atual, ...v.meDevem, atualizado_em: agora() } : { id: crypto.randomUUID(), ...v.meDevem, atualizado_em: agora() }
+    await gravarBolso(tx, { ...bolso, me_devem: atual ? lista.map((m) => (m.id === atual.id ? depois : m)) : [...lista, depois] })
+    return { estado: 'ok', antes: atual, depois, ligadas: [] }
+  })
+}
+
+/** RN392: apaga sem perguntar; as entradas de recebimentos já feitos ficam, sem `me_devem_id` (`ligadas` serve ao "Desfazer"). */
+export function apagarMeDevem(db: Banco, original: MeDevem): Promise<ResultadoMeDevem> {
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso) return { estado: 'sem_orcamento' }
+    const atual = meDevemParaAlterar(bolso, original)
+    if ('estado' in atual) return atual
+    const ligadas = entradasDe(bolso).filter((e) => e.me_devem_id === atual.id).map((e) => e.id)
+    await gravarBolso(tx, {
+      ...bolso,
+      me_devem: meDevemDe(bolso).filter((m) => m.id !== atual.id),
+      entradas_extras: entradasDe(bolso).map((e) => (e.me_devem_id === atual.id ? { ...e, me_devem_id: null } : e)),
+    })
+    return { estado: 'ok', antes: atual, depois: null, ligadas }
+  })
+}
+
+/** "Desfazer" do criar, editar ou apagar um me devem; o apagar volta a ligar os recebimentos. */
+export function desfazerMeDevem(db: Banco, antes: MeDevem | null, depois: MeDevem | null, ligadas: string[]): Promise<boolean> {
+  const id = antes?.id ?? depois?.id
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso || !id) return false
+    const lista = meDevemDe(bolso)
+    const atual = lista.find((m) => m.id === id) ?? null
+    const intacto = depois ? atual?.atualizado_em === depois.atualizado_em : atual === null
+    if (!intacto) return false
+    const sem = lista.filter((m) => m.id !== id)
+    await gravarBolso(tx, {
+      ...bolso,
+      me_devem: antes ? (atual ? lista.map((m) => (m.id === id ? antes : m)) : [...sem, antes]) : sem,
+      entradas_extras: entradasDe(bolso).map((e) => (antes && ligadas.includes(e.id) && e.me_devem_id === null ? { ...e, me_devem_id: antes.id } : e)),
+    })
+    return true
+  })
+}
+
+/** RN391: "Recebi" cria a entrada "Irmão (me devia)" com o `me_devem_id`; o valor já vem conferido contra o que falta. */
+export function receberMeDevem(db: Banco, original: MeDevem, cents: number, dia: string): Promise<ResultadoEntrada> {
+  return naTx(db, async (tx) => {
+    const bolso = (await configDaTx(tx)).bolso
+    if (!bolso) return { estado: 'sem_orcamento' }
+    const m = meDevemDe(bolso).find((x) => x.id === original.id)
+    if (!m) return { estado: 'sumiu' }
+    const lista = entradasDe(bolso)
+    if (lista.length >= LIMITES_EXTRAS.entradas) return { estado: 'limite' }
+    const depois: EntradaExtra = { id: crypto.randomUUID(), dia, valor_cents: cents, descricao: descricaoDoRecebi(m), tipo: 'me_devem', me_devem_id: m.id, paga: [], atualizado_em: agora() }
+    await gravarBolso(tx, { ...bolso, entradas_extras: [...lista, depois] })
+    return { estado: 'ok', antes: null, depois }
+  })
 }
 
 // ---------- agenda: eventos, séries e exceções (RN184 a RN186, RN194 a RN197, RN225, RN230) ----------

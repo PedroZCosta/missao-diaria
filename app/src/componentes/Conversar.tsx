@@ -49,7 +49,7 @@ export function AvisoPerguntar() {
         <li>Hoje: os check-ins de hoje e de ontem, as médias de 7 dias (sono, energia, água e peso), as metas do dia, a sequência e a agenda de hoje (título, horário e área);</li>
         <li>Semana: os check-ins dos últimos 14 dias (sono, energia, treino, dieta, água, peso e metas do dia);</li>
         <li>Agenda: seus eventos dos próximos 30 dias (título, dia, horário, duração e área);</li>
-        <li>Bolso: o mês atual (renda, orçamento por categoria e metas de poupança) e os gastos deste mês e do mês passado, com a descrição que você escreveu em cada um.</li>
+        <li>Bolso: o mês atual (renda, orçamento por categoria, metas de poupança, entradas extras e quem te deve, com o que cada um deve) e os gastos deste mês e do mês passado, com a descrição de cada um. De outras pessoas (Pix importado do extrato e quem te deve) vai só o primeiro nome.</li>
       </ul>
       <p>Não envia: seu nome, as notas dos eventos, os nomes dos itens do orçamento, o XP, os meses mais antigos do Bolso, o backup, a conta de sincronização nem a chave. O que você escrever na pergunta vai como está. Os títulos dos eventos e das metas, os nomes das áreas e das metas de poupança e a descrição dos gastos vão como foram escritos.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a pergunta, o resumo e a resposta para melhorar os produtos dele,</b> e revisores humanos podem ler esse conteúdo. Se isso incomoda, ative o faturamento no projeto da chave ou não use o Perguntar.</p>
@@ -64,7 +64,8 @@ export function AvisoPerguntar() {
 export function AvisoPerguntarBolso() {
   return (
     <>
-      <p>No assunto Bolso, a IA agora pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app passa a enviar também a descrição de cada gasto e os gastos do mês passado.</p>
+      <p>Para responder, vão para a IA os seus gastos, metas, entradas extras e quem te deve, com o que cada um deve. Nada disso fica salvo lá.</p>
+      <p style={{ marginTop: 8 }}>No assunto Bolso, a IA pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app envia também a descrição de cada gasto e os gastos do mês passado.</p>
       <p style={{ marginTop: 8 }}>Ela não grava nada sozinha: só o seu toque em "Confirmar" grava, e dá para desfazer.</p>
     </>
   )
