@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { FalarBolso } from '../componentes/FalarBolso'
 import { Icone } from '../componentes/Icone'
-import { ajustarFixo, desfazerAporte, registrarAporte, removerFixo } from '../dados/banco'
+import {
+  ajustarFixo, apagarGasto, desfazerAporte, desfazerGasto, desfazerIgnorarDobro, ignorarDobro, lerDobrosIgnorados, registrarAporte, removerFixo,
+} from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { gastosDoMes, xpDoDia } from '../dados/derivados'
 import {
-  CHAVES, CHAVES_ORCAMENTO, ehFixo, ERRO_LIMITE_METAS, estadoMeta, fixosDoMes, itemDoFixo, MAX_METAS, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte,
-  type Bolso as BolsoCfg, type MetaPoupanca,
+  CHAVES, CHAVES_ORCAMENTO, contaDaSobra, custoMensal, ehFixo, ERRO_LIMITE_METAS, estadoMeta, fixosDoMes, itemDoFixo, marcaDoPar, MAX_METAS, oQueMaisPesa,
+  provaveisRepetidos, resumoDoMes, textoDaOrigem, validarAporte,
+  type Bolso as BolsoCfg, type ChaveOrcamento, type ContaSobra, type DobroIgnorado, type FixoDoMes, type LinhaSobra, type MetaPoupanca, type ParRepetido, type TipoSobra,
 } from '../dominio/bolso'
 import { diaCurto, nomeMes, somarDias } from '../dominio/datas'
 import { lerReais, reais } from '../dominio/dinheiro'
@@ -121,6 +124,9 @@ type Dlg =
   | { tipo: 'aportes'; metaId: string; nome: string; desfazer: SavingsDeposit | null }
   // folha de meta: `meta` nulo é "Nova meta"; `aviso` aparece quando ela recarrega com a versão de outro aparelho (RN307)
   | { tipo: 'meta'; meta: MetaPoupanca | null; aviso: string }
+  // folha "De onde vem" (Adendo 2): `ver` abre o que está por trás de uma linha, sem sair da folha
+  | { tipo: 'sobra'; aba: TipoSobra; ver: VerSobra }
+type VerSobra = null | 'renda' | 'aportes' | 'metas' | ChaveOrcamento
 
 /** Barra de planejado contra real: até 85% em destaque, até 100% em aviso, acima em erro com o tique do plano. */
 function Barra({ pct, rotulo, cor, grossa = false }: { pct: number; rotulo: string; cor?: string; grossa?: boolean }) {
@@ -148,12 +154,22 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const r = resumoDoMes(bolso, dados.expenses, dados.savings_deposits, mes)
   const [dlg, setDlg] = useState<Dlg | null>(null)
   const fechar = () => setDlg(null)
+  const [filtro, setFiltro] = useState<ChaveOrcamento | null>(null)
+  const [ignorados, setIgnorados] = useState<DobroIgnorado[]>([])
+  const [maisAvisos, setMaisAvisos] = useState(false)
+  const avisos = useRef<HTMLDivElement>(null)
+  const ocupado = useRef(false) // toque duplo em "Apagar o repetido" apaga uma vez só
+  const recarregarIgnorados = useCallback(() => lerDobrosIgnorados(ctx.db).then(setIgnorados, () => setIgnorados([])), [ctx.db])
+  useEffect(() => { void recarregarIgnorados() }, [recarregarIgnorados])
 
   // fixos do mês: os já lançados (mesmo de item que mudou depois, RN45) e os que ainda vão entrar
   const lancados = dados.expenses.filter((e) => ehFixo(e) && e.day.startsWith(mes)).sort((a, b) => a.day.localeCompare(b.day))
   const removidos = new Set(dados.fixed_removals.filter((m) => m.mes === mes).map((m) => m.item_id))
   const pendentes = fixosDoMes(bolso, hoje).filter((f) => !lancados.some((e) => e.id === f.id) && !removidos.has(f.item.id))
-  const dobros = possiveisDobros(dados.expenses, mes)
+  const marcasRemovidas = dados.fixed_removals.filter((m) => m.mes === mes)
+  const pares = provaveisRepetidos(dados.expenses, bolso, mes, ignorados)
+  const paresVisiveis = maisAvisos ? pares : pares.slice(0, 3)
+  const somaDe = (l: { valor: number }[]) => l.reduce((s, x) => s + x.valor, 0)
 
   const idsConfig = new Set(bolso.metas.map((m) => m.id))
   const ativas = bolso.metas.filter((m) => m.ativa)
@@ -163,7 +179,68 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const fora = [...new Set(dados.savings_deposits.map((a) => a.meta_id))].filter((id) => !idsConfig.has(id))
   const categorias = CHAVES.filter((k) => r.planejadoPorChave[k] > 0 || r.realPorChave[k] > 0)
   const mesEstourado = r.planejado > 0 && r.real > r.planejado
-  const prevista = sobraPrevista(r)
+  // RN356: a folha e o topo usam a mesma conta; o número grande é o total da aba "Prevista"
+  const contas = {
+    prevista: contaDaSobra('prevista', r, bolso, dados.expenses, dados.savings_deposits, mes),
+    real: contaDaSobra('real', r, bolso, dados.expenses, dados.savings_deposits, mes),
+    planejada: contaDaSobra('planejada', r, bolso, dados.expenses, dados.savings_deposits, mes),
+  }
+  const prevista = contas.prevista.total
+  const rendaZero = r.renda === 0 && (r.real > 0 || r.aportesNoMes > 0 || r.aportesPlanejados > 0)
+  const abrirSobra = (aba: TipoSobra) => setDlg({ tipo: 'sobra', aba, ver: null })
+  const filtrar = (k: ChaveOrcamento) => {
+    fechar()
+    setFiltro(k)
+  }
+  const irParaAvisos = () => {
+    fechar()
+    setMaisAvisos(true)
+    // depois de a folha fechar, que devolve o foco a quem a abriu
+    window.setTimeout(() => {
+      avisos.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      avisos.current?.focus({ preventScroll: true })
+    }, 100)
+  }
+
+  /** RN361: apaga o gasto à mão do par pelo caminho do "Apagar" (lápide e conferência na transação), com "Desfazer". */
+  async function apagarRepetido(p: ParRepetido) {
+    if (ocupado.current) return
+    ocupado.current = true
+    try {
+      const res = await apagarGasto(ctx.db, p.manual, hoje)
+      await ctx.recarregar()
+      if (res.estado === 'ok') {
+        ctx.avisarComAcao('Gasto repetido apagado.', 'Desfazer', () => void desfazerApagar(res.antes))
+      } else if (res.estado === 'mudou') ctx.avisar('Este gasto mudou em outro aparelho. Confira e salve de novo.', 'erro')
+      else if (res.estado === 'sumiu') ctx.avisar('Este gasto não existe mais.', 'erro')
+      else ctx.avisar('Este gasto saiu do período editável.', 'erro')
+    } catch {
+      ctx.avisar('Não consegui salvar. Tente de novo.', 'erro')
+    } finally {
+      ocupado.current = false
+    }
+  }
+  async function desfazerApagar(antes: Expense | null) {
+    try {
+      const ok = await desfazerGasto(ctx.db, antes, null)
+      await ctx.recarregar()
+      if (ok) ctx.avisar('Gasto de volta.')
+      else ctx.avisar('Não deu para desfazer: este gasto mudou em outro aparelho.', 'erro')
+    } catch {
+      ctx.avisar('Não consegui desfazer. Tente de novo.', 'erro')
+    }
+  }
+  /** RN362: cala o aviso do par só neste aparelho, com "Desfazer". */
+  async function naoRepetido(p: ParRepetido) {
+    const marca = marcaDoPar(p, mes)
+    try {
+      await ignorarDobro(ctx.db, marca, hoje)
+      await recarregarIgnorados()
+      ctx.avisarComAcao('Aviso escondido.', 'Desfazer', () => void desfazerIgnorarDobro(ctx.db, marca).then(recarregarIgnorados, () => ctx.avisar('Não consegui desfazer. Tente de novo.', 'erro')))
+    } catch {
+      ctx.avisar('Não consegui salvar. Tente de novo.', 'erro')
+    }
+  }
   const usoMes = r.planejado > 0 ? (r.real / r.planejado) * 100 : r.real > 0 ? Infinity : 0
 
   return (
@@ -172,12 +249,14 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
       <div className="coluna">
       <h2 className="so-pc">Resumo do mês</h2>
       <section className="card dest">
-        <div className="destaque">
+        <button type="button" className="destaque toca" onClick={() => abrirSobra('prevista')}
+          aria-label={`Sobra prevista no fim do mês, ${reais(prevista)}${prevista < 0 ? `, faltam ${reais(-prevista)}` : ''}. Ver de onde vem`}>
           <small>Sobra prevista no fim do mês</small>
           <b className={`num ${prevista < 0 ? 'over' : ''}`}>{reais(prevista)}</b>
           {prevista < 0 && <span className="falta">faltam {reais(-prevista)}</span>}
-          <p className="help" style={{ marginTop: 2 }}>se o resto do mês seguir o plano</p>
-        </div>
+          <span className="help" style={{ marginTop: 2, display: 'block' }}>se o resto do mês seguir o plano</span>
+        </button>
+        <button type="button" className="ghost deonde" onClick={() => abrirSobra('prevista')}>De onde vem este número?</button>
         <p className="row num" style={{ marginTop: 14, fontSize: 15 }}>
           <span className="sp">Gasto até hoje <b>{reais(r.real)}</b> <span className="mut">de {reais(r.planejado)} planejado</span></span>
         </p>
@@ -189,10 +268,14 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           <summary>Ver detalhes</summary>
           <div className="kpis" style={{ marginTop: 0, marginBottom: 4 }}>
             <div><small>Renda</small><b className="num">{reais(r.renda)}</b></div>
-            <div><small>Sobra real</small><Sobra cents={r.sobraReal} /></div>
-            <div><small>Sobra planejada</small><Sobra cents={r.sobraPlanejada} /></div>
+            <button type="button" className="kpi-toca" onClick={() => abrirSobra('real')} aria-label={`Sobra real, ${reais(contas.real.total)}. Ver de onde vem`}>
+              <small>Sobra real</small><Sobra cents={contas.real.total} />
+            </button>
+            <button type="button" className="kpi-toca" onClick={() => abrirSobra('planejada')} aria-label={`Sobra planejada, ${reais(contas.planejada.total)}. Ver de onde vem`}>
+              <small>Sobra planejada</small><Sobra cents={contas.planejada.total} />
+            </button>
           </div>
-          <p className="help">Sobra real é a renda menos o que já saiu. Sobra planejada segue só o plano.</p>
+          <p className="help">Sobra real é a renda menos o que já saiu. Sobra planejada segue só o plano. Toque numa delas para ver de onde vem.</p>
         </details>
       </section>
 
@@ -201,14 +284,29 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           <Icone nome="alert" /><span>Suas metas pedem {reais(r.metasPedemAMais)} a mais do que sobra por mês.</span>
         </div>
       )}
-      {dobros.map((e) => (
-        <div key={e.id} className="banner" role="status" style={{ marginTop: 12, marginBottom: 0, flexWrap: 'wrap' }}>
-          <Icone nome="alert" /><span className="sp">Possível lançamento em dobro em {e.category} ({reais(e.amount_cents)}).</span>
-          <button type="button" className="ghost" onClick={() => setDlg({ tipo: 'fixo', gasto: e, remover: true })}>Remover o automático</button>
+      {rendaZero && (
+        <div className="banner" role="status" style={{ marginTop: 12, marginBottom: 0 }}>
+          <Icone nome="alert" /><span>Seu orçamento está com renda {reais(0)}. Confira o arquivo importado.</span>
         </div>
-      ))}
+      )}
+      <div ref={avisos} tabIndex={-1} className="avisos-rep">
+        {paresVisiveis.map((p) => (
+          <div key={`${p.fixo.id}:${p.manual.id}`} className="banner repetido" role="status">
+            <Icone nome="alert" />
+            <span className="sp">
+              Provável lançamento repetido: {p.nome} entrou automático em {diaCurto(p.fixo.day)} ({reais(p.fixo.amount_cents)}) e você lançou "{p.manual.note ?? p.manual.category}" em {diaCurto(p.manual.day)} ({reais(p.manual.amount_cents)}).
+              {p.valoresDiferentes && ' Os valores são diferentes: confira qual está certo.'}
+            </span>
+            <span className="acoes-rep">
+              <button type="button" className="btn2 danger" onClick={() => void apagarRepetido(p)}>Apagar o repetido</button>
+              <button type="button" className="ghost" onClick={() => void naoRepetido(p)}>Não é repetido</button>
+            </span>
+          </div>
+        ))}
+        {pares.length > paresVisiveis.length && <button type="button" className="ghost" onClick={() => setMaisAvisos(true)}>Ver mais {pares.length - paresVisiveis.length}</button>}
+      </div>
 
-      <GastosDoMes ctx={ctx} aoAbrirFixo={(e) => setDlg({ tipo: 'fixo', gasto: e, remover: false })} />
+      <GastosDoMes ctx={ctx} aoAbrirFixo={(e) => setDlg({ tipo: 'fixo', gasto: e, remover: false })} filtro={filtro} aoLimparFiltro={() => setFiltro(null)} />
 
       </div>
       <div className="coluna">
@@ -247,7 +345,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           const soma = gastos.length === 1 && gastos[0] === nome ? '' : listaDe(gastos)
           return (
             <div key={k} className="cat">
-              <div className="row"><span className="sp">{nome}{soma && <small>{soma}</small>}</span><span className="num">{reais(real)} <span className="mut">de {reais(plan)}</span></span></div>
+              <button type="button" className="row cat-toca" onClick={() => filtrar(k)} aria-label={`${nome}: ${reais(real)} de ${reais(plan)}. Ver gastos`}>
+                <span className="sp">{nome}{soma && <small>{soma}</small>}</span><span className="num">{reais(real)} <span className="mut">de {reais(plan)}</span></span>
+              </button>
               <Barra pct={pct} cor={plan === 0 ? 'var(--er)' : corDoUso(pct)}
                 rotulo={`${nome}: ${reais(real)} de ${reais(plan)}${acima ? ', acima do planejado' : plan === 0 ? ', fora do plano' : perto ? ', perto do limite' : ''}`} />
               {acima && <p className="aviso over"><Icone nome="alert" />{reais(real - plan)} acima do planejado</p>}
@@ -258,21 +358,35 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         })}
       </section>
 
-      {(lancados.length > 0 || pendentes.length > 0) && (
+      {(lancados.length > 0 || pendentes.length > 0 || marcasRemovidas.length > 0) && (
         <>
           <h2>Fixos do mês</h2>
           <section className="card" style={{ padding: '4px 16px' }}>
-            {lancados.map((e) => (
-              <button key={e.id} type="button" className="leg" style={{ width: '100%', textAlign: 'left' }} onClick={() => setDlg({ tipo: 'fixo', gasto: e, remover: false })}
-                aria-label={`${e.note ?? itemDoFixo(e.id)}, lançado em ${diaCurto(e.day)}, ${reais(e.amount_cents)}. Ajustar ou remover`}>
-                <span className="nm">{e.note ?? itemDoFixo(e.id)}<br /><small className="mut">{diaCurto(e.day)} <span className="selo auto">Automático</span></small></span>
-                <b className="num">{reais(e.amount_cents)}</b>
-              </button>
-            ))}
+            {lancados.length > 0 && <GrupoFixos titulo="Já lançados" qtd={lancados.length} total={lancados.reduce((s, e) => s + e.amount_cents, 0)} />}
+            {lancados.map((e) => {
+              const item = bolso.itens.find((it) => it.id === itemDoFixo(e.id))
+              const plano = item ? custoMensal(item.calculo) : null
+              const ajustado = plano !== null && plano !== e.amount_cents
+              return (
+                <button key={e.id} type="button" className="leg" style={{ width: '100%', textAlign: 'left' }} onClick={() => setDlg({ tipo: 'fixo', gasto: e, remover: false })}
+                  aria-label={`${e.note ?? itemDoFixo(e.id)}, lançado em ${diaCurto(e.day)}, ${reais(e.amount_cents)}${ajustado ? `, ajustado, plano ${reais(plano)}` : ''}. Ajustar ou remover`}>
+                  <span className="nm">{e.note ?? itemDoFixo(e.id)}<br /><small className="mut">{diaCurto(e.day)} <span className="selo auto">Automático</span></small>
+                    {ajustado && <><br /><small className="mut num">ajustado: {reais(e.amount_cents)} (plano {reais(plano)})</small></>}</span>
+                  <b className="num">{reais(e.amount_cents)}</b>
+                </button>
+              )
+            })}
+            {pendentes.length > 0 && <GrupoFixos titulo="Ainda vão entrar" qtd={pendentes.length} total={somaDe(pendentes)} />}
             {pendentes.map((f) => (
               <div key={f.id} className="leg">
                 <span className="nm">{f.item.nome}<br /><small className="mut">entra dia {+f.dia.slice(8)}</small></span>
                 <span className="num mut">{reais(f.valor)}</span>
+              </div>
+            ))}
+            {marcasRemovidas.length > 0 && <GrupoFixos titulo="Removidos deste mês" qtd={marcasRemovidas.length} />}
+            {marcasRemovidas.map((m) => (
+              <div key={m.item_id} className="leg">
+                <span className="nm mut">{bolso.itens.find((it) => it.id === m.item_id)?.nome ?? m.item_id}<br /><small>removido só deste mês</small></span>
               </div>
             ))}
           </section>
@@ -293,7 +407,8 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         dlg?.tipo === 'fixo' ? (dlg.remover ? 'Remover este fixo?' : dlg.gasto.note ?? 'Fixo do mês')
           : dlg?.tipo === 'guardar' ? `Guardar em ${dlg.meta.nome}`
             : dlg?.tipo === 'aportes' ? (dlg.desfazer ? 'Desfazer este valor guardado?' : `O que já guardei em ${dlg.nome}`)
-              : dlg?.tipo === 'meta' ? (dlg.meta ? 'Editar meta' : 'Nova meta') : ''
+              : dlg?.tipo === 'meta' ? (dlg.meta ? 'Editar meta' : 'Nova meta')
+                : dlg?.tipo === 'sobra' ? 'De onde vem' : ''
       }>
         {dlg?.tipo === 'fixo' && <FormFixo key={`${dlg.gasto.id}:${dlg.remover}`} ctx={ctx} gasto={dlg.gasto} remover={dlg.remover} nomeDoMes={nomeDoMes}
           aoRemover={() => setDlg({ ...dlg, remover: true })} fechar={fechar} />}
@@ -301,7 +416,153 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         {dlg?.tipo === 'aportes' && <ListaAportes ctx={ctx} dlg={dlg} mudar={setDlg} fechar={fechar} />}
         {dlg?.tipo === 'meta' && <FormMeta key={dlg.meta ? `${dlg.meta.id}:${dlg.aviso}:${JSON.stringify(dlg.meta)}` : 'nova'} ctx={ctx} meta={dlg.meta} aviso={dlg.aviso}
           trocar={(atual) => setDlg({ tipo: 'meta', meta: atual, aviso: AVISO_META_MUDOU })} fechar={fechar} />}
+        {dlg?.tipo === 'sobra' && <DeOndeVem ctx={ctx} bolso={bolso} conta={contas[dlg.aba]} ver={dlg.ver} pendentes={pendentes} repetidos={pares.length}
+          mudar={(aba, ver) => setDlg({ tipo: 'sobra', aba, ver })} filtrar={filtrar} irParaAvisos={irParaAvisos}
+          verNaMeta={(metaId, nome) => setDlg({ tipo: 'aportes', metaId, nome, desfazer: null })} fechar={fechar} />}
       </Dialogo>
+    </>
+  )
+}
+
+/** Cabeçalho de grupo em "Fixos do mês" (RN359): nome, quantidade e total. */
+function GrupoFixos({ titulo, qtd, total }: { titulo: string; qtd: number; total?: number }) {
+  return (
+    <p className="grupo-fixos"><span className="sp">{titulo} ({qtd})</span>{total !== undefined && <b className="num">{reais(total)}</b>}</p>
+  )
+}
+
+const ABAS: { tipo: TipoSobra; nome: string }[] = [{ tipo: 'prevista', nome: 'Prevista' }, { tipo: 'real', nome: 'Real' }, { tipo: 'planejada', nome: 'Planejada' }]
+const TOTAL_DA_ABA: Record<TipoSobra, string> = { prevista: 'Sobra prevista no fim do mês', real: 'Sobra real', planejada: 'Sobra planejada' }
+const MENOS = '\u2212'
+
+/**
+ * Folha "De onde vem" (Adendo 2, RN352 a RN358, RN365): renda, menos cada parcela, igual à sobra da aba.
+ * Cada linha é um botão: categoria abre a lista filtrada (ou os itens do plano), metas abrem os valores, renda explica a origem.
+ */
+function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtrar, irParaAvisos, verNaMeta, fechar }: {
+  ctx: Ctx; bolso: BolsoCfg; conta: ContaSobra; ver: VerSobra; pendentes: FixoDoMes[]; repetidos: number
+  mudar: (aba: TipoSobra, ver: VerSobra) => void; filtrar: (k: ChaveOrcamento) => void; irParaAvisos: () => void
+  verNaMeta: (metaId: string, nome: string) => void; fechar: () => void
+}) {
+  const { hoje } = ctx
+  const aba = conta.tipo
+  if (ver) return <PorTrasDaLinha ctx={ctx} bolso={bolso} ver={ver} voltar={() => mudar(aba, null)} verNaMeta={verNaMeta} />
+
+  const origem = conta.renda === 0 ? `${reais(0)}, confira o arquivo` : textoDaOrigem(bolso.origem)
+  const tocar = (l: LinhaSobra) => {
+    if (l.id === 'metas') return mudar(aba, aba === 'planejada' ? 'metas' : 'aportes')
+    if (aba === 'planejada') return mudar(aba, l.id)
+    filtrar(l.id)
+  }
+  const acao = (l: LinhaSobra) => (l.id === 'metas' ? (aba === 'planejada' ? 'ver metas' : 'ver valores guardados') : aba === 'planejada' ? 'ver itens do plano' : 'ver gastos')
+  const semGasto = aba === 'real' && !conta.linhas.some((l) => l.id !== 'metas')
+  const negativa = conta.total < 0
+  const pesa = negativa ? oQueMaisPesa(conta) : []
+  const dias = [...new Set(pendentes.map((f) => +f.dia.slice(8)))]
+  const totalPendentes = pendentes.reduce((s, f) => s + f.valor, 0)
+
+  return (
+    <>
+      <div className="row cab-sobra">
+        <div className="segctl" role="group" aria-label="Qual sobra">
+          {ABAS.map((a) => <button key={a.tipo} type="button" aria-pressed={a.tipo === aba} onClick={() => mudar(a.tipo, null)}>{a.nome}</button>)}
+        </div>
+        <span className="mut">{nomeMes(hoje)} de {hoje.slice(0, 4)}</span>
+      </div>
+      <ol className="conta" aria-label={`Conta da ${TOTAL_DA_ABA[aba].toLowerCase()}`}>
+        <li>
+          <button type="button" className="conta-lin" onClick={() => mudar(aba, 'renda')} aria-label={`Renda, mais ${reais(conta.renda)}, ${origem}. Ver de onde vem a renda`}>
+            <span className="nm">Renda<small>{origem}</small></span><b className="num">+ {reais(conta.renda)}</b>
+          </button>
+        </li>
+        {semGasto && (
+          <li className="conta-lin fora"><span className="nm mut">Nenhum gasto lançado neste mês</span><span className="num mut">{reais(0)}</span></li>
+        )}
+        {conta.linhas.map((l) => (
+          <li key={l.id}>
+            <button type="button" className="conta-lin" onClick={() => tocar(l)} aria-label={`${l.nome}, menos ${reais(l.valor)}, ${l.detalhe}, ${acao(l)}`}>
+              <span className="nm">{l.nome}<small>{l.detalhe}</small></span><b className="num">{MENOS} {reais(l.valor)}</b>
+            </button>
+          </li>
+        ))}
+        <li className="conta-tot">
+          <span className="nm"><span className="sr">igual a </span>{TOTAL_DA_ABA[aba]}</span>
+          <span className={`num ${negativa ? 'over' : ''}`}>
+            <span className="row" style={{ gap: 6 }}>{negativa && <Icone nome="alert" />}<b>= {reais(conta.total)}</b></span>
+            {negativa && <small>faltou {reais(-conta.total)}</small>}
+          </span>
+        </li>
+      </ol>
+
+      {negativa && (
+        <div className="pesa">
+          <p><b>O que mais pesa:</b> {listaDe(pesa.map((l) => `${l.nome} ${reais(l.valor)}`))}.</p>
+          {conta.acimaDoPlano.length > 0 && (
+            <p>Acima do plano: {listaDe(conta.acimaDoPlano.map((a) => `${a.nome} (${reais(a.excesso)} a mais)`))}.</p>
+          )}
+          {aba !== 'planejada' && repetidos > 0 && (
+            <p>{repetidos === 1 ? 'Há 1 provável lançamento repetido.' : `Há ${repetidos} prováveis lançamentos repetidos.`}{' '}
+              <button type="button" className="ghost" onClick={irParaAvisos}>Ver o aviso</button></p>
+          )}
+        </div>
+      )}
+      {aba === 'real' && pendentes.length > 0 && (
+        <p className="help">Ainda vão entrar este mês: {reais(totalPendentes)} em {pendentes.length === 1 ? '1 fixo' : `${pendentes.length} fixos`} ({dias.length === 1 ? 'dia' : 'dias'} {listaDe(dias.map(String))}). Não estão na conta acima.</p>
+      )}
+      {aba === 'real' && conta.semGasto.length > 0 && <p className="help">Sem gasto: {listaDe(conta.semGasto)}.</p>}
+      <div className="acoes"><button type="button" className="btn2" onClick={fechar}>Fechar</button></div>
+    </>
+  )
+}
+
+/** O que está por trás de uma linha da folha (RN358, RN363): só leitura, com "Voltar" para a conta. */
+function PorTrasDaLinha({ ctx, bolso, ver, voltar, verNaMeta }: {
+  ctx: Ctx; bolso: BolsoCfg; ver: Exclude<VerSobra, null>; voltar: () => void; verNaMeta: (metaId: string, nome: string) => void
+}) {
+  const { dados, hoje } = ctx
+  const mes = hoje.slice(0, 7)
+  let titulo: string
+  let corpo: ReactNode
+  if (ver === 'renda') {
+    titulo = `Renda: ${reais(bolso.renda_mensal_cents)}`
+    corpo = <p>A renda vem do arquivo de orçamento. Para mudar, edite o arquivo e importe de novo em Ajustes.</p>
+  } else if (ver === 'aportes') {
+    titulo = 'Guardado nas metas neste mês'
+    const lista = dados.savings_deposits.filter((a) => a.day.startsWith(mes)).sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at))
+    corpo = lista.map((a) => {
+      const meta = bolso.metas.find((m) => m.id === a.meta_id)
+      return (
+        <div key={a.id} className="leg">
+          <span className="nm">{meta?.nome ?? a.meta_id}{!meta && <small className="mut"> · fora da configuração</small>}<br /><small className="mut">{dataLonga(a.day)}</small></span>
+          <b className="num">{reais(a.amount_cents)}</b>
+          <button type="button" className="ghost" onClick={() => verNaMeta(a.meta_id, meta?.nome ?? a.meta_id)}>Ver na meta</button>
+        </div>
+      )
+    })
+  } else if (ver === 'metas') {
+    titulo = 'Guardar nas metas'
+    corpo = bolso.metas.filter((m) => m.ativa && !estadoMeta(m, dados.savings_deposits, mes).concluida).map((m) => (
+      <div key={m.id} className="leg"><span className="nm">{m.nome}<br /><small className="mut">guardar por mês</small></span><b className="num">{reais(m.aporte_mensal_cents)}</b></div>
+    ))
+  } else {
+    titulo = `Itens do plano: ${CHAVES_ORCAMENTO[ver].nome}`
+    corpo = (
+      <>
+        {bolso.itens.filter((it) => it.categoria === ver && it.ativo && it.pago_por === 'eu').map((it) => (
+          <div key={it.id} className="leg">
+            <span className="nm">{it.nome}<br /><small className="mut">{it.lancamento === 'automatico' ? `automático, dia ${it.dia}` : 'manual'}</small></span>
+            <b className="num">{reais(custoMensal(it.calculo))}</b>
+          </div>
+        ))}
+        <p className="help">Os itens vêm do arquivo de orçamento.</p>
+      </>
+    )
+  }
+  return (
+    <>
+      <p><b>{titulo}</b></p>
+      {corpo}
+      <div className="acoes"><button type="button" className="btn2" onClick={voltar}><Icone nome="back" />Voltar</button></div>
     </>
   )
 }

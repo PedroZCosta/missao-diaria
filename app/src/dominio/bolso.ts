@@ -1,8 +1,8 @@
 // Orçamento do próprio bolso e metas de poupança (spec bolso-e-metas, RN30 a RN55).
 // Regras puras: validação do bloco "bolso" da configuração, fórmulas, mapeamento, fixos e previsões.
 import { CATEGORIAS_GASTO, CONFIG } from './config'
-import { diaCurto, ehDiaValido, mudarMes, somarDias } from './datas'
-import { ERRO_VALOR, lerCentavos, lerReais } from './dinheiro'
+import { dataCompleta, diaCurto, ehDiaValido, localDe, mudarMes, somarDias } from './datas'
+import { ERRO_VALOR, lerCentavos, lerReais, reais } from './dinheiro'
 import { LIMITES } from './falar-prompts'
 import type { Expense, SavingsDeposit } from './tipos'
 
@@ -52,7 +52,9 @@ export interface MetaPoupanca {
   aporte_mensal_cents: number
   ativa: boolean
 }
-export interface Bolso { renda_mensal_cents: number; itens: ItemBolso[]; metas: MetaPoupanca[] }
+/** RN363: de qual arquivo e quando a renda e os itens vieram. Informativo: inválido vira nulo, sem recusar o arquivo. */
+export interface OrigemBolso { arquivo: string; importado_em: string }
+export interface Bolso { renda_mensal_cents: number; itens: ItemBolso[]; metas: MetaPoupanca[]; origem?: OrigemBolso | null }
 
 /** RN32: custo mensal em número real, arredondado uma vez para centavo inteiro (meio para cima). */
 export function custoMensal(c: Calculo): number {
@@ -182,7 +184,28 @@ export function lerBolso(bruto: unknown): Bolso | string {
     if (metas.some((x) => x.id === mt.id)) return `id ${mt.id} repetido em metas.`
     metas.push(mt)
   }
-  return { renda_mensal_cents: renda, itens, metas }
+  return { renda_mensal_cents: renda, itens, metas, ...(bruto.origem !== undefined ? { origem: lerOrigem(bruto.origem) } : {}) }
+}
+
+const MAX_ARQUIVO = 120
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/
+function lerOrigem(o: unknown): OrigemBolso | null {
+  if (!ehObj(o) || typeof o.arquivo !== 'string' || typeof o.importado_em !== 'string') return null
+  const letras = [...o.arquivo].length
+  if (letras < 1 || letras > MAX_ARQUIVO || !ISO.test(o.importado_em) || Number.isNaN(Date.parse(o.importado_em))) return null
+  return { arquivo: o.arquivo, importado_em: o.importado_em }
+}
+
+/** RN363: só o nome do arquivo, sem pasta, cortado em 120 caracteres. */
+export function origemDoArquivo(nome: string, importadoEm: string): OrigemBolso | null {
+  const arquivo = [...(nome.split(/[\\/]/).pop() ?? '').trim()].slice(0, MAX_ARQUIVO).join('')
+  return arquivo ? { arquivo, importado_em: importadoEm } : null
+}
+
+/** Texto da linha "Renda" (B7): o dia da importação no fuso do aparelho. */
+export function textoDaOrigem(o: OrigemBolso | null | undefined): string {
+  if (!o) return 'do arquivo de orçamento (data da importação não registrada)'
+  return `do arquivo ${o.arquivo}, importado em ${dataCompleta(localDe(new Date(o.importado_em)).dia)}`
 }
 
 // ---------- metas (RN49 a RN53) ----------
@@ -264,10 +287,48 @@ export function fixosDoMes(b: Bolso | null, hoje: string): FixoDoMes[] {
     .sort((a, b) => a.dia.localeCompare(b.dia) || a.item.nome.localeCompare(b.item.nome))
 }
 
-/** RN47: automáticos do mês com um gasto manual de mesma categoria e mesmo valor. */
-export function possiveisDobros(expenses: Expense[], mes: string): Expense[] {
+/** RN362: par marcado como "Não é repetido" neste aparelho, com o gasto à mão como estava na hora. */
+export interface DobroIgnorado { fixo_id: string; gasto_id: string; amount_cents: number; category: string; note: string | null; mes: string }
+/** RN360: fixo automático e gasto lançado à mão que parecem o mesmo gasto. `nome` é o nome do item do fixo. */
+export interface ParRepetido { fixo: Expense; manual: Expense; nome: string; valoresDiferentes: boolean }
+
+export const marcaDoPar = (p: ParRepetido, mes: string): DobroIgnorado =>
+  ({ fixo_id: p.fixo.id, gasto_id: p.manual.id, amount_cents: p.manual.amount_cents, category: p.manual.category, note: p.manual.note, mes })
+const marcaVale = (m: DobroIgnorado, fixo: Expense, manual: Expense) =>
+  m.fixo_id === fixo.id && m.gasto_id === manual.id && m.amount_cents === manual.amount_cents && m.category === manual.category && m.note === manual.note
+
+/** RN362: guarda a marca nova e descarta as de meses anteriores ao mês passado. */
+export function ignorarPar(marcas: DobroIgnorado[], nova: DobroIgnorado, hoje: string): DobroIgnorado[] {
+  const minimo = mudarMes(hoje, -1).slice(0, 7)
+  return [...marcas.filter((m) => m.mes >= minimo && !(m.fixo_id === nova.fixo_id && m.gasto_id === nova.gasto_id)), nova]
+}
+
+/**
+ * RN360: pares prováveis do mês. Critério (a): mesma categoria e mesmo valor. Critério (b): mesma chave do orçamento e a
+ * descrição do gasto à mão igual ao nome do item (sem maiúsculas, acentos e espaços das pontas), com qualquer valor.
+ * Um a um: (a) antes de (b) e, no mesmo critério, o gasto à mão lançado por último. Pares ignorados não entram.
+ */
+export function provaveisRepetidos(expenses: Expense[], b: Bolso | null, mes: string, ignorados: DobroIgnorado[] = []): ParRepetido[] {
   const doMes = expenses.filter((e) => e.day.startsWith(mes))
-  return doMes.filter((a) => ehFixo(a) && doMes.some((m) => !ehFixo(m) && m.category === a.category && m.amount_cents === a.amount_cents))
+  const fixos = doMes.filter(ehFixo).sort((x, y) => x.day.localeCompare(y.day) || x.id.localeCompare(y.id))
+  const manuais = doMes.filter((e) => !ehFixo(e)).sort((x, y) => y.day.localeCompare(x.day) || y.updated_at.localeCompare(x.updated_at))
+  const nomeDe = (f: Expense) => b?.itens.find((it) => it.id === itemDoFixo(f.id))?.nome ?? f.note ?? itemDoFixo(f.id)
+  const criterios = [
+    (f: Expense, m: Expense) => m.category === f.category && m.amount_cents === f.amount_cents,
+    (f: Expense, m: Expense) => chaveDoGasto(m.category) === chaveDoGasto(f.category) && m.note !== null && nomeSemAcento(m.note) === nomeSemAcento(nomeDe(f)),
+  ]
+  const usados = new Set<string>()
+  const pares: ParRepetido[] = []
+  for (const casa of criterios) {
+    for (const f of fixos) {
+      if (usados.has(f.id)) continue
+      const m = manuais.find((x) => !usados.has(x.id) && casa(f, x) && !ignorados.some((g) => marcaVale(g, f, x)))
+      if (!m) continue
+      usados.add(f.id).add(m.id)
+      pares.push({ fixo: f, manual: m, nome: nomeDe(f), valoresDiferentes: f.amount_cents !== m.amount_cents })
+    }
+  }
+  return pares.sort((x, y) => x.fixo.day.localeCompare(y.fixo.day) || x.fixo.id.localeCompare(y.fixo.id))
 }
 
 // ---------- visão do mês (RN34 a RN39) ----------
@@ -326,6 +387,95 @@ export function sobraPrevista(r: ResumoBolso): number {
   const gastos = CHAVES.reduce((s, k) => s + Math.max(r.planejadoPorChave[k], r.realPorChave[k]), 0)
   return r.renda - gastos - Math.max(r.aportesPlanejados, r.aportesNoMes)
 }
+
+// ---------- "De onde vem" a sobra (Adendo 2, RN352 a RN356, RN365) ----------
+
+export type TipoSobra = 'prevista' | 'real' | 'planejada'
+/** Uma parcela que sai da renda: uma chave do orçamento ou as metas. `quantidade` é de gastos, itens, valores ou metas, conforme a aba. */
+export interface LinhaSobra { id: ChaveOrcamento | 'metas'; nome: string; valor: number; quantidade: number; detalhe: string }
+export interface ContaSobra {
+  tipo: TipoSobra
+  renda: number
+  linhas: LinhaSobra[]
+  total: number // renda menos a soma das linhas, centavo a centavo
+  acimaDoPlano: { nome: string; excesso: number }[] // abas real e prevista
+  semGasto: string[] // aba real: chaves planejadas sem gasto
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+
+/**
+ * RN356: as três contas saem do mesmo `resumoDoMes` que o topo da tela, sem outro caminho de cálculo.
+ * As quantidades vêm de uma passada sobre os gastos e os aportes do mês (RN33: categoria desconhecida conta em Outros).
+ */
+export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string): ContaSobra {
+  const qtd = zeros()
+  const fixos = zeros()
+  const qtdFixos = zeros()
+  for (const e of expenses) {
+    if (!e.day.startsWith(mes)) continue
+    const k = chaveDoGasto(e.category)
+    qtd[k]++
+    if (ehFixo(e)) {
+      fixos[k] += e.amount_cents
+      qtdFixos[k]++
+    }
+  }
+  const linhas: LinhaSobra[] = []
+  const nome = (k: ChaveOrcamento) => CHAVES_ORCAMENTO[k].nome
+  if (tipo === 'real') {
+    for (const k of CHAVES) {
+      if (r.realPorChave[k] <= 0) continue
+      const inclui = qtdFixos[k] ? ` · inclui ${reais(fixos[k])} de ${plural(qtdFixos[k], 'fixo já lançado', 'fixos já lançados')}` : ''
+      linhas.push({ id: k, nome: nome(k), valor: r.realPorChave[k], quantidade: qtd[k], detalhe: `${plural(qtd[k], 'gasto', 'gastos')}${inclui}` })
+    }
+  } else if (tipo === 'planejada') {
+    for (const k of CHAVES) {
+      if (r.planejadoPorChave[k] <= 0) continue
+      const n = b.itens.filter((it) => it.categoria === k && it.ativo && it.pago_por === 'eu').length
+      linhas.push({ id: k, nome: nome(k), valor: r.planejadoPorChave[k], quantidade: n, detalhe: plural(n, 'item', 'itens') })
+    }
+  } else {
+    for (const k of CHAVES) {
+      const plan = r.planejadoPorChave[k]
+      const real = r.realPorChave[k]
+      const valor = Math.max(plan, real)
+      if (valor <= 0) continue
+      const detalhe = plan === 0 ? 'fora do plano' : real > plan ? `pelo real, ${reais(real - plan)} acima do plano de ${reais(plan)}` : `pelo plano, já saiu ${reais(real)}`
+      linhas.push({ id: k, nome: nome(k), valor, quantidade: qtd[k], detalhe })
+    }
+  }
+  // do maior para o menor; o sort é estável, então o empate fica na ordem de CHAVES
+  linhas.sort((x, y) => y.valor - x.valor)
+
+  const doMes = aportes.filter((a) => a.day.startsWith(mes))
+  if (tipo === 'real' && r.aportesNoMes > 0) {
+    linhas.push({ id: 'metas', nome: 'Guardado nas metas', valor: r.aportesNoMes, quantidade: doMes.length, detalhe: plural(doMes.length, 'valor', 'valores') })
+  } else if (tipo === 'planejada' && r.aportesPlanejados > 0) {
+    const n = b.metas.filter((m) => m.ativa && !estadoMeta(m, aportes, mes).concluida).length
+    linhas.push({ id: 'metas', nome: 'Guardar nas metas', valor: r.aportesPlanejados, quantidade: n, detalhe: plural(n, 'meta', 'metas') })
+  } else if (tipo === 'prevista' && Math.max(r.aportesPlanejados, r.aportesNoMes) > 0) {
+    const peloGuardado = r.aportesNoMes > r.aportesPlanejados
+    linhas.push({
+      id: 'metas', nome: 'Metas', valor: Math.max(r.aportesPlanejados, r.aportesNoMes), quantidade: doMes.length,
+      detalhe: peloGuardado ? 'pelo que já guardou' : 'pelo plano',
+    })
+  }
+
+  const acimaDoPlano = tipo === 'planejada' ? [] : CHAVES
+    .filter((k) => r.planejadoPorChave[k] > 0 && r.realPorChave[k] > r.planejadoPorChave[k])
+    .map((k) => ({ nome: nome(k), excesso: r.realPorChave[k] - r.planejadoPorChave[k] }))
+    .sort((x, y) => y.excesso - x.excesso)
+  const semGasto = tipo === 'real' ? CHAVES.filter((k) => r.planejadoPorChave[k] > 0 && r.realPorChave[k] === 0).map(nome) : []
+  return { tipo, renda: r.renda, linhas, total: r.renda - linhas.reduce((s, l) => s + l.valor, 0), acimaDoPlano, semGasto }
+}
+
+/** RN365: as até 3 maiores saídas da conta, para "O que mais pesa". */
+export const oQueMaisPesa = (c: ContaSobra): LinhaSobra[] => [...c.linhas].sort((x, y) => y.valor - x.valor).slice(0, 3)
+
+/** RN353: um gasto vai para a linha da chave dele; Outros recebe também as categorias fora da lista (RN357). */
+export const gastosDaChave = (expenses: Expense[], k: ChaveOrcamento, mes: string): Expense[] =>
+  listaDeGastos(expenses, mes).filter((e) => chaveDoGasto(e.category) === k)
 
 // ---------- editar gastos na tela (Adendo 1, RN289 a RN296) ----------
 

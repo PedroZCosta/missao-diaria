@@ -298,6 +298,38 @@ h2{font-size:var(--t-cap);font-weight:650;text-transform:uppercase;letter-spacin
 .gastos .leg .nm{min-width:0;overflow-wrap:anywhere}
 .gastos .leg b{white-space:nowrap}
 .gastos .gtodos{width:100%}
+/* Bolso: "De onde vem" a sobra, repetidos e fixos em grupos (Adendo 2) */
+.destaque.toca{display:block;width:100%;text-align:left;border-radius:var(--r-md);min-height:44px}
+.destaque.toca:focus-visible,.kpi-toca:focus-visible,.cat-toca:focus-visible,.conta-lin:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.ghost.deonde{padding:0;margin-top:var(--sp1);text-decoration:underline;text-underline-offset:3px}
+.kpi-toca{display:block;text-align:left;min-height:44px;border-radius:var(--r-sm)}
+.kpi-toca small{display:block;color:var(--mu);font-size:12px;text-decoration:underline;text-underline-offset:2px}
+.cat-toca{width:100%;text-align:left;min-height:44px;color:inherit}
+.gastos .gfiltro p{font-size:15px}
+.gastos .gfiltro p:focus{outline:none}
+.gastos .gfiltro small{display:block;font-size:12px;margin-top:2px}
+.gastos .gfiltro .ghost{padding-left:0}
+.avisos-rep:focus{outline:none}
+.banner.repetido{flex-wrap:wrap;margin-top:12px;margin-bottom:0}
+.banner.repetido .acoes-rep{display:flex;flex-wrap:wrap;gap:var(--sp2);width:100%}
+.banner.repetido .btn2{min-height:44px;width:auto;padding:0 var(--sp4)}
+.grupo-fixos{display:flex;gap:var(--sp3);padding:12px 0 4px;font-size:13px;font-weight:700;color:var(--mu);border-bottom:1px solid var(--line)}
+.cab-sobra{flex-wrap:wrap;justify-content:space-between;margin-bottom:var(--sp3);font-size:14px}
+.cab-sobra .segctl button{min-height:44px}
+.conta{list-style:none;padding:0;margin:0}
+.conta-lin{display:flex;align-items:center;gap:var(--sp3);width:100%;min-height:52px;padding:8px 0;text-align:left;border-bottom:1px solid var(--line);color:inherit}
+.conta-lin .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.conta-lin small{display:block;font-size:12px;color:var(--mu);margin-top:2px}
+.conta-lin b,.conta-lin .num{white-space:nowrap;text-align:right}
+.conta-lin.fora{font-size:14px}
+.conta-tot{display:flex;align-items:center;gap:var(--sp3);padding:12px 0 4px;font-weight:750;font-size:16px}
+.conta-tot .nm{flex:1}
+.conta-tot>.num{display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}
+.conta-tot>.num .ico{width:18px;height:18px}
+.conta-tot>.num small{font-size:13px;font-weight:650}
+.conta-tot>.num.over b{color:var(--er)}
+.pesa{margin-top:var(--sp3);padding:var(--sp3);border-radius:var(--r-md);background:color-mix(in srgb,var(--er) 8%,var(--s1));font-size:14px;display:grid;gap:var(--sp2)}
+.pesa .ghost{padding:0;min-height:44px}
 .meta .ghost.editar{margin:-10px -8px -10px 0;font-size:14px}
 dialog .duo{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp2) var(--sp3);align-items:end}
 .fcampo{display:block;margin-top:var(--sp3);min-width:0}

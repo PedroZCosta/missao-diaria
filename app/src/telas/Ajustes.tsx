@@ -10,6 +10,7 @@ import { testarChave } from '../dados/ia'
 import { restaurarComConta } from '../dados/sync'
 import { ErroHttp } from '../dados/sync-http'
 import { backupAtrasado, tabelasDaVersao, validarArquivoConfiguracao, validarBackup, type ResultadoBackup } from '../dominio/backup'
+import { dataCompleta, localDe } from '../dominio/datas'
 import { reais } from '../dominio/dinheiro'
 import { CONFIG } from '../dominio/config'
 import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
@@ -25,6 +26,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
   const arquivoConfig = useRef<HTMLInputElement>(null)
   const [erroConfig, setErroConfig] = useState('')
   const [configPendente, setConfigPendente] = useState<Personalizacao | null>(null)
+  const [arquivoPendente, setArquivoPendente] = useState('') // nome do arquivo, para a origem da renda (RN363)
   const [erro, setErro] = useState('')
   const [pendente, setPendente] = useState<Extract<ResultadoBackup, { ok: true }> | null>(null)
   const atrasado = backupAtrasado(dados.ultimoExport, primeiroDiaComDados(dados), hoje)
@@ -116,13 +118,14 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
     }
     const r = validarArquivoConfiguracao(bruto)
     if (!r.ok) return setErroConfig(r.erro)
+    setArquivoPendente(f.name)
     setConfigPendente(r.config)
   }
 
   async function confirmarConfig() {
     if (!configPendente) return
     try {
-      await importarConfiguracao(db, configPendente, hoje)
+      await importarConfiguracao(db, configPendente, hoje, arquivoPendente)
       setConfigPendente(null)
       await ctx.recarregar()
       ctx.avisar('Configuração importada.')
@@ -178,7 +181,7 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv"><span>Nome</span><b>{dados.config.nome || 'não definido'}</b></div>
         <div className="kv"><span>Agenda do arquivo</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : dados.events.length ? 'carregada, sem uso' : 'carregada'}</b></div>
-        <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas` : 'não importado'}</b></div>
+        <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas${dados.config.bolso.origem ? ` · importado em ${dataCompleta(localDe(new Date(dados.config.bolso.origem.importado_em)).dia)}` : ''}` : 'não importado'}</b></div>
         <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
