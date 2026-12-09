@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BotaoFalar } from './componentes/BotaoFalar'
 import { Conversar } from './componentes/Conversar'
 import { cronometro } from './componentes/cronometro-estado'
 import { MicHoje } from './componentes/Falar'
@@ -56,7 +57,9 @@ export default function App() {
   const [aviso, setAviso] = useState<Aviso | null>(null)
   // folha "Perguntar": o assunto em que abriu, ou nulo com ela fechada. A conversa vive só dentro da folha (RN285).
   const [perguntando, setPerguntando] = useState<Assunto | null>(null)
-  const fecharPerguntar = useCallback(() => setPerguntando(null), [])
+  // frase do botão de falar: vai direto como pergunta ao abrir a folha, e some ao fechar
+  const [falada, setFalada] = useState<string | null>(null)
+  const fecharPerguntar = useCallback(() => { setPerguntando(null); setFalada(null) }, [])
   const timer = useRef<number>(0)
   const telaRef = useRef<HTMLDivElement>(null)
   const diaDosFixos = useRef('') // último dia lógico em que os fixos do mês foram conferidos
@@ -236,6 +239,8 @@ export default function App() {
   }
   const checkin = tela === 'manha' || tela === 'noite'
   const abrirPerguntar = () => setPerguntando(ASSUNTO_DA_TELA[tela] ?? 'hoje')
+  // botão de falar: só nas quatro abas de registros, fora do check-in
+  const assuntoFalar = tela === 'hoje' || tela === 'semana' || tela === 'agenda' || tela === 'gastos' ? ASSUNTO_DA_TELA[tela]! : null
   // M1: a ação mais frequente fica fixa acima da navegação, sem rolar
   const pendente = tela === 'hoje'
     ? checkinPendente(dados.checkins.some((c) => c.id === `${hoje}:morning`), dados.checkins.some((c) => c.id === `${hoje}:night`), horaLocal(agora))
@@ -265,7 +270,7 @@ export default function App() {
           </>
         )}
       </div>
-      <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu}>
+      <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}${assuntoFalar ? ` comfala${tela === 'agenda' ? ' comfab' : ''}` : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu}>
         {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
         {/* celular: o botão fica no fim do cabeçalho de cada aba e rola junto com ele (RN266); no computador ele é um item do menu */}
         {!checkin && (
@@ -292,7 +297,11 @@ export default function App() {
           <button type="button" className="navperg" onClick={abrirPerguntar}><span className="ni"><Icone nome="chat" /></span>Perguntar</button>
         </nav>
       )}
-      {!checkin && <Conversar ctx={ctx} assunto={perguntando} aoFechar={fecharPerguntar} />}
+      {assuntoFalar && (
+        <BotaoFalar key={`falar-${tela}`} ctx={ctx} assunto={assuntoFalar} posicao={tela === 'agenda' ? 'sobrefab' : pendente ? 'sobrebarra' : ''}
+          aoFalado={(texto) => { setFalada(texto); setPerguntando(assuntoFalar) }} aoAbrirPerguntar={() => setPerguntando(assuntoFalar)} />
+      )}
+      {!checkin && <Conversar ctx={ctx} assunto={perguntando} falada={falada} aoFechar={fecharPerguntar} />}
     </div>
   )
 }

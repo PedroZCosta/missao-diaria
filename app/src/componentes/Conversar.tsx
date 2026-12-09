@@ -54,8 +54,18 @@ export function AvisoPerguntar() {
       <p>Não envia: seu nome, as notas dos eventos, os nomes dos itens do orçamento, o XP, os meses mais antigos do Bolso, o backup, a conta de sincronização nem a chave. O que você escrever na pergunta vai como está. Os títulos dos eventos e das metas, os nomes das áreas e das metas de poupança e a descrição dos gastos vão como foram escritos.</p>
       <p style={{ marginTop: 8 }}><b>No nível gratuito, o Google pode usar a pergunta, o resumo e a resposta para melhorar os produtos dele,</b> e revisores humanos podem ler esse conteúdo. Se isso incomoda, ative o faturamento no projeto da chave ou não use o Perguntar.</p>
       <p style={{ marginTop: 8 }}>No Bolso, a IA pode propor ajustes em gastos e metas; na Agenda, criar, mudar ou apagar um evento avulso, ou mudar e apagar um dia de uma série. Ela não grava nada: você vê o antes e o depois e só o seu toque em "Confirmar" grava. Em Hoje e Semana, ela só responde.</p>
-      <p style={{ marginTop: 8 }}>Se você gravar um áudio, a voz vai para o Google só para virar texto, e o texto aparece no campo para você conferir antes de enviar.</p>
+      <p style={{ marginTop: 8 }}>Se você gravar um áudio, a voz vai para o Google só para virar texto. No microfone ao lado do campo, o texto aparece no campo para você conferir antes de enviar; no botão de falar do canto da tela, ele vai direto como pergunta e aparece na conversa.</p>
       <p style={{ marginTop: 8 }}>A conversa não é guardada e some ao fechar. O uso conta no limite ou na cobrança da sua conta da IA.</p>
+    </>
+  )
+}
+
+/** Aviso do aceite novo do Bolso (RN325), o mesmo na folha e antes da primeira fala no Bolso. */
+export function AvisoPerguntarBolso() {
+  return (
+    <>
+      <p>No assunto Bolso, a IA agora pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app passa a enviar também a descrição de cada gasto e os gastos do mês passado.</p>
+      <p style={{ marginTop: 8 }}>Ela não grava nada sozinha: só o seu toque em "Confirmar" grava, e dá para desfazer.</p>
     </>
   )
 }
@@ -137,7 +147,7 @@ function CartaoProposta({ ctx, c, aoConfirmar, aoDescartar, aoDesfazer }: {
 }
 
 /** Conteúdo da folha. Só existe com a folha aberta: fechar desmonta, e a conversa some com o estado (RN285). */
-function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFechar: () => void }) {
+function Folha({ ctx, inicial, falada, aoFechar }: { ctx: Ctx; inicial: Assunto; falada: string | null; aoFechar: () => void }) {
   const id = useId()
   const { estado, perguntarAceito, perguntarBolsoAceito } = ctx.dados.falar
   const semChave = estado === 'sem_chave' || estado === 'recusada'
@@ -152,7 +162,8 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
   // cartões com "Desfazer" em curso: o toque duplo desfaz uma vez só
   const desfazendo = useRef(new Set<number>())
   const [trocas, setTrocas] = useState<Troca[]>([])
-  const [texto, setTexto] = useState('')
+  // a frase do botão de falar já começa no campo: se não puder seguir (aviso, sem internet), fica ali para conferir
+  const [texto, setTexto] = useState(falada ?? '')
   const [pendente, setPendente] = useState<string | null>(null)
   const [demorando, setDemorando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -177,6 +188,11 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
   useEffect(() => () => {
     emCurso.current?.abort()
     emCurso.current = null
+  }, [])
+  // botão de falar: a frase transcrita vai direto como pergunta, pelo mesmo envio do campo. Propostas viram cartões, e nada grava sem Confirmar
+  useEffect(() => {
+    if (falada && aceito && !semChave) void enviar(falada)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só na abertura da folha
   }, [])
   // o campo cresce com o texto, até 4 linhas
   useEffect(() => {
@@ -460,8 +476,7 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
           {itens.length > 0 && <div className="perglog" ref={log} role="log" aria-label="Conversa">{conversa}</div>}
           <div className="pergaviso">
             <h4>O que mudou no Perguntar</h4>
-            <p>No assunto Bolso, a IA agora pode propor ajustes em gastos e metas. Para ela saber de qual gasto você fala, o app passa a enviar também a descrição de cada gasto e os gastos do mês passado.</p>
-            <p style={{ marginTop: 8 }}>Ela não grava nada sozinha: só o seu toque em "Confirmar" grava, e dá para desfazer.</p>
+            <AvisoPerguntarBolso />
           </div>
           <div className="acoes">
             <button type="button" className="cta" disabled={aceitando} onClick={() => void aceitar(true)}>Entendi</button>
@@ -560,12 +575,12 @@ function Folha({ ctx, inicial, aoFechar }: { ctx: Ctx; inicial: Assunto; aoFecha
 /**
  * Folha "Perguntar" (RN266 a RN288, RN309 a RN328): conversa com a IA sobre os próprios registros. Em Hoje e Semana é só leitura.
  * No Bolso e na Agenda a IA pode propor ajustes, e as únicas gravações da folha são os aceites dos avisos e o "Confirmar" e o "Desfazer"
- * de um cartão, pelas funções da tela. `assunto` nulo é a folha fechada.
+ * de um cartão, pelas funções da tela. `assunto` nulo é a folha fechada. `falada` é a frase do botão de falar, enviada ao abrir.
  */
-export function Conversar({ ctx, assunto, aoFechar }: { ctx: Ctx; assunto: Assunto | null; aoFechar: () => void }) {
+export function Conversar({ ctx, assunto, falada = null, aoFechar }: { ctx: Ctx; assunto: Assunto | null; falada?: string | null; aoFechar: () => void }) {
   return (
     <Dialogo aberto={assunto !== null} aoFechar={aoFechar} titulo="Perguntar">
-      {assunto && <Folha ctx={ctx} inicial={assunto} aoFechar={aoFechar} />}
+      {assunto && <Folha ctx={ctx} inicial={assunto} falada={falada} aoFechar={aoFechar} />}
     </Dialogo>
   )
 }

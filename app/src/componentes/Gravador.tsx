@@ -10,7 +10,7 @@ import { Icone } from './Icone'
 export function AvisoVoz() {
   return (
     <>
-      <p>Ao usar o microfone, a gravação da sua voz vai para o Google (Gemini), com a sua chave, só para virar texto. O texto aparece no campo para você conferir antes de enviar. A gravação não fica guardada no aparelho.</p>
+      <p>Ao usar o microfone, a gravação da sua voz vai para o Google (Gemini), com a sua chave, só para virar texto. No microfone ao lado do campo, o texto aparece no campo para você conferir antes de enviar. No botão de falar do canto da tela, o texto vai direto como pergunta para a IA e aparece na conversa; nada é gravado sem o seu toque em Confirmar. A gravação não fica guardada no aparelho.</p>
       <p style={{ marginTop: 8 }}><b>No uso gratuito da chave, o Google pode usar o que recebe para melhorar os produtos dele,</b> e revisores humanos podem ouvir a gravação ou ler o texto.</p>
       <p style={{ marginTop: 8 }}>Prefere não enviar a voz? O ditado do teclado continua funcionando no mesmo campo.</p>
     </>
@@ -155,11 +155,14 @@ export function useGravador({ ctx, aoTexto, cursor, online }: Opcoes) {
   }
 
   /** Começa a gravar. Precisa vir de um toque: é a condição para o navegador pedir o microfone. */
-  async function gravar(pos: number | null) {
-    if (!tipo || !podePedirMicrofone({ suportado: true, iniciando: iniciando.current, gravando: sessao.current !== null, transcrevendo: fase === 'transcrevendo' })) return
+  async function gravar(pos: number | null): Promise<boolean> {
+    if (!tipo || !podePedirMicrofone({ suportado: true, iniciando: iniciando.current, gravando: sessao.current !== null, transcrevendo: fase === 'transcrevendo' })) return false
     setErro(null)
     setNota(null)
-    if (!navigator.onLine) return setErro(MENSAGEM_AUDIO.semRede)
+    if (!navigator.onLine) {
+      setErro(MENSAGEM_AUDIO.semRede)
+      return false
+    }
     // marcado antes de pedir: um segundo toque com o pedido aberto não abre outra gravação
     iniciando.current = true
     const meu = ++pedido.current
@@ -168,17 +171,18 @@ export function useGravador({ ctx, aoTexto, cursor, online }: Opcoes) {
       // o app não guarda "permitido": pergunta ao navegador a cada vez
       fluxo = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
     } catch (e) {
-      if (pedido.current !== meu || !montado.current) return // pedido cancelado ou tela fechada: sem mensagem
+      if (pedido.current !== meu || !montado.current) return false // pedido cancelado ou tela fechada: sem mensagem
       iniciando.current = false
       setFase('parado')
-      return setErro(mensagemDoMicrofone(e instanceof Error ? e.name : ''))
+      setErro(mensagemDoMicrofone(e instanceof Error ? e.name : ''))
+      return false
     }
     const pedidoValido = pedido.current === meu
     if (pedidoValido) iniciando.current = false
     // tela fechada, app escondido, pedido cancelado ou outra gravação já aberta: desliga este microfone e não grava
     if (!podeComecarAGravar({ montado: montado.current, escondida: document.visibilityState === 'hidden', gravando: sessao.current !== null, pedidoValido })) {
       for (const f of fluxo.getTracks()) f.stop()
-      return
+      return false
     }
     let rec: MediaRecorder
     try {
@@ -186,7 +190,8 @@ export function useGravador({ ctx, aoTexto, cursor, online }: Opcoes) {
     } catch {
       for (const f of fluxo.getTracks()) f.stop()
       setFase('parado')
-      return setErro(MENSAGEM_AUDIO.naoGravou)
+      setErro(MENSAGEM_AUDIO.naoGravou)
+      return false
     }
     const s = { rec, fluxo, pedacos: [] as Blob[], inicio: performance.now(), relogio: 0, vigia: 0, descartar: false, cursor: pos }
     sessao.current = s
@@ -201,7 +206,8 @@ export function useGravador({ ctx, aoTexto, cursor, online }: Opcoes) {
       rec.start(1000)
     } catch {
       cancelar()
-      return setErro(MENSAGEM_AUDIO.naoGravou)
+      setErro(MENSAGEM_AUDIO.naoGravou)
+      return false
     }
     setMs(0)
     setFase('gravando')
@@ -217,6 +223,7 @@ export function useGravador({ ctx, aoTexto, cursor, online }: Opcoes) {
         setErro(MENSAGEM_AUDIO.naoGravou)
       }
     }, LIMITES_AUDIO.semDadosMs + 500)
+    return true
   }
 
   function parar() {
@@ -247,6 +254,8 @@ export function useGravador({ ctx, aoTexto, cursor, online }: Opcoes) {
 
   return {
     suportado: tipo !== null, online, fase, ms, erro, nota, tocar, parar, cancelar, aceitarEGravar,
+    /** Começa a gravar sem o aviso (quem chama já cuidou dele): verdadeiro se a gravação começou. Mesmas travas do toque. */
+    comecar: () => gravar(cursor()),
     recusar: () => setFase('parado'), limparAvisos: () => { setErro(null); setNota(null) },
   }
 }
