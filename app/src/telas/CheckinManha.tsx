@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { ConfirmarPeso } from '../componentes/ConfirmarPeso'
 import { Cronometro, mmss } from '../componentes/Cronometro'
 import { segundosDecorridos } from '../componentes/cronometro-estado'
-import { Dialogo } from '../componentes/Dialogo'
 import { Falar, SeloFala } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
 import { BotaoArea, SeletorArea } from '../componentes/SeletorArea'
@@ -234,13 +234,9 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
 
       <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}>{salvando ? <><span className="gira" />Salvando...</> : <><Icone nome="check" />Salvar check-in da manhã</>}</button></div>
 
-      <Dialogo aberto={confirmar !== null} aoFechar={() => setConfirmar(null)} titulo={confirmar !== null ? `Confirma ${formatarKg(confirmar)} kg?` : ''}>
-        <p className="mut">Peso fora do esperado, confere? A diferença para o último registro ({ultimo ? formatarKg(ultimo.kg) : '-'} kg) é de mais de 3 kg.</p>
-        <div className="acoes">
-          <button type="button" className="cta" onClick={() => { const k = confirmar; setConfirmar(null); if (k !== null) void gravar(k) }}>Confirmar peso</button>
-          <button type="button" className="btn2" onClick={() => { setConfirmar(null); document.getElementById('peso')?.focus() }}>Corrigir</button>
-        </div>
-      </Dialogo>
+      <ConfirmarPeso kg={confirmar} ultimoKg={ultimo?.kg ?? null} aoFechar={() => setConfirmar(null)}
+        aoConfirmar={() => { const k = confirmar; setConfirmar(null); if (k !== null) void gravar(k) }}
+        aoCorrigir={() => { setConfirmar(null); document.getElementById('peso')?.focus() }} />
     </>
   )
 }

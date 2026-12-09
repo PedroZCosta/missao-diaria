@@ -16,7 +16,7 @@ import { limitesDaSemana, resumoDaSemana, type QualSemana } from './semana'
 import { calcularSequencia, ehFolga } from './sequencia'
 import { metaSono } from './sono'
 import { areasDisponiveis, nomeDaArea, type AreaPropria } from './areas'
-import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type Expense, type TabelasApp } from './tipos'
+import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type DayGoal, type Expense, type TabelasApp, type WaterLog, type WeightEntry } from './tipos'
 
 export const VERSAO_PROMPT_CONVERSA = 1
 /** Constante própria: hoje é o mesmo modelo do Falar, mas pode divergir sem mexer nele. */
@@ -36,7 +36,7 @@ export const SUGESTOES_CONVERSA: Record<Assunto, string[]> = {
 export const LIMITES_CONVERSA = {
   // a pergunta comporta um áudio de até 1 minuto transcrito (cerca de 1.000 caracteres)
   pergunta: 1000, resposta: 1200, perguntas: 10, trocas: 5, historico: 6000, tempoMs: 20_000, demoraMs: 5_000, saidaTokens: 1024,
-  contexto: { hoje: 3000, semana: 5000, agenda: 11000, bolso: 12000 },
+  contexto: { hoje: 3600, semana: 5000, agenda: 11000, bolso: 12000 },
   titulo: 60, area: 30, nomeMeta: 40, categoria: 30, descricao: 40,
   metasDoDia: MAX_METAS_DIA, blocosDeHoje: 15, metas7d: 21, proximos: 70, rotina: 20, depois: 40, lancamentos: 60, maiores: 5, metasPoupanca: 6,
   // Adendo 3 (RN394): entradas extras e me devem do mês, com o primeiro nome de quem deve até 40 caracteres
@@ -101,6 +101,8 @@ export function limparResposta(bruto: string): { texto: string; cortada: boolean
  */
 export interface EntradaConversa extends Pick<TabelasApp, 'checkins' | 'goals' | 'water_logs' | 'rest_days' | 'expenses' | 'savings_deposits' | 'events'> {
   pesos: PontoPeso[]
+  /** Registros de peso, para o Hoje guardar o carimbo do peso manual do dia; sem a lista, o peso de hoje vale como sem registro manual. */
+  weights?: WeightEntry[]
   areas: Record<AreaPronta, string>
   areas_proprias?: AreaPropria[] // sem a lista, área própria sai como "Área não encontrada"
   bolso: Bolso | null
@@ -208,7 +210,30 @@ const fimTexto = (inicio: string, duracao: number) => {
   return f.diaSeguinte ? `${f.hora}+1` : f.hora
 }
 
-function dadosHoje(e: EntradaConversa) {
+/**
+ * Identificadores curtos de um envio do Hoje: `h1` a `h6` apontam a cópia da meta do dia, na ordem das metas. Fica só na memória da
+ * folha e vale só para a resposta daquele envio; o id da meta (`dia:posição`) nunca entra no texto enviado. Guarda também as cópias da
+ * água e do peso manual do dia, com o carimbo que a gravação confere.
+ */
+export interface MapaRefsHoje {
+  metas: Map<string, DayGoal>
+  /** Dia lógico do envio. */
+  hoje: string
+  agua: WaterLog | null
+  pesoManual: WeightEntry | null
+  /** Peso de hoje vindo de Atalhos (`${dia}:shortcuts`), conferido de novo na gravação do peso. */
+  pesoAtalhos: WeightEntry | null
+  /** Peso de hoje mostrado (manual ou de Atalhos). */
+  pesoHojeKg: number | null
+  /** Último peso antes de hoje, como no check-in da manhã. */
+  ultimoPesoKg: number | null
+}
+
+/**
+ * Bloco do Hoje. As metas vão em tabela com `ref` na primeira coluna e nunca são cortadas; `ajustes` traz os números que a IA precisa
+ * para propor água e peso sem fazer conta de cabeça. Só `agenda_hoje` é cortada para caber no teto.
+ */
+function montarHoje(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { dados: object; mapa: MapaRefsHoje } {
   const hoje = diaDe(e, e.hoje)
   const ontem = diaDe(e, somarDias(e.hoje, -1))
   const sete = resumoDosDias(diasDeRotina(e, 7))
@@ -216,12 +241,35 @@ function dadosHoje(e: EntradaConversa) {
   const blocos = blocosDeHoje(e.events, e.hoje, minutosDoDiaLogico(e.agora) + CONFIG.rolloverHour * 60, CONFIG.rolloverHour)
   const linhas = blocos.slice(0, LIMITES_CONVERSA.blocosDeHoje)
     .map((o) => [o.start, fimTexto(o.start, o.duration_min), titulo(o.title), nomeArea(e, o.area_slug), o.principal, o.passou ? 'passou' : o.agora ? 'agora' : 'depois'])
-  return cortarAteCaber({
+  const agua = e.water_logs.find((w) => w.day === e.hoje) ?? null
+  const totalMl = agua ? totalAgua(agua) : 0
+  const pesoManual = e.weights?.find((w) => w.id === `${e.hoje}:manual`) ?? null
+  const pesoAtalhos = e.weights?.find((w) => w.id === `${e.hoje}:shortcuts`) ?? null
+  const pesoHoje = e.pesos.find((p) => p.dia === e.hoje) ?? null
+  const ultimo = [...e.pesos].reverse().find((p) => p.dia < e.hoje) ?? null
+  const mapa: MapaRefsHoje = {
+    metas: new Map(metas.map((g, i) => [`h${i + 1}`, { ...g }])), hoje: e.hoje, agua: agua && { ...agua }, pesoManual: pesoManual && { ...pesoManual },
+    pesoAtalhos: pesoAtalhos && { ...pesoAtalhos },
+    pesoHojeKg: pesoHoje?.kg ?? null, ultimoPesoKg: ultimo?.kg ?? null,
+  }
+  const dados = cortarAteCaber({
     manha: { feito: hoje.manha, peso_kg: hoje.peso_kg, sono_h: hoje.sono_h, meta_sono_h: metaSono(e.hoje), energia: hoje.energia },
     noite: { feito: hoje.noite, treino: hoje.treino, dieta: hoje.dieta },
     // hoje sem registro de água é zero bebido até agora, como a tela mostra; nos outros dias, sem registro é null
     agua_ml: hoje.agua_ml ?? 0, meta_agua_ml: CONFIG.waterGoalMl, folga: hoje.folga,
-    metas: metas.map((g) => ({ n: g.position, titulo: titulo(g.title), area: nomeArea(e, g.area_slug), feita: g.done })),
+    // "a segunda meta" é a segunda linha; o ref muda a cada envio
+    metas: { colunas: ['ref', 'titulo', 'area', 'feita'], linhas: metas.map((g, i) => [`h${i + 1}`, titulo(g.title), nomeArea(e, g.area_slug), g.done]) },
+    ajustes: {
+      hoje: e.hoje, dia_semana: nomeDiaCurto(e.hoje), agora: localDe(e.agora).hora, teto_propostas: LIMITES_CONVERSA.propostas,
+      agua: {
+        total_ml: totalMl, maximo_dia_ml: CONFIG.waterMaxMl, cabe_ml: Math.max(0, CONFIG.waterMaxMl - totalMl),
+        garrafa_ml: CONFIG.bottleMl, copo_ml: 2 * CONFIG.halfCupMl, meio_copo_ml: CONFIG.halfCupMl,
+      },
+      peso: {
+        hoje_kg: pesoHoje?.kg ?? null, hoje_origem: pesoManual ? 'manual' : pesoHoje ? 'atalhos' : null, ultimo_kg: ultimo?.kg ?? null, ultimo_dia: ultimo?.dia ?? null,
+        faixa_kg: [CONFIG.weightMin, CONFIG.weightMax], confirmar_acima_de_kg: CONFIG.weightConfirmDelta,
+      },
+    },
     sequencia_dias: sequencia(e),
     agenda_hoje: e.events.length ? { colunas: ['inicio', 'fim', 'titulo', 'area', 'principal', 'situacao'], linhas } : 'sem eventos cadastrados',
     ontem: {
@@ -229,8 +277,10 @@ function dadosHoje(e: EntradaConversa) {
       metas_feitas: ontem.metas_feitas, metas_total: ontem.metas_total,
     },
     media_7d: { sono_h: sete.sono?.media_h ?? null, energia: sete.energia?.media ?? null, agua_ml: sete.agua?.media_ml ?? null, peso_kg: sete.peso?.media_kg ?? null },
+    propostas_da_conversa: propostas.slice(-LIMITES_CONVERSA.propostasNoContexto),
     cortados: blocos.length - linhas.length,
   }, [linhas], LIMITES_CONVERSA.contexto.hoje)
+  return { dados, mapa }
 }
 
 function dadosSemana(e: EntradaConversa) {
@@ -520,7 +570,7 @@ function extrasDoBolso(b: Bolso, r: ResumoBolso) {
   }
 }
 
-const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: dadosHoje, semana: dadosSemana, agenda: (e) => montarAgenda(e).dados, bolso: (e) => montarBolso(e).dados }
+const MONTADORES: Record<Assunto, (e: EntradaConversa) => object> = { hoje: (e) => montarHoje(e).dados, semana: dadosSemana, agenda: (e) => montarAgenda(e).dados, bolso: (e) => montarBolso(e).dados }
 
 /** Contexto de um assunto: a linha `agora` e só o bloco daquele assunto (RN274). Nunca leva o bloco de outro. */
 export function contextoDe(assunto: Assunto, e: EntradaConversa) {
@@ -552,6 +602,15 @@ export function textoDoContexto(assunto: Assunto, e: EntradaConversa): string {
 export function contextoDoBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefs } {
   const { dados, mapa } = montarBolso(e, propostas)
   return { texto: emTexto(envelope('bolso', e, dados)), mapa }
+}
+
+/**
+ * Contexto do Hoje para um envio com ajustes: o mesmo texto de `textoDoContexto('hoje', e)`, mais o que aconteceu com as propostas da
+ * conversa, e o mapa dos identificadores curtos daquele texto. "Ver o que vai" mostra este texto.
+ */
+export function contextoDoHoje(e: EntradaConversa, propostas: readonly PropostaDaConversa[] = []): { texto: string; mapa: MapaRefsHoje } {
+  const { dados, mapa } = montarHoje(e, propostas)
+  return { texto: emTexto(envelope('hoje', e, dados)), mapa }
 }
 
 /**
