@@ -5,8 +5,8 @@ import { validarChave } from '../dominio/falar'
 import { ehDiaValido } from '../dominio/datas'
 import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS_SYNC, type Pendente, type TabelaSync } from '../dominio/sync'
 import {
-  efeitoNaMeta, ehFixo, fixosDoMes, gastoEditavel, idDeMeta, itemDoFixo, MAX_METAS, mesmaMeta, metasConcluidasNoDia, validarGasto, validarMeta,
-  type Bolso, type CamposGasto, type CamposMeta, type EfeitoMeta, type ErrosGasto, type ErrosMeta, type MetaPoupanca,
+  efeitoNaMeta, ehFixo, fixosDoMes, gastoEditavel, idDeMeta, ignorarPar, itemDoFixo, MAX_METAS, mesmaMeta, metasConcluidasNoDia, origemDoArquivo, validarGasto, validarMeta,
+  type Bolso, type CamposGasto, type CamposMeta, type DobroIgnorado, type EfeitoMeta, type ErrosGasto, type ErrosMeta, type MetaPoupanca,
 } from '../dominio/bolso'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
 import type { ResultadoArea } from '../dominio/areas'
@@ -629,15 +629,20 @@ export const tabelasDe = (d: Dados): TabelasApp => ({
   savings_deposits: d.savings_deposits, fixed_removals: d.fixed_removals, events: d.events,
 })
 
-/** Importa o arquivo de configuração e já lança os fixos devidos do mês (fluxo F1). Com orçamento no aparelho, as metas dele ficam (RN306). */
-export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: string): Promise<void> {
+/**
+ * Importa o arquivo de configuração e já lança os fixos devidos do mês (fluxo F1). Com orçamento no aparelho, as metas dele ficam (RN306).
+ * Com `arquivo` e orçamento no arquivo, grava em `bolso.origem` o nome do arquivo e o momento da importação (RN363);
+ * arquivo sem orçamento mantém o bolso atual, com a origem dele.
+ */
+export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: string, arquivo?: string): Promise<void> {
   const tx = abrirTx(db)
   // RN306: depois da primeira importação as metas são do aparelho (editadas no Bolso); o arquivo troca só renda e itens
   const guardada = await configDaTx(tx)
   const atual = guardada.bolso
   // RN349: com áreas próprias no aparelho, elas ficam e as do arquivo são ignoradas (mesma lógica das metas)
   const comAreas = guardada.areas_proprias.length ? { ...c, areas_proprias: guardada.areas_proprias } : c
-  const bolso = await gravarConfig(tx, comAreas.bolso && atual ? { ...comAreas, bolso: { ...comAreas.bolso, metas: atual.metas } } : comAreas)
+  const novo = comAreas.bolso && arquivo !== undefined ? { ...comAreas.bolso, origem: origemDoArquivo(arquivo, agora()) } : comAreas.bolso
+  const bolso = await gravarConfig(tx, novo && atual ? { ...comAreas, bolso: { ...novo, metas: atual.metas } } : { ...comAreas, bolso: novo })
   await gerarFixosTx(tx, bolso, hoje)
   await tx.done
 }
@@ -873,6 +878,36 @@ export async function desfazerMeta(db: Banco, d: DesfazerMeta): Promise<boolean>
     tx.done.catch(() => { /* a falha já segue para quem chamou */ })
     try { tx.abort() } catch { /* a transação já tinha sido desfeita */ }
     throw e
+  }
+}
+
+// ---------- "Não é repetido" (Adendo 2, RN362) ----------
+
+/** Pares marcados como "Não é repetido": só neste aparelho, fora de `Dados`, do backup e da sincronização (como `agenda_ultima_area`). */
+const META_DOBROS = 'dobros_ignorados'
+export async function lerDobrosIgnorados(db: Banco): Promise<DobroIgnorado[]> {
+  return lerMarcas(await db.get('meta', META_DOBROS))
+}
+/** Grava a marca do par e descarta as de meses anteriores ao mês passado. */
+export async function ignorarDobro(db: Banco, marca: DobroIgnorado, hoje: string): Promise<void> {
+  const tx = db.transaction('meta', 'readwrite')
+  const atual = lerMarcas(await tx.store.get(META_DOBROS))
+  await tx.store.put({ key: META_DOBROS, value: JSON.stringify(ignorarPar(atual, marca, hoje)) })
+  await tx.done
+}
+/** "Desfazer" do "Não é repetido": tira a marca do par. */
+export async function desfazerIgnorarDobro(db: Banco, marca: DobroIgnorado): Promise<void> {
+  const tx = db.transaction('meta', 'readwrite')
+  const atual = lerMarcas(await tx.store.get(META_DOBROS))
+  await tx.store.put({ key: META_DOBROS, value: JSON.stringify(atual.filter((m) => !(m.fixo_id === marca.fixo_id && m.gasto_id === marca.gasto_id))) })
+  await tx.done
+}
+function lerMarcas(r: { value: string } | undefined): DobroIgnorado[] {
+  try {
+    const lido: unknown = JSON.parse(r?.value ?? '[]')
+    return Array.isArray(lido) ? (lido as DobroIgnorado[]) : []
+  } catch {
+    return []
   }
 }
 

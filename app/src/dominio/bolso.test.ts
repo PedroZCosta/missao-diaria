@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ALVO_MAX_CENTS, chaveDoGasto, custoMensal, efeitoNaMeta, estadoMeta, fixosDoMes, gastoEditavel, idDeMeta, janelaDeGastos, lerBolso, listaDeGastos, mensagemDaEdicao,
-  metasConcluidasNoDia, possiveisDobros, resumoDoMes, sobraPrevista, validarAporte, validarGasto, validarMeta,
+  metasConcluidasNoDia, provaveisRepetidos, resumoDoMes, sobraPrevista, validarAporte, validarGasto, validarMeta,
   type Bolso, type Calculo, type CamposGasto, type CamposMeta, type ItemBolso, type MetaPoupanca,
 } from './bolso'
 import { diaLogico } from './datas'
@@ -132,10 +132,10 @@ describe('visão do mês (RN33 a RN39)', () => {
     expect(r.sobraReal).toBe(10000)
     expect(r.sobraPlanejada).toBe(9000)
   })
-  it('possível lançamento em dobro: automático e manual iguais no mês (CA69)', () => {
+  it('possível lançamento em dobro: automático e manual iguais no mês (CA69, agora pares da RN360)', () => {
     const lista = [gasto('fixo:2026-12:streaming', '2026-12-10', 'Assinaturas', 2990), gasto('m', '2026-12-11', 'Assinaturas', 2990), gasto('n', '2026-12-11', 'Lazer', 2990)]
-    expect(possiveisDobros(lista, '2026-12').map((e) => e.id)).toEqual(['fixo:2026-12:streaming'])
-    expect(possiveisDobros(lista.slice(0, 1), '2026-12')).toEqual([])
+    expect(provaveisRepetidos(lista, ler(bolsoBruto), '2026-12').map((p) => [p.fixo.id, p.manual.id])).toEqual([['fixo:2026-12:streaming', 'm']])
+    expect(provaveisRepetidos(lista.slice(0, 1), ler(bolsoBruto), '2026-12')).toEqual([])
   })
 })
 
