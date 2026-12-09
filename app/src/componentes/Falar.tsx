@@ -71,16 +71,14 @@ interface Props {
   /** Resposta da IA ainda não confiável: a tela valida, aplica no formulário e devolve o que mostrar. Nunca grava (RN79). */
   aoEntender: (bruto: unknown) => Retorno
   aoDesfazer?: () => void
-  /** Bolso: o resultado abre a folha de conferência e a frase fica no campo até lançar. */
-  folha?: boolean
   /** Bloco "Falta completar" da tela. */
   children?: ReactNode
 }
 
 type Fase = 'vazio' | 'entendendo' | 'entendido' | 'erro'
 
-/** Cartão "Falar" do topo dos check-ins e do Bolso (RN61 a RN63, RN75 a RN87, RN106, RN109). */
-export function Falar({ ctx, tela, contexto, aoIniciar, aoEntender, aoDesfazer, folha = false, children }: Props) {
+/** Cartão "Falar" do topo dos check-ins (RN61 a RN63, RN75 a RN87, RN106, RN109). Nas abas, quem fala é o botão flutuante (BotaoFalar). */
+export function Falar({ ctx, tela, contexto, aoIniciar, aoEntender, aoDesfazer, children }: Props) {
   const id = useId()
   const estado = ctx.dados.falar.estado
   const online = useSyncExternalStore(assinarRede, () => navigator.onLine)
@@ -171,7 +169,6 @@ export function Falar({ ctx, tela, contexto, aoIniciar, aoEntender, aoDesfazer, 
       setErro({ texto: NADA_ENTENDIDO, dica: ret.dica, naoEntrou: ret.naoEntrou })
       return
     }
-    if (folha) return setFase('vazio')
     setResultado({ ...ret, frase: texto })
     setFrase('')
     setCampoAberto(false)

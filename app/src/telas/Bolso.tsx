@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
-import { FalarBolso } from '../componentes/FalarBolso'
 import { Icone } from '../componentes/Icone'
 import {
   ajustarFixo, apagarGasto, desfazerAporte, desfazerGasto, desfazerIgnorarDobro, ignorarDobro, lerDobrosIgnorados, registrarAporte, removerFixo,
@@ -29,7 +28,6 @@ export function Bolso({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <header className="top"><div className="sp"><h1>Bolso</h1><p className="sub" style={{ textTransform: 'capitalize' }}>{nomeMes(hoje)}</p></div></header>
-      <FalarBolso ctx={ctx} />
       {dados.config.bolso ? <ComOrcamento ctx={ctx} bolso={dados.config.bolso} /> : <SemOrcamento ctx={ctx} />}
       <button type="button" className="btn2" style={{ marginTop: 16 }} onClick={() => ctx.irPara('noite')}><Icone nome="moon" />Abrir check-in da noite</button>
     </>

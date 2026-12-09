@@ -106,9 +106,6 @@ export function SecaoAreas({ ctx }: { ctx: Ctx }) {
               {editando === a.slug && formRenomear(a.slug)}
             </div>
           ))}
-          <button type="button" className="btn2" style={{ margin: '12px 0 4px' }} onClick={() => { setErro(''); setNova({ nome: '', cor: corPadraoPropria(config) }) }}>
-            <Icone nome="plus" />Nova área
-          </button>
           <p className="sellb">Prontas</p>
           {AREAS_PRONTAS.map((s) => {
             const atual = config.areas[s]
@@ -142,8 +139,12 @@ export function SecaoAreas({ ctx }: { ctx: Ctx }) {
               ))}
             </>
           )}
-          {erro && editando === null && !nova && <p className="err" role="alert">{erro}</p>}
         </div>
+        {/* fora da rolagem: a lista longa rola por dentro e "Nova área" fica sempre à vista */}
+        <button type="button" className="btn2 areasnova" onClick={() => { setErro(''); setNova({ nome: '', cor: corPadraoPropria(config) }) }}>
+          <Icone nome="plus" />Nova área
+        </button>
+        {erro && editando === null && !nova && <p className="err" role="alert">{erro}</p>}
         <p className="help">Use em metas e na agenda. Apagar tira a área da lista de escolha; metas e eventos antigos continuam com o nome e a cor dela.</p>
       </section>
 

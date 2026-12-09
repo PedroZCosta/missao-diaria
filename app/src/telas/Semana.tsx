@@ -91,13 +91,12 @@ export function Semana({ ctx }: { ctx: Ctx }) {
 
   return (
     <>
-      <header className="top" style={{ flexWrap: 'wrap', alignItems: 'center', rowGap: 0 }}>
-        <h1 className="sp">Semana</h1>
+      <header className="top semtop">
+        <div className="sp"><h1>Semana</h1><p className="sub">{periodo}</p></div>
         <div className="segctl" role="group" aria-label="Qual semana">
           <button type="button" aria-pressed={qual === 'esta'} onClick={() => setQual('esta')}>Esta semana</button>
           <button type="button" aria-pressed={qual === 'passada'} onClick={() => setQual('passada')}>Semana passada</button>
         </div>
-        <p className="sub" style={{ width: '100%' }}>{periodo}</p>
       </header>
 
       <div className="grade tres">

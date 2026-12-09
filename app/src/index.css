@@ -233,7 +233,16 @@ h2{font-size:var(--t-cap);font-weight:650;text-transform:uppercase;letter-spacin
 .selcor{min-height:48px;display:flex;align-items:center;gap:var(--sp2);padding:0 var(--sp3);border-radius:var(--r-sm);background:var(--s2);border:1.5px solid var(--line-strong);font-size:15px;font-weight:600}
 .selcor .dot{width:16px;height:16px}
 .selcor[aria-checked=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,var(--s1));box-shadow:0 0 0 1px var(--c)}
-.areasaj{display:flex;flex-direction:column}
+/* listas longas de áreas rolam por dentro: busca e criar ficam no topo, "Gerenciar áreas" e "Nova área" embaixo, sem rolar a página.
+   A folga lateral (5 px, compensada na margem) deixa o anel de foco visível dentro da rolagem; o rótulo do grupo fica preso no topo. */
+.sellista,.areasaj{overflow-y:auto;overscroll-behavior:contain;padding:0 5px;margin:0 -5px;scrollbar-width:thin;scrollbar-color:var(--s3) transparent}
+.sellista .sellb,.areasaj .sellb{position:sticky;top:0;z-index:1;background:var(--s1);margin:0;padding:var(--sp2) 0 6px}
+dialog[open]:has(.sellista){display:flex;flex-direction:column;overflow:hidden}
+dialog:has(.sellista)>h3,.seletor>:not(.sellista){flex:none}
+.seletor:has(.sellista){flex:1;min-height:0}
+.sellista{flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--sp2);padding-bottom:5px}
+.areasaj{display:flex;flex-direction:column;max-height:min(56dvh,480px);border-bottom:1px solid var(--line)}
+.areasnova{margin-top:var(--sp3)}
 .arealin{display:flex;align-items:center;gap:var(--sp2);min-height:52px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .arealin:last-child{border-bottom:0}
 .arealin>.dot{width:12px;height:12px}
@@ -262,6 +271,9 @@ h2{font-size:var(--t-cap);font-weight:650;text-transform:uppercase;letter-spacin
 .segctl{display:inline-flex;padding:2px;border-radius:var(--r-pill);background:var(--s2);border:1px solid var(--line-strong);flex:none}
 .segctl button{min-height:40px;padding:0 12px;border-radius:var(--r-pill);font-size:13px;font-weight:650;color:var(--mu);transition:background var(--dur-ui)}
 .segctl button[aria-pressed=true]{background:var(--ac-soft);color:var(--tx);box-shadow:inset 0 0 0 1.5px var(--ac);font-weight:750}
+/* cabeçalho da Semana: o título não encolhe abaixo da palavra; sem espaço, o seletor desce para a linha de baixo em vez de cobrir o título */
+.semtop{flex-wrap:wrap;align-items:center;row-gap:var(--sp3)}
+.semtop>.sp{min-width:min-content}
 /* semana */
 .week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
 .wd{text-align:center;font-size:12px;color:var(--mu);font-weight:600}
@@ -432,7 +444,7 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
 .pend{padding:8px 0;border-bottom:1px solid var(--line)}
 .pend:last-child{border:0}
 .pend .nm{display:block;font-weight:650;font-size:15px;margin-bottom:6px}
-.pend .gin select,.lin .gin select{box-shadow:none;padding-left:var(--sp3);width:132px}
+.pend .gin select{box-shadow:none;padding-left:var(--sp3);width:132px}
 .pend .gin select[aria-invalid=true]{border-color:var(--er)}
 .lbrow{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-bottom:var(--sp2)}
 .lbrow label,.lbrow .lb{font-weight:700}
@@ -444,11 +456,6 @@ dialog .acoes{display:grid;gap:var(--sp2);margin-top:var(--sp4)}
 .gin>.selo.fala,.exp>.selo.fala{padding:4px;flex:none}
 .falado:not(:focus-visible){outline:1.5px solid var(--ac);outline-offset:3px;border-radius:var(--r-md)}
 .falado-agua .card{border-color:var(--ac)}
-.lin{padding:8px 0 10px;border-bottom:1px solid var(--line)}
-.lin .gin{margin:0}
-.lin .gin input[aria-invalid=true],.lin.ruim .gin select:invalid{border-color:var(--er)}
-.lin .aviso{font-size:13px;display:flex;gap:6px;align-items:center;margin-top:6px}
-.lin .aviso .ico{width:16px;height:16px;flex:none}
 /* Perguntar: botão no cabeçalho das abas (celular) e folha de conversa */
 .pergtopo{position:relative;height:0;z-index:1}
 .pergbtn{position:absolute;top:-6px;right:-4px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--ac);background:var(--ac-soft);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--line));transition:transform var(--dur-tap),background var(--dur-tap)}
