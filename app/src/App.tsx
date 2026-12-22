@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BotaoFalar } from './componentes/BotaoFalar'
+import { Ceu } from './componentes/Ceu'
 import { Conversar } from './componentes/Conversar'
 import { cronometro } from './componentes/cronometro-estado'
 import { MicHoje } from './componentes/Falar'
@@ -259,6 +260,8 @@ export default function App() {
 
   return (
     <div className="phone">
+      {/* céu de ambiente atrás de tudo; mais presente no Hoje */}
+      <Ceu forte={tela === 'hoje'} />
       <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite" onFocus={segurarAviso} onBlur={soltarAviso}>
         {aviso && (
           <>

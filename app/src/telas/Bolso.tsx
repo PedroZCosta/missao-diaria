@@ -19,7 +19,7 @@ import { FormPagar, SecaoEntradas, SecaoMeDevem, SemOrcamentoExtras } from './Bo
 import { GastosDoMes } from './BolsoGastos'
 import { AVISO_META_MUDOU, FormMeta, reabrirNoCartao } from './BolsoMeta'
 
-const CORES = ['#38bdf8', '#f472b6', '#c084fc', '#fbbf24', '#34d399', '#fb7185', '#94a3b8', '#fb923c', '#a3e635']
+const CORES = ['#0284c7', '#db2777', '#9333ea', '#b45309', '#047857', '#e11d48', '#64748b', '#c2410c', '#4d7c0f']
 const dataLonga = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const paraCampo = (cents: number) => (cents > 0 ? (cents / 100).toFixed(2).replace('.', ',') : '')
 

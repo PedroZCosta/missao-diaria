@@ -1,36 +1,46 @@
+// Linguagem visual: traço fino (espessura vem do CSS, 1,6 px), cantos suaves e dois tons.
+// Contrato com o CSS: class="d" é o preenchimento suave (opacidade baixa) e class="p" é ponto sólido.
+// duo repete a forma principal: primeiro como preenchimento suave, depois como traço.
+const duo = (forma: string, resto = '') => forma.replace(/^<(\w+) /, '<$1 class="d" ') + forma + resto
+
+const NUVEM = '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/>'
+
 const CAMINHOS = {
-  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
-  week: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/>',
-  calendar: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M8 14.5h.01M12 14.5h.01M16 14.5h.01M8 17.5h.01M12 17.5h.01"/>',
-  repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 014-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 01-4 4H4"/>',
-  wallet: '<path d="M3 7a2 2 0 012-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="3"/><circle cx="16.5" cy="13.5" r="1.2"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
-  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  minus: '<path d="M5 12h14"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>',
-  moon: '<path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/>',
-  flame: '<path d="M12 3c1 4 5 5.5 5 10a5 5 0 01-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  star: '<path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-2.9-5.4 2.9 1.1-6.1-4.5-4.3 6.1-.8z"/>',
-  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
-  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
-  drop: '<path d="M12 3s6 6.5 6 11a6 6 0 01-12 0c0-4.5 6-11 6-11z"/>',
-  bottle: '<path d="M10 2h4M10 2v3L8 8v12a2 2 0 002 2h4a2 2 0 002-2V8l-2-3V2"/><path d="M8 13h8"/>',
-  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
-  download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
-  upload: '<path d="M12 15V3M7 8l5-5 5 5M4 20h16"/>',
-  chat: '<path d="M20 4H4a1 1 0 00-1 1v11a1 1 0 001 1h3v4l5-4h8a1 1 0 001-1V5a1 1 0 00-1-1z"/><path d="M8 9h8M8 12.5h5"/>',
-  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
+  home: duo('<path d="M4.5 10.4L12 4.2l7.5 6.2v8.1a2 2 0 01-2 2h-11a2 2 0 01-2-2z"/>', '<path d="M9.75 20.5v-4.75a1.25 1.25 0 011.25-1.25h2a1.25 1.25 0 011.25 1.25v4.75"/>'),
+  // semana em barras, para não confundir com o calendário
+  week: '<rect class="d" x="10" y="4.5" width="4" height="15.5" rx="2"/><rect x="3.5" y="11" width="4" height="9" rx="2"/><rect x="10" y="4.5" width="4" height="15.5" rx="2"/><rect x="16.5" y="14" width="4" height="6" rx="2"/>',
+  calendar: duo('<rect x="3.5" y="5" width="17" height="15.5" rx="4"/>', '<path d="M8 3.2v3.3M16 3.2v3.3M3.5 10h17"/><circle class="p" cx="8.3" cy="14.6" r="1"/><circle class="p" cx="12" cy="14.6" r="1"/>'),
+  repeat: '<rect class="d" x="4.5" y="6" width="15" height="12" rx="4"/><path d="M4.5 11.5V10a4 4 0 014-4h11"/><path d="M16.5 3l3 3-3 3"/><path d="M19.5 12.5V14a4 4 0 01-4 4h-11"/><path d="M7.5 21l-3-3 3-3"/>',
+  wallet: duo('<rect x="3" y="6.75" width="18" height="13.25" rx="3.75"/>', '<path d="M6.5 6.75v-.5A2.75 2.75 0 019.25 3.5h6.5a2.75 2.75 0 012.75 2.75v.5"/><path d="M21 11.25h-3.75a2.1 2.1 0 000 4.2H21"/>'),
+  // Ajustes como controles deslizantes
+  gear: '<circle class="d" cx="15" cy="7.5" r="2.4"/><circle class="d" cx="9" cy="16.5" r="2.4"/><path d="M4 7.5h8.6M17.4 7.5H20M4 16.5h2.6M11.4 16.5H20"/><circle cx="15" cy="7.5" r="2.4"/><circle cx="9" cy="16.5" r="2.4"/>',
+  // glifos simples só em traço: precisam ler bem em caixas de 14 a 18 px
+  check: '<path d="M5.5 12.6l4.2 4.1 8.8-9.2"/>',
+  plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  minus: '<path d="M5.5 12h13"/>',
+  sun: duo('<circle cx="12" cy="12" r="4"/>', '<path d="M12 2.8v1.7M12 19.5v1.7M2.8 12h1.7M19.5 12h1.7M5.5 5.5l1.2 1.2M17.3 17.3l1.2 1.2M5.5 18.5l1.2-1.2M17.3 6.7l1.2-1.2"/>'),
+  moon: duo('<path d="M20.2 14.2A8.3 8.3 0 019.8 3.8a8.3 8.3 0 1010.4 10.4z"/>', '<path d="M16.5 3.5v3M15 5h3"/>'),
+  flame: duo('<path d="M12 21a6 6 0 006-6c0-3.1-1.9-5.3-3.4-7.1-.4 1.6-1.2 2.6-2.3 3.2.2-2.9-.8-5.6-3.1-7.5.1 3-1.3 4.7-2.5 6.3C5.9 11.2 6 13 6 15a6 6 0 006 6z"/>', '<path d="M12 21a2.7 2.7 0 002.7-2.7c0-1.5-1.1-2.5-2.7-4.3-1.6 1.8-2.7 2.8-2.7 4.3A2.7 2.7 0 0012 21z"/>'),
+  back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
+  clock: duo('<circle cx="12" cy="12" r="8.5"/>', '<path d="M12 7.5V12l3 2"/>'),
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  star: duo('<path d="M12 3.6l2.5 5.3 5.8.7-4.3 4 1.1 5.8L12 16.6l-5.1 2.8L8 13.6l-4.3-4 5.8-.7z"/>'),
+  bolt: duo('<path d="M13 3L5 13.5h6.5L10.5 21 19 10.5h-6.5z"/>'),
+  shield: duo('<path d="M12 3.5l6.8 2.6a1 1 0 01.7.9v4.8c0 4.4-3 7.6-7.5 8.9-4.5-1.3-7.5-4.5-7.5-8.9V7a1 1 0 01.7-.9z"/>'),
+  drop: duo('<path d="M12 3.5c3 3.4 5.75 6.6 5.75 10.25a5.75 5.75 0 01-11.5 0C6.25 10.1 9 6.9 12 3.5z"/>', '<path d="M9.4 14.3a2.7 2.7 0 002.1 2.5"/>'),
+  bottle: duo('<path d="M10 3.5h4v2.3c0 .5.2 1 .5 1.4l1.1 1.4c.6.7.9 1.6.9 2.5V19a2 2 0 01-2 2h-5a2 2 0 01-2-2v-7.9c0-.9.3-1.8.9-2.5l1.1-1.4c.3-.4.5-.9.5-1.4z"/>', '<path d="M7.5 13.5h9"/>'),
+  alert: duo('<path d="M10.3 4.6a2 2 0 013.4 0l7 12.2a2 2 0 01-1.7 3H5a2 2 0 01-1.7-3z"/>', '<path d="M12 9.5v4"/><circle class="p" cx="12" cy="16.6" r="1"/>'),
+  download: duo('<path d="M4 15v2.5A2.5 2.5 0 006.5 20h11a2.5 2.5 0 002.5-2.5V15"/>', '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5"/>'),
+  upload: duo('<path d="M4 15v2.5A2.5 2.5 0 006.5 20h11a2.5 2.5 0 002.5-2.5V15"/>', '<path d="M12 14.5v-11M7.5 8L12 3.5 16.5 8"/>'),
+  chat: duo('<path d="M12 20.2a8.2 8.2 0 10-7.3-4.45L3.8 20.2l4.45-.9A8.2 8.2 0 0012 20.2z"/>', '<path d="M8.7 10.5h6.6M8.7 13.7h4"/>'),
+  mic: duo('<rect x="9" y="3" width="6" height="11.5" rx="3"/>', '<path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/>'),
   // estados da sincronização: a forma muda em cada um, não só a cor (RN173)
-  nuvem_ok: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M9 13.4l2.2 2.2 4-4.2"/>',
-  nuvem_seta: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M12 16.6v-5M9.8 13.6l2.2-2.2 2.2 2.2"/>',
-  nuvem_off: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M4 4l16 17"/>',
-  nuvem_alerta: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><path d="M12 10.8v3.2M12 16.4h.01"/>',
-  nuvem_cadeado: '<path d="M6.5 19a4.5 4.5 0 01-.7-8.95A6 6 0 0117.4 8.6 5.2 5.2 0 0117.5 19z"/><rect x="9.2" y="13" width="5.6" height="4" rx="1"/><path d="M10.3 13v-1.1a1.7 1.7 0 013.4 0V13"/>',
-} as const
+  nuvem_ok: duo(NUVEM, '<path d="M9 13.4l2.2 2.2 4-4.2"/>'),
+  nuvem_seta: duo(NUVEM, '<path d="M12 16.6v-5M9.8 13.6l2.2-2.2 2.2 2.2"/>'),
+  nuvem_off: duo(NUVEM, '<path d="M4.5 4.5l15 16"/>'),
+  nuvem_alerta: duo(NUVEM, '<path d="M12 10.8v3"/><circle class="p" cx="12" cy="16.3" r="1"/>'),
+  nuvem_cadeado: duo(NUVEM, '<rect x="9.2" y="13" width="5.6" height="4" rx="1"/><path d="M10.3 13v-1.1a1.7 1.7 0 013.4 0V13"/>'),
+}
 export type NomeIcone = keyof typeof CAMINHOS
 
 export function Icone({ nome, className = '' }: { nome: NomeIcone; className?: string }) {
