@@ -107,3 +107,37 @@ export function microfoneDoHoje(pendente: 'manha' | 'noite' | null, estadoChave:
   if (!pendente || estadoChave === 'sem_chave' || estadoChave === 'recusada') return null
   return { destino: pendente, nome: `Falar o check-in da ${pendente === 'manha' ? 'manhã' : 'noite'}${online ? '' : ', sem internet'}`, semRede: !online }
 }
+
+/** Abas com o microfone flutuante. Nos check-ins e em Ajustes ele não existe. */
+const TELAS_COM_MICROFONE = ['hoje', 'semana', 'agenda', 'gastos']
+
+export type MicrofoneFlutuante = ({ modo: 'checkin' } & MicrofoneDoHoje) | { modo: 'perguntar' }
+
+/**
+ * Um microfone só por tela (H4.1). No Hoje, com check-in pendente e o Falar ligado, ele abre o check-in pronto para ditar;
+ * em qualquer outro caso, a fala vira pergunta à IA no assunto da aba. Fora das quatro abas de registros, nenhum.
+ */
+export function microfoneFlutuante(tela: string, pendente: 'manha' | 'noite' | null, estadoChave: 'ativa' | 'nao_testada' | 'recusada' | 'sem_chave', online: boolean): MicrofoneFlutuante | null {
+  if (!TELAS_COM_MICROFONE.includes(tela)) return null
+  const checkin = tela === 'hoje' ? microfoneDoHoje(pendente, estadoChave, online) : null
+  return checkin ? { modo: 'checkin', ...checkin } : { modo: 'perguntar' }
+}
+
+/** Rolagem mínima, em pixels, para o microfone flutuante sair ou voltar; perto do topo ele fica sempre (E.1). */
+export const ROLAGEM_MICROFONE = { limiar: 24, topo: 48 }
+
+export interface RolagemMicrofone { recolhido: boolean; ancora: number }
+
+/**
+ * Microfone flutuante ao rolar (E.1, como o botão do Gmail): sai ao descer e volta ao subir. A âncora guarda o ponto em que a
+ * direção mudou, para pequenos tremores do dedo não fazerem o botão piscar.
+ */
+export function rolarMicrofone(atual: RolagemMicrofone, y: number): RolagemMicrofone {
+  if (y <= ROLAGEM_MICROFONE.topo) return { recolhido: false, ancora: y }
+  if (atual.recolhido) {
+    if (y > atual.ancora) return { recolhido: true, ancora: y }
+    return atual.ancora - y >= ROLAGEM_MICROFONE.limiar ? { recolhido: false, ancora: y } : atual
+  }
+  if (y < atual.ancora) return { recolhido: false, ancora: y }
+  return y - atual.ancora >= ROLAGEM_MICROFONE.limiar ? { recolhido: true, ancora: y } : atual
+}

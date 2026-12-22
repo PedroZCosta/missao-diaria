@@ -4,7 +4,7 @@ import type { Ctx } from '../dados/contexto'
 import { entender, type RespostaIa } from '../dados/ia'
 import { MENSAGEM_ERRO, NADA_ENTENDIDO, type Marca, type NaoEntrou, type Retorno } from '../dominio/falar'
 import { LIMITES, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
-import { microfoneDoHoje } from '../dominio/sugestoes'
+import type { MicrofoneDoHoje } from '../dominio/sugestoes'
 import { juntarAoCampo } from '../dominio/transcrever'
 import { BotaoMic, PainelGravador, useGravador } from './Gravador'
 import { Icone } from './Icone'
@@ -25,17 +25,18 @@ export const assinarRede = (avisar: () => void) => {
 }
 
 /**
- * Microfone do Hoje, ao lado do botão do check-in pendente (RN257): abre o mesmo check-in pronto para ditar.
- * Não grava áudio nem pede permissão; some sem chave, e sem internet fica esmaecido e abre sem foco (RN261, RN262).
+ * Microfone do Hoje com check-in pendente (RN257, H4.1): é o próprio microfone flutuante, no lugar do "Falar com a IA", e abre o
+ * check-in pronto para ditar. Não grava áudio nem pede permissão; sem internet fica esmaecido e abre sem foco (RN261, RN262).
+ * No computador mostra o texto ao lado do ícone, porque lá ele fica longe do botão do check-in.
  */
-export function MicHoje({ ctx, pendente, className = '' }: { ctx: Ctx; pendente: 'manha' | 'noite' | null; className?: string }) {
-  const online = useSyncExternalStore(assinarRede, () => navigator.onLine)
-  const mic = microfoneDoHoje(pendente, ctx.dados.falar.estado, online)
-  if (!mic) return null
+export function MicHoje({ ctx, mic, posicao }: { ctx: Ctx; mic: MicrofoneDoHoje; posicao: '' | 'sobrebarra' }) {
   return (
-    <button type="button" className={`micbtn ${mic.semRede ? 'semrede' : ''} ${className}`} aria-label={mic.nome} onClick={() => ctx.irPara(mic.destino, navigator.onLine)}>
-      <Icone nome="mic" />
-    </button>
+    <div className={`falafab${posicao ? ` ${posicao}` : ''}`}>
+      <button type="button" className={`falabtn falack${mic.semRede ? ' esmaecido' : ''}`} aria-label={mic.nome} title={mic.nome}
+        onClick={() => ctx.irPara(mic.destino, navigator.onLine)}>
+        <Icone nome="mic" /><span className="falarot" aria-hidden="true">Falar o check-in</span>
+      </button>
+    </div>
   )
 }
 

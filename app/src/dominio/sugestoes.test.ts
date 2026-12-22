@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { categoriaProvavel, categoriasPorFrequencia, checkinPendente, gastosRepetidos, microfoneDoHoje, metasDeOntem, preencherVazias, sonoInicial } from './sugestoes'
+import {
+  categoriaProvavel, categoriasPorFrequencia, checkinPendente, gastosRepetidos, microfoneDoHoje, microfoneFlutuante, metasDeOntem, preencherVazias,
+  rolarMicrofone, sonoInicial, type RolagemMicrofone,
+} from './sugestoes'
 import { eventosXpDoDia, somaXp } from './xp'
 import type { Checkin, DayGoal, Expense } from './tipos'
 
@@ -129,5 +132,38 @@ describe('microfone do Hoje (RN257 a RN264)', () => {
     expect(microfoneDoHoje('manha', 'ativa', false)).toEqual({ destino: 'manha', nome: 'Falar o check-in da manhã, sem internet', semRede: true })
     expect(microfoneDoHoje('noite', 'nao_testada', false)?.nome).toBe('Falar o check-in da noite, sem internet')
     expect(microfoneDoHoje(null, 'ativa', false)).toBeNull()
+  })
+})
+
+describe('um microfone só por tela (H4.1)', () => {
+  it('no Hoje com check-in pendente e o Falar ligado, abre o check-in', () => {
+    expect(microfoneFlutuante('hoje', 'manha', 'ativa', true)).toEqual({ modo: 'checkin', destino: 'manha', nome: 'Falar o check-in da manhã', semRede: false })
+    expect(microfoneFlutuante('hoje', 'noite', 'nao_testada', false)).toEqual({ modo: 'checkin', destino: 'noite', nome: 'Falar o check-in da noite, sem internet', semRede: true })
+  })
+  it('sem pendência, sem chave ou com a chave recusada, pergunta à IA', () => {
+    expect(microfoneFlutuante('hoje', null, 'ativa', true)).toEqual({ modo: 'perguntar' })
+    expect(microfoneFlutuante('hoje', 'manha', 'sem_chave', true)).toEqual({ modo: 'perguntar' })
+    expect(microfoneFlutuante('hoje', 'noite', 'recusada', true)).toEqual({ modo: 'perguntar' })
+  })
+  it('nas outras abas de registros sempre pergunta; nos check-ins e em Ajustes não existe', () => {
+    for (const tela of ['semana', 'agenda', 'gastos']) expect(microfoneFlutuante(tela, 'manha', 'ativa', true)).toEqual({ modo: 'perguntar' })
+    for (const tela of ['manha', 'noite', 'ajustes']) expect(microfoneFlutuante(tela, 'manha', 'ativa', true)).toBeNull()
+  })
+})
+
+describe('microfone flutuante ao rolar (E.1)', () => {
+  const rolar = (ys: number[], inicio: RolagemMicrofone = { recolhido: false, ancora: 0 }) => ys.reduce(rolarMicrofone, inicio)
+  it('sai ao descer além do limiar e volta ao subir', () => {
+    expect(rolar([30, 60, 90, 120]).recolhido).toBe(true)
+    expect(rolar([30, 60, 90, 120, 110]).recolhido).toBe(true)
+    expect(rolar([30, 60, 90, 120, 90]).recolhido).toBe(false)
+  })
+  it('perto do topo fica sempre', () => {
+    expect(rolar([40, 48]).recolhido).toBe(false)
+    expect(rolar([200, 300, 20]).recolhido).toBe(false)
+  })
+  it('tremores pequenos não trocam o estado', () => {
+    expect(rolar([210, 205, 215, 208], { recolhido: false, ancora: 200 }).recolhido).toBe(false)
+    expect(rolar([200, 210, 205, 215, 208], { recolhido: true, ancora: 200 }).recolhido).toBe(true)
   })
 })
