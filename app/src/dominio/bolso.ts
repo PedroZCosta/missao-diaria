@@ -4,7 +4,7 @@ import { CATEGORIAS_GASTO, CONFIG } from './config'
 import { dataCompleta, diaCurto, ehDiaValido, localDe, mudarMes, nomeMes, somarDias } from './datas'
 import { ERRO_VALOR, lerCentavos, lerReais, reais } from './dinheiro'
 import { LIMITES } from './falar-prompts'
-import type { Expense, SavingsDeposit } from './tipos'
+import type { Expense, FixedRemoval, SavingsDeposit } from './tipos'
 
 export type ChaveOrcamento = 'alimentacao' | 'assinaturas' | 'transporte' | 'moradia' | 'saude' | 'lazer' | 'estudo' | 'outros'
 
@@ -636,13 +636,21 @@ export interface ResumoBolso {
   morandoSozinho: number
   extras: { real: number; planejada: number; prevista: number; contribuicoes: ContribEntrada[]; aindaVaiEntrar: number }
   pagos: PagoNoMes[]
+  removidos: string[] // ids dos itens com o fixo removido deste mês (RN44), fora do planejado
 }
+
+/** Aportes feitos até o fim do mês: o estado de uma meta num mês passado não enxerga o que foi guardado depois. */
+export const aportesAteOMes = (aportes: SavingsDeposit[], mes: string) => aportes.filter((a) => a.day.slice(0, 7) <= mes)
 
 /**
  * Visão do mês (RN34 a RN39) com as entradas extras e o "pago com" (Adendo 3, RN383, RN387). `hoje` decide se uma entrada do mês
  * já entrou; sem ele, todas as do mês contam como entradas. Sem entrada nem vínculo, os números são os de antes.
+ * `remocoes` são as marcas de fixo removido (RN44): o item removido deste mês sai do planejado; o gasto já lançado continua no real.
  */
-export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string, hoje = `${mes}-31`): ResumoBolso {
+export function resumoDoMes(
+  b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string, hoje = `${mes}-31`, remocoes: Pick<FixedRemoval, 'mes' | 'item_id'>[] = [],
+): ResumoBolso {
+  const removidos = new Set(remocoes.filter((m) => m.mes === mes).map((m) => m.item_id))
   const planejadoPorChave = zeros()
   const realPorChave = zeros()
   let totalEstimado = 0
@@ -651,7 +659,7 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
     const custo = custoMensal(it.calculo)
     if (it.ativo) totalEstimado += custo
     else if (it.categoria === 'moradia') moradiaInativa += custo
-    if (it.ativo && it.pago_por === 'eu') planejadoPorChave[it.categoria] += custo
+    if (it.ativo && it.pago_por === 'eu' && !removidos.has(it.id)) planejadoPorChave[it.categoria] += custo
   }
   for (const e of expenses) if (e.day.startsWith(mes)) realPorChave[chaveDoGasto(e.category)] += e.amount_cents
   const soma = (r: Record<ChaveOrcamento, number>) => CHAVES.reduce((s, k) => s + r[k], 0)
@@ -663,7 +671,8 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
     for (const v of e.paga) {
       if (v.mes !== mes) continue
       const c = calcularVinculo(b, v, expenses)
-      if (c.item) {
+      // item removido deste mês já está fora do planejado: não desconta de novo
+      if (c.item && !removidos.has(c.item.id)) {
         planejadoPorChave[c.item.categoria] -= c.valor
         pagos.push({ chave: c.item.categoria, item: c.item, entrada: e, valor: c.valor, pago: c.pago })
       }
@@ -683,8 +692,9 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
   }
   const planejado = soma(planejadoPorChave)
   const real = soma(realPorChave)
+  const ateOMes = aportesAteOMes(aportes, mes)
   const aportesPlanejados = b.metas
-    .filter((m) => m.ativa && !estadoMeta(m, aportes, mes).concluida)
+    .filter((m) => m.ativa && !estadoMeta(m, ateOMes, mes).concluida)
     .reduce((s, m) => s + m.aporte_mensal_cents, 0)
   const aportesNoMes = aportes.filter((a) => a.day.startsWith(mes)).reduce((s, a) => s + a.amount_cents, 0)
   const renda = b.renda_mensal_cents
@@ -693,7 +703,7 @@ export function resumoDoMes(b: Bolso, expenses: Expense[], aportes: SavingsDepos
     sobraPlanejada: renda + extras.planejada - planejado - aportesPlanejados,
     sobraReal: renda + extras.real - real - aportesNoMes,
     metasPedemAMais: Math.max(0, aportesPlanejados - (renda - planejadoBruto)),
-    totalEstimado, morandoSozinho: totalEstimado + moradiaInativa, extras, pagos,
+    totalEstimado, morandoSozinho: totalEstimado + moradiaInativa, extras, pagos, removidos: [...removidos],
   }
 }
 
@@ -781,7 +791,7 @@ export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses
   } else if (tipo === 'planejada') {
     for (const k of CHAVES) {
       if (r.planejadoPorChave[k] <= 0) continue
-      const n = b.itens.filter((it) => it.categoria === k && it.ativo && it.pago_por === 'eu' && !r.pagos.some((p) => p.item.id === it.id)).length
+      const n = b.itens.filter((it) => it.categoria === k && it.ativo && it.pago_por === 'eu' && !r.removidos.includes(it.id) && !r.pagos.some((p) => p.item.id === it.id)).length
       linhas.push({ id: k, nome: nome(k), valor: r.planejadoPorChave[k], quantidade: n, detalhe: [plural(n, 'item', 'itens'), ...semOsPagos(k)].join(' · ') })
     }
   } else {
@@ -804,7 +814,7 @@ export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses
   if (tipo === 'real' && r.aportesNoMes > 0) {
     linhas.push({ id: 'metas', nome: 'Guardado nas metas', valor: r.aportesNoMes, quantidade: doMes.length, detalhe: plural(doMes.length, 'valor', 'valores') })
   } else if (tipo === 'planejada' && r.aportesPlanejados > 0) {
-    const n = b.metas.filter((m) => m.ativa && !estadoMeta(m, aportes, mes).concluida).length
+    const n = b.metas.filter((m) => m.ativa && !estadoMeta(m, aportesAteOMes(aportes, mes), mes).concluida).length
     linhas.push({ id: 'metas', nome: 'Guardar nas metas', valor: r.aportesPlanejados, quantidade: n, detalhe: plural(n, 'meta', 'metas') })
   } else if (tipo === 'prevista' && Math.max(r.aportesPlanejados, r.aportesNoMes) > 0) {
     const ainda = Math.max(0, r.aportesPlanejados - r.aportesNoMes)

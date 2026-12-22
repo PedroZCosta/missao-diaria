@@ -225,7 +225,7 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const { dados, hoje } = ctx
   const mes = hoje.slice(0, 7)
   const nomeDoMes = nomeMes(hoje)
-  const r = resumoDoMes(bolso, dados.expenses, dados.savings_deposits, mes, hoje)
+  const r = resumoDoMes(bolso, dados.expenses, dados.savings_deposits, mes, hoje, dados.fixed_removals)
   const { jaSaiu, aindaVaiSair } = jaSaiuEAinda(r)
   const [dlg, setDlg] = useState<Dlg | null>(null)
   const fechar = () => setDlg(null)
