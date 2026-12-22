@@ -1,0 +1,4 @@
+/* Lote 6: ponto cinza dos dias com outros eventos (H1.1), motivo do "Salvar" (H5.2) e ordem dos botões da folha de evento (H4.4) */
+.mespts i.outro{width:5px;height:5px;background:var(--mu2)}
+.agbarra{grid-template-columns:2fr 1fr}
+.agbarra .agmotivo{grid-column:1/-1;margin-top:0}

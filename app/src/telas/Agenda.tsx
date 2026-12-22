@@ -265,7 +265,7 @@ export function Agenda({ ctx }: { ctx: Ctx }) {
           {!agendaEstaVazia(dados.config.agenda) && <p className="help">A agenda do arquivo de configuração continua em Hoje até você criar ou importar o primeiro evento.</p>}
         </div>
       ) : modoMes ? (
-        <AgendaMes dias={gradeDoMes} mes={mesMostrado} dia={dia} hojeCivil={hojeCivil} principais={principaisDoMes} largo={largo} areas={areas}
+        <AgendaMes dias={gradeDoMes} mes={mesMostrado} dia={dia} hojeCivil={hojeCivil} principais={principaisDoMes} largo={largo} areas={areas} eventos={dados.events}
           aoAbrirDia={(d) => { setFolha({ tipo: 'dia', ancora: diaDoMes }); irParaDia(d) }} />
       ) : largo ? (
         <AgendaSemana segunda={segunda} lista={daSemana} hojeCivil={hojeCivil} minutosAgora={local.minutos} areas={areas}
