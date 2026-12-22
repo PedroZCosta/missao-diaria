@@ -166,7 +166,7 @@ function Previa({ ctx, leitura, fechar, outros }: { ctx: Ctx; leitura: Leitura; 
         <Recusados lista={leitura.recusados} />
         {base.avisoFatura && <p className="banner" role="note"><Icone nome="alert" /><span>{AVISO_FATURA}</span></p>}
         {avisosMes.map((a) => <p key={a} className="help">{a}</p>)}
-        {!bolso && <p className="help">Sem orçamento importado, as entradas ficam de fora. Importe seu orçamento em Ajustes para usar.</p>}
+        {!bolso && <p className="help">Sem configuração importada, as entradas ficam de fora. Importe sua configuração em Ajustes para ver orçamento, metas e entradas extras.</p>}
         {novas === 0 ? <p className="mudou" role="status">Nada novo: {linhas.length === 1 ? 'o lançamento deste arquivo já está' : `os ${linhas.length} lançamentos destes arquivos já estão`} no app.</p> : (
           <>
             <div className="segctl previa-abas" role="group" aria-label="Abas da prévia">

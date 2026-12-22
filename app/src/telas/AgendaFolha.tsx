@@ -9,7 +9,6 @@ import { SeletorArea } from '../componentes/SeletorArea'
 import type { Ctx } from '../dados/contexto'
 import { corDaArea, infoArea, maisUsadas, nomeDaArea, type ConfigAreas } from '../dominio/areas'
 import type { AgendaEvent } from '../dominio/tipos'
-import '../estilos-lotes/lote6.css'
 
 export type ModoFolha = 'novo' | 'editar' | 'so_este' | 'todos'
 export const TITULO_DA_FOLHA: Record<ModoFolha, string> = {

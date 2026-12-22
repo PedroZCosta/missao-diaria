@@ -11,7 +11,6 @@ import { CONFIG } from '../dominio/config'
 import { ehFolga } from '../dominio/sequencia'
 import { nivelDoXp, xpPorArea } from '../dominio/xp'
 import { infoArea } from '../dominio/areas'
-import '../estilos-lotes/lote3.css'
 
 const MAX_LINHAS_AREA = 8
 
@@ -163,9 +162,9 @@ export function Semana({ ctx }: { ctx: Ctx }) {
       {ultimo ? (
         <section className="card">
           <div className="row">
-            <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 16, fontWeight: 500, fontFamily: 'var(--font)' }}> kg</small></span>
+            <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 'calc(16 * var(--pt))', fontWeight: 500, fontFamily: 'var(--font)' }}> kg</small></span>
             <span className="sp" />
-            {variacao !== null && base14 && <span className="pill num" style={{ fontSize: 13 }}>{Math.abs(variacao) < 0.05 ? 'Estável' : `${variacao < 0 ? '▼' : '▲'} ${formatarKg(Math.abs(variacao))} kg`} desde {diaCurto(base14.dia)}</span>}
+            {variacao !== null && base14 && <span className="pill num" style={{ fontSize: 'calc(13 * var(--pt))' }}>{Math.abs(variacao) < 0.05 ? 'Estável' : `${variacao < 0 ? '▼' : '▲'} ${formatarKg(Math.abs(variacao))} kg`} desde {diaCurto(base14.dia)}</span>}
           </div>
           <p className="help" style={{ marginTop: 2 }}>Média de 7 dias (linha). Último: {formatarKg(ultimo.kg)} kg em {diaCurto(ultimo.dia)} (pontos).</p>
           <GraficoPeso pontos={pesos} hoje={hoje} />

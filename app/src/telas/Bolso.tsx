@@ -83,7 +83,7 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
       {atual.total > 0 && (
         <>
           <section className="card">
-            <span className="mut" style={{ fontSize: 14 }}>Total do mês</span>
+            <span className="mut" style={{ fontSize: 'calc(14 * var(--pt))' }}>Total do mês</span>
             <div className="kpi num">{reais(atual.total)}</div>
             <small className="mut num">Média de {reais(Math.round(atual.total / diaDoMes))} por dia</small>
             <p className="help">{antes.total > 0
@@ -114,7 +114,7 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
               </svg>
               <div className="sp" style={{ display: 'grid', gap: 2 }}>
                 {atual.lista.slice(0, 3).map((s, i) => (
-                  <div key={s.categoria} className="row" style={{ gap: 8, fontSize: 13 }}>
+                  <div key={s.categoria} className="row" style={{ gap: 8, fontSize: 'calc(13 * var(--pt))' }}>
                     <i className="dot" style={{ ['--c' as string]: CORES[i % CORES.length] }} /><span className="sp">{s.categoria}</span><b className="num">{Math.round((s.cents / atual.total) * 100)}%</b>
                   </div>
                 ))}
@@ -151,7 +151,7 @@ function MesPassado({ ctx, mes }: { ctx: Ctx; mes: string }) {
         <h2 className="so-pc">Resumo do mês</h2>
         <section className="card">
           {qtd === 0 ? <p className="mut">Nenhum gasto neste mês.</p> : (
-            <p className="num" style={{ fontSize: 17 }}>Saiu <b>{reais(total)}</b> <span className="mut">· {qtd} {qtd === 1 ? 'gasto' : 'gastos'}</span></p>
+            <p className="num" style={{ fontSize: 'calc(17 * var(--pt))' }}>Saiu <b>{reais(total)}</b> <span className="mut">· {qtd} {qtd === 1 ? 'gasto' : 'gastos'}</span></p>
           )}
           {entradas.length > 0 && <p className="num" style={{ marginTop: 6 }}>Entradas extras <b>{reais(somaEntradas)}</b> <span className="mut">· {entradas.length}</span></p>}
           {aviso && <p className="help">{aviso}</p>}
@@ -330,12 +330,12 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         <p className="mut num jasaiu">Já saiu {reais(jaSaiu)} · Ainda vai sair {reais(aindaVaiSair)}</p>
         {r.extras.aindaVaiEntrar > 0 && <p className="mut num jasaiu">Ainda vai entrar {reais(r.extras.aindaVaiEntrar)}</p>}
         <button type="button" className="ghost deonde" onClick={() => abrirSobra('prevista')}>De onde vem este número?</button>
-        <p className="row num" style={{ marginTop: 14, fontSize: 15 }}>
+        <p className="row num" style={{ marginTop: 14, fontSize: 'calc(15 * var(--pt))' }}>
           <span className="sp">Gasto até hoje <b>{reais(r.real)}</b> <span className="mut">de {reais(r.planejado)} planejado</span></span>
         </p>
         <Barra pct={usoMes} cor={corDoUso(usoMes)}
           rotulo={`Gasto até hoje: ${reais(r.real)} de ${reais(r.planejado)} planejado${mesEstourado ? ', acima do planejado' : ''}`} />
-        {mesEstourado && <p className="over row" style={{ gap: 6, fontSize: 14 }}><Icone nome="alert" />Mês {reais(r.real - r.planejado)} acima do planejado</p>}
+        {mesEstourado && <p className="over row" style={{ gap: 6, fontSize: 'calc(14 * var(--pt))' }}><Icone nome="alert" />Mês {reais(r.real - r.planejado)} acima do planejado</p>}
         {r.real === 0 && <p className="help">Nenhum gasto lançado neste mês.</p>}
         <details className="detalhes">
           <summary>Ver detalhes</summary>
@@ -389,7 +389,7 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         <h2>Metas</h2>
         <button type="button" className="ghost nova" onClick={novaMeta}><Icone nome="plus" />Nova meta</button>
       </div>
-      {ativas.length === 0 && <p className="mut" style={{ fontSize: 14 }}>Nenhuma meta ativa. Toque em Nova meta para criar a primeira.</p>}
+      {ativas.length === 0 && <p className="mut" style={{ fontSize: 'calc(14 * var(--pt))' }}>Nenhuma meta ativa. Toque em Nova meta para criar a primeira.</p>}
       {ativas.map((m) => <CartaoMeta key={m.id} ctx={ctx} meta={m} podeGuardar abrir={setDlg} />)}
       {encerradas.length > 0 && <h2>Encerradas</h2>}
       {encerradas.map((m) => <CartaoMeta key={m.id} ctx={ctx} meta={m} podeGuardar={false} abrir={setDlg} />)}
@@ -677,7 +677,7 @@ function CartaoMeta({ ctx, meta, podeGuardar, abrir }: { ctx: Ctx; meta: MetaPou
   return (
     <section className={`card meta ${e.concluida ? 'concluida' : ''} ${encerrada ? 'pausada' : ''}`}>
       <div className="row">
-        <b className="sp nm" style={{ fontSize: 17 }}>{meta.nome}</b>
+        <b className="sp nm" style={{ fontSize: 'calc(17 * var(--pt))' }}>{meta.nome}</b>
         {e.concluida && <span className="selo"><Icone nome="check" />Concluída</span>}
         {encerrada ? <span className="selo pausa">Encerrada</span> : !e.concluida && <span className="selo">{Math.floor(e.pct)}%</span>}
         <button type="button" className="ghost editar" aria-label={`Editar a meta ${meta.nome}`} onClick={() => abrir({ tipo: 'meta', meta, aviso: '' })}>Editar</button>

@@ -219,8 +219,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
 
       <h2>Sobre</h2>
       <section className="card">
-        <p className="mut" style={{ fontSize: 14 }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v5 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e da v5 em diante trazem os eventos da agenda, e só a v7 traz entradas extras e me devem). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
+        <p className="mut" style={{ fontSize: 'calc(14 * var(--pt))' }}>Missão Diária, {conta ? 'sincronização ligada' : 'versão local sem servidor'}. Fuso America/Sao_Paulo, o dia vira às {CONFIG.rolloverHour}h. Metas de sono: {CONFIG.sleepGoalWeekday} h em dia útil e {CONFIG.sleepGoalWeekend} h no fim de semana. Água: {CONFIG.waterGoalMl / 1000} L.</p>
+        <p className="mut" style={{ fontSize: 'calc(14 * var(--pt))', marginTop: 8 }}>Formatos: o backup é um arquivo JSON na versão v{CONFIG.schemaVersion}; backups da v1 à v5 continuam valendo (a v1 mantém a configuração atual, nem ela nem a v2 apagam metas e valores guardados, e da v5 em diante trazem os eventos da agenda, e só a v7 traz entradas extras e me devem). A configuração aceita as versões 1 e 2; só a 2 traz o orçamento.</p>
       </section>
       </div>
       </div>
@@ -462,7 +462,7 @@ function SecaoFalar({ ctx }: { ctx: Ctx }) {
           </>
         ) : (
           <>
-            <p className="mut" style={{ fontSize: 14 }}>Dite ou digite uma frase e o app preenche o check-in. Precisa de uma chave do Google AI Studio, que fica só neste aparelho e não entra no backup.</p>
+            <p className="mut" style={{ fontSize: 'calc(14 * var(--pt))' }}>Dite ou digite uma frase e o app preenche o check-in. Precisa de uma chave do Google AI Studio, que fica só neste aparelho e não entra no backup.</p>
             {formulario}
           </>
         )}

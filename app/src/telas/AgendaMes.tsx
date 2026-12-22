@@ -4,7 +4,6 @@ import { nomeDaCelula, NOME_DIA_SEMANA, ocorrencias, ORDEM_SEMANA, type Ocorrenc
 import { corDaArea, type ConfigAreas } from '../dominio/areas'
 import type { AgendaEvent } from '../dominio/tipos'
 import { LinhaOcorrencia } from './AgendaFolha'
-import '../estilos-lotes/lote6.css'
 
 const LETRA_DIA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 /** Teto de principais mostrados numa célula (RN248). */

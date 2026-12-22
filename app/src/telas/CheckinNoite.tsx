@@ -177,7 +177,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
       </div>
 
       {recuperado && (
-        <div className="banner" role="status">
+        <div className="banner neutro" role="status">
           <Icone nome="repeat" />
           <span className="sp">Recuperamos o que você tinha preenchido.</span>
           <button type="button" className="ghost" onClick={descartar}>Descartar</button>
@@ -297,7 +297,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
             ))}
             <p className="help">Total de hoje: <b className="num">{reais(total)}</b></p>
           </>
-        ) : <div className="empty" style={{ marginTop: 12, padding: 16 }}><b style={{ fontSize: 15 }}>Sem gastos lançados</b>Sem gastos? Tudo bem, salve assim.</div>}
+        ) : <div className="empty" style={{ marginTop: 12, padding: 16 }}><b style={{ fontSize: 'calc(15 * var(--pt))' }}>Sem gastos lançados</b>Sem gastos? Tudo bem, salve assim.</div>}
         {fixosDoMes > 0 && <p className="help">Fixos já lançados este mês: <b className="num">{reais(fixosDoMes)}</b></p>}
         {doBolsoHoje > 0 && <p className="help">Lançados pelo Bolso hoje: <b className="num">{reais(doBolsoHoje)}</b></p>}
       </div>

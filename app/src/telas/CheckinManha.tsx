@@ -179,7 +179,7 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
       </div>
 
       {recuperado && (
-        <div className="banner" role="status">
+        <div className="banner neutro" role="status">
           <Icone nome="repeat" />
           <span className="sp">Recuperamos o que você tinha preenchido.</span>
           <button type="button" className="ghost" onClick={descartar}>Descartar</button>
