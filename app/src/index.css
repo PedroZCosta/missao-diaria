@@ -930,36 +930,59 @@ dialog:has(.previa)>h3{flex:none}
 .pv-menu{display:flex;flex-wrap:wrap;gap:var(--sp2)}
 .pv-menu .ghost{min-height:44px;padding:0 4px}
 .pv-menu .ghost[aria-pressed=true]{color:var(--tx);font-weight:750}
-/* ---------- Céu de ambiente (componente Ceu): faixa clara no topo que muda com a hora e se dissolve no fundo ---------- */
-/* Só transform e opacity animam; com movimento reduzido tudo para e as nuvens ficam nas posições de base */
-.ceu{--ceu-a:#dcebf5;--ceu-b:#eef2f1;--ceu-brilho:#fff7dc;--ceu-nuvem:#ffffff;--ceu-estrela:#8f88b0;--ceu-lua:#fdfcf7;
-  position:absolute;left:0;right:0;top:0;height:42%;max-height:440px;z-index:-1;pointer-events:none;overflow:hidden;opacity:.8;
-  background:linear-gradient(var(--ceu-a),var(--ceu-b));-webkit-mask-image:linear-gradient(#000 45%,transparent);mask-image:linear-gradient(#000 45%,transparent)}
+/* ---------- Céu de ambiente (componente Ceu): céu de verdade no topo que muda com a hora e se dissolve no fundo ---------- */
+/* Gradiente com faixa de cor do zênite ao horizonte; nuvens, estrelas e lua são imagens pintadas uma vez pelo componente.
+   Só transform e opacity animam; com movimento reduzido tudo para e as camadas ficam nas posições de base.
+   O texto por cima continua escuro: cada fase escurece só até o título e o subtítulo (--ceu-mu) manterem 4,5:1. */
+.ceu{--ceu-1:#5c9cd8;--ceu-2:#71ade1;--ceu-3:#9fc8ea;--ceu-4:#d3e5f0;--ceu-5:#eef1ef;
+  --ceu-luz:#ffffff;--ceu-sombra:#c3cfdd;--ceu-estrela:#ffffff;
+  --ceu-sol:255,250,236;--ceu-halo:255,236,200;
+  position:absolute;left:0;right:0;top:0;height:42%;max-height:440px;z-index:-1;pointer-events:none;overflow:hidden;opacity:.85;
+  background:linear-gradient(var(--ceu-1),var(--ceu-2) 26%,var(--ceu-3) 52%,var(--ceu-4) 76%,var(--ceu-5));
+  -webkit-mask-image:linear-gradient(#000 46%,#000000b0 66%,#00000040 84%,transparent);mask-image:linear-gradient(#000 46%,#000000b0 66%,#00000040 84%,transparent)}
 .ceu.forte{height:52%;max-height:540px;opacity:1}
-.ceu.amanhecer{--ceu-a:#fbe1d3;--ceu-b:#f9ece6;--ceu-brilho:#ffe9c7}
-.ceu.entardecer{--ceu-a:#f7e2c4;--ceu-b:#ede3ef;--ceu-brilho:#ffe2b8}
-.ceu.noite{--ceu-a:#e6e3ee;--ceu-b:#eeecf1;--ceu-brilho:#ffffff;--ceu-nuvem:#f7f6fa}
-.ceu .astro{position:absolute;top:-110px;right:-50px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,var(--ceu-brilho) 0,transparent 66%);animation:respira 14s ease-in-out infinite alternate}
-.ceu.amanhecer .astro{top:auto;right:auto;bottom:-150px;left:-70px;width:380px;height:380px}
-.ceu.entardecer .astro{top:auto;bottom:-150px;right:-70px;width:380px;height:380px}
-.ceu.noite .astro{top:-70px;right:auto;left:calc(46% - 80px);width:200px;height:200px;opacity:.8}
-.ceu .trilho{position:absolute;left:0;width:100%;animation:vento 95s linear infinite}
-.ceu .nuvem{width:38%;max-width:220px;height:100%;opacity:.8;filter:blur(1.5px)}
-.ceu .nuvem svg{display:block;fill:var(--ceu-nuvem)}
-.ceu .t1{top:6%;height:68px;transform:translateX(55%);animation-delay:-20s}
-.ceu .t2{top:24%;height:52px;transform:translateX(8%);animation-duration:120s;animation-delay:-80s}
-.ceu .t2 .nuvem{opacity:.6}
-.ceu .t3{top:42%;height:42px;transform:translateX(74%);animation-duration:78s;animation-delay:-45s}
-.ceu .t3 .nuvem{opacity:.5}
-.ceu.noite .t1{animation-duration:120s}
-.ceu.noite .t1 .nuvem{opacity:.45}
-.ceu .estrelas{position:absolute;left:0;top:0;width:100%;height:62%;fill:var(--ceu-estrela);opacity:.5;animation:cintila 7s ease-in-out infinite alternate}
-.ceu .lua{position:absolute;top:12px;left:46%;width:26px;height:26px;fill:var(--ceu-lua);filter:drop-shadow(0 1px 4px #6b628f40)}
-@keyframes vento{from{transform:translateX(-40%)}to{transform:translateX(100%)}}
-@keyframes respira{from{opacity:.75;transform:scale(1)}to{opacity:1;transform:scale(1.06)}}
-@keyframes cintila{from{opacity:.35}to{opacity:.6}}
+.ceu.amanhecer{--ceu-1:#d993ae;--ceu-2:#eba2a8;--ceu-3:#f5b69c;--ceu-4:#facf9f;--ceu-5:#f8e6d4;
+  --ceu-luz:#fff2ea;--ceu-sombra:#d8a8b6;--ceu-sol:255,246,226;--ceu-halo:255,214,160}
+.ceu.entardecer{--ceu-1:#a497cf;--ceu-2:#c99ac4;--ceu-3:#e9a1a6;--ceu-4:#f6b582;--ceu-5:#f8dcc0;
+  --ceu-luz:#ffe0c4;--ceu-sombra:#b59bc4;--ceu-sol:255,240,214;--ceu-halo:255,190,130}
+.ceu.noite{--ceu-1:#8990b9;--ceu-2:#959bc1;--ceu-3:#a7abca;--ceu-4:#c3c4d8;--ceu-5:#dddce5;
+  --ceu-luz:#bcc1da;--ceu-sombra:#9ea4c4;--ceu-estrela:#ffffff}
+/* sol sem disco: núcleo difuso, brilho quente e halo largo que respira devagar */
+.ceu .astro{position:absolute;top:-260px;right:-230px;width:620px;height:620px;border-radius:50%;
+  background:radial-gradient(circle,rgba(var(--ceu-sol),1) 0,rgba(var(--ceu-sol),.9) 2.5%,rgba(var(--ceu-sol),.55) 6%,rgba(var(--ceu-halo),.32) 13%,rgba(var(--ceu-halo),.14) 28%,rgba(var(--ceu-halo),.05) 44%,transparent 64%);
+  animation:respira 14s ease-in-out infinite alternate}
+.ceu.amanhecer .astro{top:auto;right:auto;bottom:-190px;left:-250px;width:700px;height:700px}
+.ceu.entardecer .astro{top:auto;bottom:-190px;right:-250px;width:700px;height:700px}
+.ceu.noite .astro{display:none}
+/* nuvens: faixa larga que repete na horizontal e desliza uma largura de faixa por volta */
+.ceu .camada{position:absolute;left:0;width:calc(100% + var(--tile));height:var(--alt);background-repeat:repeat-x;background-size:var(--tile) var(--alt);
+  opacity:0;transition:opacity 1.6s ease;animation:vento var(--dur) linear infinite;will-change:transform}
+.ceu.pronto .camada{opacity:var(--op)}
+.ceu .fundo{--dur:340s;--op:.6;top:34%;animation-delay:-120s}
+.ceu .meio{--dur:210s;--op:.82;top:13%;animation-delay:-60s}
+.ceu .frente{--dur:130s;--op:.96;top:-9%;animation-delay:-30s}
+.ceu.noite .fundo{--op:.45;top:40%}
+.ceu.noite .meio{--op:.55;top:30%}
+/* noite: três camadas de estrelas que cintilam em ritmos diferentes e lua com halo */
+.ceu .estrelas{position:absolute;left:0;right:0;top:0;height:70%;background-size:420px 240px;animation:cintila 6s ease-in-out infinite alternate}
+.ceu .e2{background-position:140px 30px;animation-duration:9s;animation-delay:-3s}
+.ceu .e3{background-position:-90px 70px;animation-duration:13s;animation-delay:-7s}
+.ceu .lua{position:absolute;top:calc(env(safe-area-inset-top) + 96px);right:16%;width:40px;height:40px;border-radius:50%;background-size:100% 100%;
+  box-shadow:0 0 10px 2px #fffdf266,0 0 40px 14px #eef0ff40,0 0 110px 50px #e8eaff2e}
+@keyframes vento{from{transform:translate3d(calc(-1 * var(--tile)),0,0)}to{transform:translate3d(0,0,0)}}
+@keyframes respira{from{opacity:.82;transform:scale(1)}to{opacity:1;transform:scale(1.05)}}
+@keyframes cintila{from{opacity:.4}to{opacity:1}}
+/* texto do cabeçalho sobre o céu: o cinza mudo escurece por fase para manter 4,5:1 */
+.phone:has(> .ceu){--ceu-mu:#36332e}
+.phone:has(> .ceu.noite){--ceu-mu:#2b2925}
+/* os rótulos de seção logo abaixo do cabeçalho também ficam sobre o céu */
+header.top .sub,header.top .xpdia,header.top .syncico,.screen h2{color:var(--ceu-mu,var(--mu))}
+header.top .bar{background:color-mix(in srgb,var(--s1) 70%,transparent)}
+header.top .pill{box-shadow:0 1px 2px #1d1c1a14,0 4px 12px -6px #1d1c1a29}
+header.top .syncico:active{background:color-mix(in srgb,var(--s1) 55%,transparent)}
+.pergbtn{box-shadow:0 1px 2px #1d1c1a14,0 4px 12px -6px #1d1c1a29}
 @media (min-width:1024px){
   .ceu{left:var(--menu-w);height:46%}
   .ceu.forte{height:56%}
-  .ceu .lua{left:62%}
+  .ceu .lua{right:auto;left:48%;top:30px}
 }
