@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Bolso } from './bolso'
 import {
   abaDe, avisoDoMes, centavosDoCsv, comAjustes, juntarIgnorados, juntarPeriodos, lerArquivo, lerCsv, limparDescricao, mensagemDaImportacao, montarPrevia, novaChaveExtrato,
-  periodoDoNome, planoDaPrevia, textoDoBotao, totaisDaPrevia, trocarCategoria, type ArquivoLido, type ContextoPrevia,
+  periodoDoNome, planoDaPrevia, resumoDaImportacao, textoDoBotao, totaisDaPrevia, trocarCategoria, type ArquivoLido, type ContextoPrevia,
 } from './extrato'
 import { hmacSha256Hex, sha256Hex } from './sha256'
 import type { Expense } from './tipos'
@@ -129,7 +129,7 @@ describe('classificação (RN371, CA401, CA406)', () => {
     expect(de(1, 's')).toMatchObject({ marcada: true, descricao: 'Pix para Fulano de Tal', pix: true })
     expect(de(2, 's')).toMatchObject({ marcada: false, motivo: 'aplicação na caixinha' })
     expect(de(3, 'e')).toMatchObject({ destino: 'ignorar', motivo: 'resgate da caixinha' })
-    expect(de(4, 's')).toMatchObject({ marcada: true, categoria: 'Outros', descricao: 'Fatura do cartão Nubank', fatura: true })
+    expect(de(4, 's')).toMatchObject({ marcada: false, categoria: 'Outros', descricao: 'Fatura do cartão Nubank', fatura: true, motivo: 'fatura do cartão: marque só se você não lançou as compras' })
     expect(de(5, 'e')).toMatchObject({ destino: 'ignorar', motivo: 'estorno: desmarque também a compra, se ela estiver aqui' })
     expect(de(6, 'e')).toMatchObject({ destino: null, tipoEntrada: 'reembolso', descricao: 'Pix de Fulano de Tal' })
     expect(abaDe(de(6, 'e'))).toBe('entradas')
@@ -195,10 +195,18 @@ describe('descrição limpa, contraparte e categoria (RN372, RN374, CA402, CA407
 describe('repetidos e já no app (RN375, RN376, CA409, CA410, CA411)', () => {
   const mao = gasto('mao-1', '2026-12-05', 'Mercado', 4590, 'Mercado')
   const linha = (d: string) => previa(csv(`${d}/12/2026,-45.90,${id(1)},Compra no débito - Mercado Exemplo`), ctx({ expenses: [mao] }))[0]
-  it('mesmo valor no mesmo dia ou no dia seguinte: desmarcada', () => {
+  it('mesmo valor no dia anterior, no mesmo dia ou no dia seguinte: desmarcada', () => {
     expect(linha('05')).toMatchObject({ marcada: false, motivo: 'parece o gasto "Mercado" de 05/12 (R$ 45,90)' })
+    expect(linha('04')).toMatchObject({ marcada: false, motivo: 'parece o gasto "Mercado" de 05/12 (R$ 45,90)' })
     expect(linha('06').marcada).toBe(false)
     expect(linha('07').marcada).toBe(true)
+    expect(linha('03').marcada).toBe(true)
+  })
+  it('cada gasto à mão consome uma linha só: dois iguais no mesmo dia casam com duas linhas, a terceira fica marcada', () => {
+    const outro = gasto('mao-2', '2026-12-05', 'Mercado', 4590, 'Mercado')
+    const texto = csv(...[1, 2, 3].map((n) => `05/12/2026,-45.90,${id(n)},Compra no débito - Mercado Exemplo`))
+    expect(previa(texto, ctx({ expenses: [mao, outro] })).map((l) => l.marcada)).toEqual([false, false, true])
+    expect(previa(texto, ctx({ expenses: [mao] })).map((l) => l.marcada)).toEqual([false, true, true])
   })
   it('boleto do mesmo valor do fixo, na mesma categoria: desmarcado', () => {
     const fixo = gasto('fixo:2026-12:aluguel', '2026-12-05', 'Moradia', 100000, 'Aluguel')
@@ -229,7 +237,7 @@ describe('plano e textos (RN377, RN378, RN392, CA413, CA432)', () => {
   const texto = csv(
     `05/12/2026,-45.90,${id(1)},Compra no débito - Mercado Exemplo`,
     `06/12/2026,-200.00,${id(2)},Transferência enviada pelo Pix - Fulano de Tal - •••.000.000-••`,
-    `07/12/2026,3000.00,${id(3)},Transferência Recebida - Empresa Exemplo - 00.000.000/0001-00`,
+    `07/12/2026,4000.00,${id(3)},Transferência Recebida - Empresa Exemplo - 00.000.000/0001-00`,
     `07/12/2026,150.00,${id(4)},Reembolso recebido pelo Pix - Ciclano Exemplo`,
     `08/12/2026,-500.00,${id(5)},Aplicação RDB`,
   )
@@ -273,5 +281,66 @@ describe('períodos e mês parcial (RN378, RN379)', () => {
     expect(avisoDoMes([{ fonte: 'conta', de: '2026-03-05', ate: '2026-03-31' }], '2026-03', HOJE)).toBe('Extrato importado a partir de 05/03. O que veio antes não está aqui.')
     expect(avisoDoMes([{ fonte: 'conta', de: '2026-11-01', ate: '2026-11-30' }], '2026-11', HOJE)).toBeNull()
     expect(avisoDoMes(p, '2026-05', HOJE)).toBeNull()
+  })
+})
+
+describe('decisões explícitas: fatura, Pix alto, conta pelo nome e salário sugerido (RN371)', () => {
+  const pix = (n: number, valor: string, nome = 'Fulano de Tal') => `05/12/2026,-${valor},${id(n)},Transferência enviada pelo Pix - ${nome} - •••.000.000-••`
+  const entrada = (n: number, valor: string) => `07/12/2026,${valor},${id(n)},Transferência Recebida - Empresa Exemplo - 00.000.000/0001-00`
+  it('Pix de 30% da renda ou mais vem desmarcado, com "É conta minha" e "Emprestei"; o menor vem marcado', () => {
+    const [alto, menor] = previa(csv(pix(1, '900.00'), pix(2, '899.99')))
+    expect(alto).toMatchObject({ marcada: false, motivo: 'valor alto: confirme se é gasto', pix: true })
+    expect(abaDe(alto)).toBe('fora')
+    expect(menor).toMatchObject({ marcada: true, motivo: '' })
+  })
+  it('sem orçamento ou com renda zero: Pix alto e salário não se aplicam e nada quebra; a fatura continua desmarcada', () => {
+    const texto = csv(pix(1, '2800.00'), entrada(2, '3000.00'), `03/12/2026,-650.00,${id(3)},Pagamento de fatura`)
+    for (const b of [null, { ...bolso, renda_mensal_cents: 0 }]) {
+      const [p, e, f] = previa(texto, ctx({ bolso: b }))
+      expect(p.marcada).toBe(true)
+      expect(e.destino === 'salario').toBe(false)
+      expect(f).toMatchObject({ marcada: false, fatura: true })
+    }
+  })
+  it('Pix para alguém com o nome completo do usuário vem desmarcado; com um nome só, não', () => {
+    const texto = csv(pix(1, '50.00', 'Ána Exemplo'))
+    expect(previa(texto, ctx({ nomeUsuario: 'Ana  Exemplo' }))[0]).toMatchObject({ marcada: false, motivo: 'parece uma conta sua: marque só se for gasto' })
+    expect(previa(texto, ctx({ nomeUsuario: 'Ana' }))[0].marcada).toBe(true)
+    expect(previa(texto, ctx())[0].marcada).toBe(true)
+  })
+  it('entrada entre 90% e 110% da renda (inclusive) vem como Salário sugerido; fora da faixa, sem destino', () => {
+    const l = previa(csv(entrada(1, '2700.00'), entrada(2, '3300.00'), entrada(3, '2699.99'), entrada(4, '3300.01')))
+    expect(l.map((x) => x.destino)).toEqual(['salario', 'salario', null, null])
+    expect(l[0]).toMatchObject({ motivo: 'parece o seu salário: já está na renda' })
+    expect(abaDe(l[0])).toBe('fora')
+    // a sugestão não grava a fonte: só a escolha feita na tela grava
+    const plano = planoDaPrevia(l, [], { bolso, ignorados: new Set(), contasProprias: new Set(), fontesSalario: new Set(), chave: CHAVE, agoraIso: '', novoId: () => 'x' })
+    expect(plano.extrato.fontes_salario).toEqual([])
+    expect(plano.ignorar).toEqual([])
+  })
+})
+
+describe('resumo antes de importar', () => {
+  const texto = csv(
+    `03/12/2026,-200.00,${id(1)},Compra no débito - Loja Exemplo`,
+    `20/11/2026,-50.00,${id(2)},Compra no débito - Padaria Exemplo`,
+    `04/12/2026,100.00,${id(3)},Reembolso recebido pelo Pix - Ciclano Exemplo`,
+    `04/12/2026,-500.00,${id(4)},Aplicação RDB`,
+  )
+  const base = previa(texto)
+  const linhas = comAjustes(base, { [base[2].id]: { destino: 'extra' } })
+  it('por mês afetado: o que soma aos gastos, o total de hoje e as entradas', () => {
+    const hoje = [gasto('g1', '2026-12-01', 'Mercado', 100000, 'Mercado'), gasto('g2', '2026-10-01', 'Mercado', 7000, null)]
+    expect(resumoDaImportacao(linhas, hoje, 300000)).toEqual([
+      { mes: '2026-11', somaGastos: 5000, gastosHoje: 0, somaEntradas: 0, depois: 5000, passaDaRenda: false },
+      { mes: '2026-12', somaGastos: 20000, gastosHoje: 100000, somaEntradas: 10000, depois: 120000, passaDaRenda: false },
+    ])
+  })
+  it('alerta quando os gastos do mês depois da importação passam da renda; sem renda, nunca', () => {
+    const hoje = [gasto('g1', '2026-12-01', 'Mercado', 290000, 'Mercado')]
+    expect(resumoDaImportacao(linhas, hoje, 300000).find((m) => m.mes === '2026-12')).toMatchObject({ depois: 310000, passaDaRenda: true })
+    expect(resumoDaImportacao(linhas, hoje, 310000).find((m) => m.mes === '2026-12')?.passaDaRenda).toBe(false)
+    expect(resumoDaImportacao(linhas, hoje, null).some((m) => m.passaDaRenda)).toBe(false)
+    expect(resumoDaImportacao(linhas, hoje, 0).some((m) => m.passaDaRenda)).toBe(false)
   })
 })
