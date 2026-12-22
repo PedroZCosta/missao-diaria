@@ -109,8 +109,8 @@ export function GastosDoMes({ ctx, mes: mesEscolhido, aoAbrirFixo, filtro = null
           const acao = !fixo ? (gastoEditavelNaTela(e, hoje) ? 'editar' : 'só leitura') :!passado && aoAbrirFixo ? 'automático, ajustar ou remover' : 'automático, só leitura'
           return (
             <button key={e.id} type="button" className="leg" onClick={() => tocar(e)}
-              aria-label={`${titulo}, ${e.category}, ${diaPorExtenso(e.day)}, ${reais(e.amount_cents)}, ${acao}`}>
-              <span className="nm">{titulo}{fixo && <span className="selo auto">Automático</span>}<br /><small className="mut">{e.category} · {diaCurto(e.day)}</small></span>
+              aria-label={`${e.note ? `${titulo}, ${e.category}` : titulo}, ${diaPorExtenso(e.day)}, ${reais(e.amount_cents)}, ${acao}`}>
+              <span className="nm">{titulo}{fixo && <span className="selo auto">Automático</span>}<br /><small className="mut">{e.note ? `${e.category} · ${diaCurto(e.day)}` : diaCurto(e.day)}</small></span>
               <b className="num">{reais(e.amount_cents)}</b>
             </button>
           )
@@ -197,11 +197,9 @@ function FormGasto({ ctx, gasto, aviso, concluir, fechar }: {
           onClick={() => void executar(() => editarGasto(ctx.db, gasto, c, hoje), 'Gasto atualizado.', 'Edição desfeita.')}>
           {salvando ? <><span className="gira" />Salvando...</> : <><Icone nome="check" />Salvar</>}
         </button>
-        <div className="duo">
-          <button type="button" className="btn2 danger" disabled={salvando}
-            onClick={() => void executar(() => apagarGasto(ctx.db, gasto, hoje), 'Gasto apagado.', 'Gasto de volta.')}><Icone nome="x" />Apagar</button>
-          <button type="button" className="btn2" onClick={fechar}>Cancelar</button>
-        </div>
+        <button type="button" className="btn2 danger" disabled={salvando}
+          onClick={() => void executar(() => apagarGasto(ctx.db, gasto, hoje), 'Gasto apagado.', 'Gasto de volta.')}><Icone nome="x" />Apagar</button>
+        <button type="button" className="btn2" onClick={fechar}>Cancelar</button>
       </div>
     </>
   )

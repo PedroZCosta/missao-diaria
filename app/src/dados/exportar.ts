@@ -12,7 +12,8 @@ export async function exportarBackup(ctx: Ctx): Promise<void> {
   const json = JSON.stringify(montarBackup(tabelasDe(dados), agora, dados.config), null, 2)
   const nome = `missao-diaria-backup-${hoje}.json`
   const arquivo = new File([json], nome, { type: 'application/json' })
-  if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [arquivo] })) {
+  const compartilhar = typeof navigator.canShare === 'function' && navigator.canShare({ files: [arquivo] })
+  if (compartilhar) {
     try {
       await navigator.share({ files: [arquivo], title: 'Backup do Missão Diária' })
     } catch (e) {
@@ -32,5 +33,6 @@ export async function exportarBackup(ctx: Ctx): Promise<void> {
   }
   await registrarExport(db, agora.toISOString())
   await ctx.recarregar()
-  ctx.avisar('Backup salvo. Guarde o arquivo em Arquivos ou no iCloud.')
+  // o aviso segue o caminho usado: no iPhone o arquivo foi compartilhado; no computador, baixado
+  ctx.avisar(compartilhar ? 'Backup salvo. Guarde o arquivo em Arquivos ou no iCloud.' : 'Backup baixado. Está na pasta Downloads.')
 }

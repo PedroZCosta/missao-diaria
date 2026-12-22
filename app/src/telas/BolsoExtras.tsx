@@ -18,16 +18,6 @@ const ERRO_SALVAR = 'Não consegui salvar. Tente de novo.'
 const MUDOU_ENTRADA = 'Esta entrada mudou em outro aparelho. Confira e salve de novo.'
 const SEM_ORCAMENTO = 'Importe seu orçamento em Ajustes para usar.'
 
-/** RN396: sem orçamento, as seções aparecem só com o convite. */
-export function SemOrcamentoExtras({ titulo }: { titulo: string }) {
-  return (
-    <>
-      <h2>{titulo}</h2>
-      <section className="card"><p className="mut">{SEM_ORCAMENTO}</p></section>
-    </>
-  )
-}
-
 const listaE = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`)
 
 /** Texto curto da linha da entrada: dia, tipo, "entra dia 20", "paga Tatuagem" e o que falta (RN382, RN386). */

@@ -15,7 +15,7 @@ import { diaCurto, mudarMes, nomeMes, somarDias } from '../dominio/datas'
 import { lerReais, reais } from '../dominio/dinheiro'
 import { avisoDoMes } from '../dominio/extrato'
 import type { Expense, SavingsDeposit } from '../dominio/tipos'
-import { FormPagar, SecaoEntradas, SecaoMeDevem, SemOrcamentoExtras } from './BolsoExtras'
+import { FormPagar, SecaoEntradas, SecaoMeDevem } from './BolsoExtras'
 import { GastosDoMes } from './BolsoGastos'
 import { AVISO_META_MUDOU, FormMeta, reabrirNoCartao } from './BolsoMeta'
 
@@ -42,9 +42,9 @@ export function Bolso({ ctx }: { ctx: Ctx }) {
       <header className="top">
         <div className="sp"><h1>Bolso</h1>
           <div className="seletor-mes" role="group" aria-label="Mês">
-            <button type="button" className="ghost" aria-label="Mês anterior" disabled={mes <= primeiro} onClick={() => ir(-1)}>‹</button>
+            <button type="button" className="ghost agseta" aria-label="Mês anterior" disabled={mes <= primeiro} onClick={() => ir(-1)}><Icone nome="back" /></button>
             <p className="sub" aria-live="polite">{rotulo}</p>
-            <button type="button" className="ghost" aria-label="Próximo mês" disabled={mes >= atual} onClick={() => ir(1)}>›</button>
+            <button type="button" className="ghost agseta prox" aria-label="Próximo mês" disabled={mes >= atual} onClick={() => ir(1)}><Icone nome="back" /></button>
           </div>
         </div>
       </header>
@@ -54,7 +54,7 @@ export function Bolso({ ctx }: { ctx: Ctx }) {
   )
 }
 
-/** RN59: sem bolso na configuração, a visão de antes (total, média, mês anterior e rosca) e o convite para importar. */
+/** RN59 e RN396: sem bolso na configuração, a visão de antes (total, média, mês anterior e rosca) e um único convite para importar. */
 function SemOrcamento({ ctx }: { ctx: Ctx }) {
   const { dados, hoje } = ctx
   const mes = hoje.slice(0, 7)
@@ -76,9 +76,9 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
       <div className="coluna">
       <h2 className="so-pc">Resumo do mês</h2>
       <section className="card" style={{ marginBottom: 16 }}>
-        <b>Orçamento e metas</b>
-        <p className="help">Importe sua configuração em Ajustes para ver orçamento e metas.</p>
-        <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => ctx.irPara('ajustes')}><Icone nome="gear" />Abrir Ajustes</button>
+        <b>Orçamento, metas e entradas extras</b>
+        <p className="help">Importe sua configuração em Ajustes para ver orçamento, metas, entradas extras e quem te deve.</p>
+        <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => ctx.irPara('ajustes')}><Icone nome="gear" />Importar configuração</button>
       </section>
       {atual.total > 0 && (
         <>
@@ -93,8 +93,6 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
         </>
       )}
       <GastosDoMes ctx={ctx} mes={mes} />
-      <SemOrcamentoExtras titulo="Entradas extras" />
-      <SemOrcamentoExtras titulo="Me devem" />
       </div>
       <div className="coluna">
       {atual.total === 0 ? (
