@@ -3,7 +3,7 @@
 import type { Banco } from './banco'
 import {
   aplicarRemotos, aplicarRestauracao, confirmarEnviados, desconectarConta, descartarAnterioresA, gravarEpoca, lerEstadoSync, lerPendentes, lerTudoLocal,
-  montarRestauracao, registrarHoraDoServidor, registrarResultado, vincular, type ModoPrimeira,
+  montarRestauracao, reenfileirarRecusados, registrarHoraDoServidor, registrarResultado, vincular, type ModoPrimeira,
 } from './banco-sync'
 import { lerSessao, loginRecente, sair, tokenValido } from './sessao'
 import { ErroHttp, type ClienteSync } from './sync-http'
@@ -150,6 +150,8 @@ async function ciclo(db: Banco, deps: Deps): Promise<ResultadoSync> {
 
   try {
     await receber()
+    // recusado por tabela que o servidor não conhecia tenta de novo a cada ciclo: a migração pode ter sido aplicada
+    await reenfileirarRecusados(db)
     let total: number | null = null
     let semAvanco = 0
     let divergencias = 0
