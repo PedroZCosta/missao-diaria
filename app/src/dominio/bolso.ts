@@ -628,7 +628,7 @@ export interface ResumoBolso {
   realPorChave: Record<ChaveOrcamento, number> // realR: sem os gastos dos vínculos cuja entrada já entrou
   realPrevistoPorChave: Record<ChaveOrcamento, number> // realP: sem os gastos de todos os vínculos do mês
   aportesPlanejados: number
-  aportesNoMes: number
+  aportesNoMes: number // só o dinheiro deste mês: o que "já estava guardado" fica fora
   sobraPlanejada: number
   sobraReal: number
   metasPedemAMais: number // RN38: quanto os aportes planejados passam da sobra; 0 se cabem (sem entradas extras, DC5)
@@ -638,6 +638,9 @@ export interface ResumoBolso {
   pagos: PagoNoMes[]
   removidos: string[] // ids dos itens com o fixo removido deste mês (RN44), fora do planejado
 }
+
+/** Valor guardado que saiu do dinheiro do mês. Sem o campo (registro antigo) vale como "deste mês". */
+export const veioDoMes = (a: Pick<SavingsDeposit, 'from_savings'>) => a.from_savings !== true
 
 /** Aportes feitos até o fim do mês: o estado de uma meta num mês passado não enxerga o que foi guardado depois. */
 export const aportesAteOMes = (aportes: SavingsDeposit[], mes: string) => aportes.filter((a) => a.day.slice(0, 7) <= mes)
@@ -696,7 +699,7 @@ export function resumoDoMes(
   const aportesPlanejados = b.metas
     .filter((m) => m.ativa && !estadoMeta(m, ateOMes, mes).concluida)
     .reduce((s, m) => s + m.aporte_mensal_cents, 0)
-  const aportesNoMes = aportes.filter((a) => a.day.startsWith(mes)).reduce((s, a) => s + a.amount_cents, 0)
+  const aportesNoMes = aportes.filter((a) => a.day.startsWith(mes) && veioDoMes(a)).reduce((s, a) => s + a.amount_cents, 0)
   const renda = b.renda_mensal_cents
   return {
     renda, planejado, planejadoPorChave, real, realPorChave, realPrevistoPorChave, aportesPlanejados, aportesNoMes,
@@ -725,6 +728,70 @@ export function jaSaiuEAinda(r: ResumoBolso): { jaSaiu: number; aindaVaiSair: nu
     aindaVaiSair += Math.max(0, r.planejadoPorChave[k] - r.realPrevistoPorChave[k])
   }
   return { jaSaiu, aindaVaiSair }
+}
+
+// ---------- livre para gastar (Bolso simples) ----------
+
+/** Uma meta com o que ainda falta guardar nela neste mês. */
+export interface GuardarNaMeta { meta: MetaPoupanca; valor: number }
+
+/**
+ * Quanto ainda dá para gastar até o fim do mês. Entra: renda, entradas extras que já entraram, gastos do mês, o que foi
+ * guardado do dinheiro deste mês, fixos automáticos que ainda vão ser lançados (não removidos) e o que falta guardar nas
+ * metas no mês. Não entra: limite de categoria ainda não gasto (é teto, não conta certa) nem dinheiro que já estava guardado.
+ */
+export interface LivreDoMes {
+  entrou: number // renda mais entradas extras que já entraram (sem o que elas já pagaram)
+  gastos: number
+  guardadoNoMes: number // só o que saiu do dinheiro deste mês
+  noBolso: number // entrou menos gastos menos guardadoNoMes; pode ser negativo
+  contas: FixoDoMes[] // contas certas que ainda vão sair
+  contasQueVencem: number
+  metas: GuardarNaMeta[]
+  paraGuardar: number
+  livre: number // nunca negativo
+  faltamParaMetas: number // quanto falta para cumprir as metas do mês; 0 se cabem
+  passouDaRenda: number // gastos e contas acima do que entrou: aqui sim falta dinheiro
+  dias: number // dias que faltam no mês, contando hoje
+  porDia: number // livre dividido pelos dias, em centavos arredondados para baixo
+  fimDoMes: string
+  apertado: boolean // livre abaixo de 10% da renda
+  guardouMaisQueARenda: boolean // o guardado deste mês passa do que entrou: provavelmente já estava guardado
+}
+
+export function livreParaGastar(
+  r: ResumoBolso, b: Bolso, expenses: Expense[], aportes: SavingsDeposit[], mes: string, hoje: string,
+): LivreDoMes {
+  const entrou = r.renda + r.extras.real
+  const noBolso = entrou - r.real - r.aportesNoMes
+  const lancados = new Set(expenses.filter((e) => e.day.startsWith(mes)).map((e) => e.id))
+  const removidos = new Set(r.removidos)
+  const contas = fixosDoMes(b, `${mes}-01`).filter((f) => !lancados.has(f.id) && !removidos.has(f.item.id))
+  const contasQueVencem = contas.reduce((s, f) => s + f.valor, 0)
+  const ateOMes = aportesAteOMes(aportes, mes)
+  const metas: GuardarNaMeta[] = []
+  for (const m of b.metas) {
+    if (!m.ativa || m.aporte_mensal_cents <= 0) continue
+    const e = estadoMeta(m, ateOMes, mes)
+    if (e.concluida) continue
+    const jaGuardou = e.aportes.filter((a) => a.day.startsWith(mes) && veioDoMes(a)).reduce((s, a) => s + a.amount_cents, 0)
+    const valor = Math.min(e.falta, Math.max(0, m.aporte_mensal_cents - jaGuardou))
+    if (valor > 0) metas.push({ meta: m, valor })
+  }
+  const paraGuardar = metas.reduce((s, x) => s + x.valor, 0)
+  const disponivel = noBolso - contasQueVencem
+  const livre = Math.max(0, disponivel - paraGuardar)
+  const passouDaRenda = Math.max(0, r.real + contasQueVencem - entrou)
+  // a parte que é gasto acima da renda aparece em passouDaRenda, não aqui
+  const faltamParaMetas = Math.min(paraGuardar + r.aportesNoMes, Math.max(0, paraGuardar - disponivel))
+  const ultimo = ultimoDia(mes)
+  const dia = hoje.startsWith(mes) ? +hoje.slice(8, 10) : 1
+  const dias = Math.max(1, ultimo - dia + 1)
+  return {
+    entrou, gastos: r.real, guardadoNoMes: r.aportesNoMes, noBolso, contas, contasQueVencem, metas, paraGuardar, livre, faltamParaMetas, passouDaRenda,
+    dias, porDia: Math.floor(livre / dias), fimDoMes: `${mes}-${String(ultimo).padStart(2, '0')}`,
+    apertado: livre > 0 && livre < r.renda * 0.1, guardouMaisQueARenda: r.aportesNoMes > 0 && r.aportesNoMes > entrou,
+  }
 }
 
 // ---------- "De onde vem" a sobra (Adendo 2, RN352 a RN356, RN365) ----------
@@ -810,7 +877,7 @@ export function contaDaSobra(tipo: TipoSobra, r: ResumoBolso, b: Bolso, expenses
   // do maior para o menor; o sort é estável, então o empate fica na ordem de CHAVES
   linhas.sort((x, y) => y.valor - x.valor)
 
-  const doMes = aportes.filter((a) => a.day.startsWith(mes))
+  const doMes = aportes.filter((a) => a.day.startsWith(mes) && veioDoMes(a))
   if (tipo === 'real' && r.aportesNoMes > 0) {
     linhas.push({ id: 'metas', nome: 'Guardado nas metas', valor: r.aportesNoMes, quantidade: doMes.length, detalhe: plural(doMes.length, 'valor', 'valores') })
   } else if (tipo === 'planejada' && r.aportesPlanejados > 0) {

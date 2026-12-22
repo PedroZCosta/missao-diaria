@@ -931,13 +931,22 @@ async function recalcularDiasDaMeta(tx: Tx, metaId: string, extra: string[]) {
   for (const d of dias) await recalcularXp(tx, d)
 }
 
-export interface EntradaAporte { meta_id: string; amount_cents: number; day: string; registered_day: string }
+export interface EntradaAporte { meta_id: string; amount_cents: number; day: string; registered_day: string; from_savings?: boolean }
 
 export async function registrarAporte(db: Banco, e: EntradaAporte): Promise<void> {
   const tx = abrirTx(db)
   await gravar(tx, 'savings_deposits', { id: crypto.randomUUID(), ...e, created_at: agora() })
   await recalcularDiasDaMeta(tx, e.meta_id, [e.registered_day])
   await tx.done
+}
+
+/** Troca a origem de um valor guardado: "já estava guardado" ou "deste mês". Valor, data e XP não mudam. Falso se ele sumiu. */
+export async function mudarOrigemDoAporte(db: Banco, id: string, jaEstavaGuardado: boolean): Promise<boolean> {
+  const tx = abrirTx(db)
+  const a = await tx.objectStore('savings_deposits').get(id)
+  if (a) await gravar(tx, 'savings_deposits', { ...a, from_savings: jaEstavaGuardado })
+  await tx.done
+  return !!a
 }
 
 /** Desfaz o aporte e recalcula progresso e XP dos dias afetados na mesma transação (RN54). */

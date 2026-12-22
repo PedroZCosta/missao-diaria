@@ -85,6 +85,8 @@ export interface SavingsDeposit {
   registered_day: string
   created_at: string
   updated_at: string // carimbo da última alteração, base da sincronização
+  // true: dinheiro que já estava guardado, conta no progresso da meta mas não sai do mês. Ausente vale como "deste mês".
+  from_savings?: boolean
 }
 
 /** Marca de fixo automático removido do mês (RN44): o fixo não volta naquele mês. */

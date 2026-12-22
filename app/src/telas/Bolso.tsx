@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
 import {
-  ajustarFixo, apagarGasto, desfazerAporte, desfazerGasto, desfazerIgnorarDobro, ignorarDobro, lerDobrosIgnorados, registrarAporte, removerFixo,
+  ajustarFixo, apagarGasto, desfazerAporte, desfazerGasto, desfazerIgnorarDobro, ignorarDobro, lerDobrosIgnorados, mudarOrigemDoAporte, registrarAporte, removerFixo,
 } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { gastosDoMes, xpDoDia } from '../dados/derivados'
 import {
-  CHAVES, CHAVES_ORCAMENTO, contaDaSobra, custoMensal, ehFixo, entradasDe, ERRO_LIMITE_METAS, estadoMeta, extratoDe, fixosDoMes, itemDoFixo, itemPagavel, jaSaiuEAinda,
+  CHAVES, CHAVES_ORCAMENTO, contaDaSobra, custoMensal, ehFixo, entradasDe, ERRO_LIMITE_METAS, estadoMeta, extratoDe, fixosDoMes, itemDoFixo, itemPagavel, livreParaGastar,
   marcaDoPar, MAX_METAS, oQueMaisPesa, provaveisRepetidos, resumoDoMes, textoDaOrigem, TIPOS_ENTRADA, validarAporte, vinculoDoItem, type ItemBolso,
   type Bolso as BolsoCfg, type ChaveOrcamento, type ContaSobra, type DobroIgnorado, type FixoDoMes, type LinhaSobra, type MetaPoupanca, type ParRepetido, type TipoSobra,
+  type LivreDoMes, type ResumoBolso, veioDoMes,
 } from '../dominio/bolso'
 import { diaCurto, mudarMes, nomeMes, somarDias } from '../dominio/datas'
 import { lerReais, reais } from '../dominio/dinheiro'
@@ -200,6 +201,8 @@ type Dlg =
   | { tipo: 'meta'; meta: MetaPoupanca | null; aviso: string }
   // folha "De onde vem" (Adendo 2): `ver` abre o que está por trás de uma linha, sem sair da folha
   | { tipo: 'sobra'; aba: TipoSobra; ver: VerSobra }
+  | { tipo: 'livre' } // "Como chego nesse número"
+  | { tipo: 'origens' } // valores guardados no mês, para marcar o que já estava guardado
 type VerSobra = null | 'renda' | 'aportes' | 'metas' | ChaveOrcamento
 
 /** Barra de planejado contra real: até 85% em destaque, até 100% em aviso, acima em erro com o tique do plano. */
@@ -211,22 +214,23 @@ function Barra({ pct, rotulo, cor, grossa = false }: { pct: number; rotulo: stri
     </div>
   )
 }
-const corDoUso = (pct: number) => (pct > 100 ? 'var(--er)' : pct >= 85 ? 'var(--alerta)' : undefined)
 const listaDe = (l: readonly string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`)
 
-/** Valor com sinal de menos e o texto "faltou" quando negativo (RN36). */
+/** Sobra do plano completo: negativo vira "faltam" por extenso, sem vermelho (o vermelho fica para gasto acima da renda). */
 function Sobra({ cents }: { cents: number }) {
   return cents < 0
-    ? <><b className="num over">{reais(cents)}</b> <small className="over">faltou {reais(-cents)}</small></>
+    ? <><b className="num">{reais(0)}</b> <small>faltam {reais(-cents)}</small></>
     : <b className="num">{reais(cents)}</b>
 }
+const textoSobra = (cents: number) => (cents < 0 ? `faltam ${reais(-cents)}` : reais(cents))
+/** "R$ 54" quando passa de um real; abaixo disso, com centavos. */
+const porDiaTexto = (cents: number) => (cents >= 100 ? reais(Math.floor(cents / 100) * 100).replace(/,00$/, '') : reais(cents))
 
 function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const { dados, hoje } = ctx
   const mes = hoje.slice(0, 7)
   const nomeDoMes = nomeMes(hoje)
   const r = resumoDoMes(bolso, dados.expenses, dados.savings_deposits, mes, hoje, dados.fixed_removals)
-  const { jaSaiu, aindaVaiSair } = jaSaiuEAinda(r)
   const [dlg, setDlg] = useState<Dlg | null>(null)
   const fechar = () => setDlg(null)
   const [filtro, setFiltro] = useState<ChaveOrcamento | null>(null)
@@ -253,7 +257,6 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
   const novaMeta = () => (bolso.metas.length >= MAX_METAS ? ctx.avisar(ERRO_LIMITE_METAS, 'erro') : setDlg({ tipo: 'meta', meta: null, aviso: '' }))
   const fora = [...new Set(dados.savings_deposits.map((a) => a.meta_id))].filter((id) => !idsConfig.has(id))
   const categorias = CHAVES.filter((k) => r.planejadoPorChave[k] > 0 || r.realPorChave[k] > 0)
-  const mesEstourado = r.planejado > 0 && r.real > r.planejado
   // RN356: a folha e o topo usam a mesma conta; o número grande é o total da aba "Prevista"
   const contas = {
     prevista: contaDaSobra('prevista', r, bolso, dados.expenses, dados.savings_deposits, mes, hoje),
@@ -316,49 +319,64 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
       ctx.avisar('Não consegui salvar. Tente de novo.', 'erro')
     }
   }
-  const usoMes = r.planejado > 0 ? (r.real / r.planejado) * 100 : r.real > 0 ? Infinity : 0
+  const l = livreParaGastar(r, bolso, dados.expenses, dados.savings_deposits, mes, hoje)
+  const fimDoMes = `${l.fimDoMes.slice(8, 10)}/${l.fimDoMes.slice(5, 7)}`
+  const metasRef = useRef<HTMLDivElement>(null)
+  const irParaMetas = () => {
+    metasRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    metasRef.current?.focus({ preventScroll: true })
+  }
+  const doMes = dados.savings_deposits.filter((a) => a.day.startsWith(mes))
 
   return (
     <>
       <div className="grade tres">
       <div className="coluna">
       <h2 className="so-pc">Resumo do mês</h2>
-      <section className="card dest">
-        <button type="button" className="destaque toca" onClick={() => abrirSobra('prevista')}
-          aria-label={`Sobra prevista no fim do mês, ${reais(prevista)}${prevista < 0 ? `, faltam ${reais(-prevista)}` : ''}. Ver de onde vem`}>
-          <small>Sobra prevista no fim do mês</small>
-          <b className={`num ${prevista < 0 ? 'over' : ''}`}>{reais(prevista)}</b>
-          {prevista < 0 && <span className="falta">faltam {reais(-prevista)}</span>}
-          <span className="help" style={{ marginTop: 2, display: 'block' }}>se o resto do mês seguir o plano</span>
-        </button>
-        <p className="mut num jasaiu">Já saiu {reais(jaSaiu)} · Ainda vai sair {reais(aindaVaiSair)}</p>
-        {r.extras.aindaVaiEntrar > 0 && <p className="mut num jasaiu">Ainda vai entrar {reais(r.extras.aindaVaiEntrar)}</p>}
-        <button type="button" className="ghost deonde" onClick={() => abrirSobra('prevista')}>De onde vem este número?</button>
-        <p className="row num" style={{ marginTop: 14, fontSize: 'calc(15 * var(--pt))' }}>
-          <span className="sp">Gasto até hoje <b>{reais(r.real)}</b> <span className="mut">de {reais(r.planejado)} planejado</span></span>
-        </p>
-        <Barra pct={usoMes} cor={corDoUso(usoMes)}
-          rotulo={`Gasto até hoje: ${reais(r.real)} de ${reais(r.planejado)} planejado${mesEstourado ? ', acima do planejado' : ''}`} />
-        {mesEstourado && <p className="over row" style={{ gap: 6, fontSize: 'calc(14 * var(--pt))' }}><Icone nome="alert" />Mês {reais(r.real - r.planejado)} acima do planejado</p>}
-        {r.real === 0 && <p className="help">Nenhum gasto lançado neste mês.</p>}
-        <details className="detalhes">
-          <summary>Ver detalhes</summary>
-          <div className="kpis" style={{ marginTop: 0, marginBottom: 4 }}>
-            <div><small>Renda</small><b className="num">{reais(r.renda)}</b></div>
-            <button type="button" className="kpi-toca" onClick={() => abrirSobra('real')} aria-label={`Sobra real, ${reais(contas.real.total)}. Ver de onde vem`}>
-              <small>Sobra real</small><Sobra cents={contas.real.total} />
-            </button>
-            <button type="button" className="kpi-toca" onClick={() => abrirSobra('planejada')} aria-label={`Sobra planejada, ${reais(contas.planejada.total)}. Ver de onde vem`}>
-              <small>Sobra planejada</small><Sobra cents={contas.planejada.total} />
-            </button>
+      <section className="card dest livre" aria-labelledby="livre-titulo">
+        <p id="livre-titulo" className="livre-tit">Livre para gastar até {fimDoMes}</p>
+        {r.renda === 0 && l.entrou === 0 ? (
+          <>
+            <p className="livre-txt">Informe seu salário para ver quanto está livre.</p>
+            <button type="button" className="btn2 livre-acao" onClick={() => ctx.irPara('ajustes')}>Informar salário</button>
+          </>
+        ) : (
+          <>
+            <p className="livre-valor num">{reais(l.livre)}</p>
+            {l.livre > 0 && (
+              <p className="livre-txt">
+                cerca de {porDiaTexto(l.porDia)} por dia {l.dias > 1 ? `nos próximos ${l.dias} dias` : 'hoje'}
+                {l.apertado && '. Vá com calma até o fim do mês.'}
+              </p>
+            )}
+            {l.passouDaRenda > 0 && (
+              <p className="livre-alerta over"><Icone nome="alert" /><span>Os gastos de {nomeDoMes} passaram <span className="nw">{reais(l.passouDaRenda)}</span> do que entrou. Confira os gastos.</span></p>
+            )}
+            {l.faltamParaMetas > 0 && (
+              <div className="livre-falta">
+                <p><Icone nome="alert" /><span>Para cumprir as metas, faltam <span className="nw">{reais(l.faltamParaMetas)}</span> neste mês.</span></p>
+                <button type="button" className="btn2 livre-acao" onClick={irParaMetas}>Ajustar metas</button>
+              </div>
+            )}
+            {l.livre === 0 && l.faltamParaMetas === 0 && l.passouDaRenda === 0 && <p className="livre-txt">Nada livre até o fim do mês, depois das contas certas.</p>}
+          </>
+        )}
+        <dl className="livre-linhas">
+          <div>
+            <dt>No bolso agora</dt>
+            <dd className="num">{reais(Math.max(0, l.noBolso))}{l.noBolso < 0 && <small>saiu {reais(-l.noBolso)} além do que entrou</small>}</dd>
           </div>
-          <p className="help">Sobra real é a renda menos o que já saiu. Sobra planejada segue só o plano. Toque numa delas para ver de onde vem.</p>
-        </details>
+          <div><dt>Para guardar nas metas</dt><dd className="num">{reais(l.paraGuardar)}</dd></div>
+        </dl>
+        <button type="button" className="ghost deonde livre-como" onClick={() => setDlg({ tipo: 'livre' })}>Como chego nesse número</button>
+        {r.real === 0 && <p className="help">Nenhum gasto lançado em {nomeDoMes}. Lance pelo check-in da noite ou em + Gasto.</p>}
       </section>
 
-      {r.metasPedemAMais > 0 && (
-        <div className="banner" role="status" style={{ marginTop: 12, marginBottom: 0 }}>
-          <Icone nome="alert" /><span>Suas metas pedem {reais(r.metasPedemAMais)} a mais do que sobra por mês.</span>
+      {l.guardouMaisQueARenda && (
+        <div className="banner duas" role="status" style={{ marginTop: 12, marginBottom: 0 }}>
+          <Icone nome="alert" />
+          <span className="sp">Você guardou mais do que a renda deste mês. Esse dinheiro já estava guardado?</span>
+          <button type="button" className="ghost livre-acao" onClick={() => setDlg({ tipo: 'origens' })}>Marcar o que já estava guardado</button>
         </div>
       )}
       {rendaZero && (
@@ -387,9 +405,7 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
 
       </div>
       <div className="coluna">
-      <SecaoEntradas ctx={ctx} bolso={bolso} r={r} />
-      <SecaoMeDevem ctx={ctx} bolso={bolso} />
-      <div className="h2lin">
+      <div className="h2lin" ref={metasRef} tabIndex={-1}>
         <h2>Metas</h2>
         <button type="button" className="ghost nova" onClick={novaMeta}><Icone nome="plus" />Nova meta</button>
       </div>
@@ -411,36 +427,53 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
 
       </div>
       <div className="coluna">
-      <h2>Por categoria</h2>
-      <section className="card" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <details className="card detalhes-mes">
+        <summary>Ver detalhes do mês</summary>
+
+        <h3>Plano completo</h3>
+        <p className="help">Se você gastar todo o limite de cada categoria e guardar o planejado nas metas.</p>
+        <div className="kpis" style={{ marginBottom: 4 }}>
+          <button type="button" className="kpi-toca" onClick={() => abrirSobra('prevista')} aria-label={`Se cumprir todo o plano, ${textoSobra(prevista)}. Ver de onde vem`}>
+            <small>Se cumprir o plano</small><Sobra cents={prevista} />
+          </button>
+          <button type="button" className="kpi-toca" onClick={() => abrirSobra('real')} aria-label={`Sobra real, ${textoSobra(contas.real.total)}. Ver de onde vem`}>
+            <small>Sobra real</small><Sobra cents={contas.real.total} />
+          </button>
+          <button type="button" className="kpi-toca" onClick={() => abrirSobra('planejada')} aria-label={`Sobra planejada, ${textoSobra(contas.planejada.total)}. Ver de onde vem`}>
+            <small>Sobra planejada</small><Sobra cents={contas.planejada.total} />
+          </button>
+        </div>
+        <p className="help">Renda {reais(r.renda)}. Sobra real é a renda menos o que já saiu. Sobra planejada segue só o plano. Toque numa delas para ver de onde vem.</p>
+        {r.metasPedemAMais > 0 && <p className="help">Pelo plano, as metas pedem {reais(r.metasPedemAMais)} a mais do que sobra por mês.</p>}
+
+        <h3>Por categoria</h3>
+        <p className="help">Os limites são teto: o que não foi gasto não entra no livre para gastar.</p>
         {categorias.length === 0 && <p className="mut">Nenhum item seu no plano e nenhum gasto neste mês.</p>}
         {categorias.map((k) => {
           const plan = r.planejadoPorChave[k]
           const real = r.realPorChave[k]
           const acima = plan > 0 && real > plan
-          const pct = plan > 0 ? (real / plan) * 100 : Infinity
+          const pct = plan > 0 ? (real / plan) * 100 : 0
           const perto = !acima && plan > 0 && pct >= 85
           const { nome, gastos } = CHAVES_ORCAMENTO[k]
           const soma = gastos.length === 1 && gastos[0] === nome ? '' : listaDe(gastos)
           return (
             <div key={k} className="cat">
-              <button type="button" className="row cat-toca" onClick={() => filtrar(k)} aria-label={`${nome}: ${reais(real)} de ${reais(plan)}. Ver gastos`}>
-                <span className="sp">{nome}{soma && <small>{soma}</small>}</span><span className="num">{reais(real)} <span className="mut">de {reais(plan)}</span></span>
+              <button type="button" className="row cat-toca" onClick={() => filtrar(k)} aria-label={`${nome}: usou ${reais(real)}${plan > 0 ? ` de ${reais(plan)}` : ', sem limite no plano'}. Ver gastos`}>
+                <span className="sp">{nome}{soma && <small>{soma}</small>}</span>
+                <span className="num">{reais(real)} {plan > 0 ? <span className="mut">de {reais(plan)}</span> : <span className="mut">sem limite</span>}</span>
               </button>
-              <Barra pct={pct} cor={plan === 0 ? 'var(--er)' : corDoUso(pct)}
-                rotulo={`${nome}: ${reais(real)} de ${reais(plan)}${acima ? ', acima do planejado' : plan === 0 ? ', fora do plano' : perto ? ', perto do limite' : ''}`} />
-              {acima && <p className="aviso over"><Icone nome="alert" />{reais(real - plan)} acima do planejado</p>}
+              {plan > 0 && <Barra pct={pct} cor={acima || perto ? 'var(--alerta)' : undefined}
+                rotulo={`${nome}: ${reais(real)} de ${reais(plan)}${acima ? ', acima do limite' : perto ? ', perto do limite' : ''}`} />}
+              {acima && <p className="aviso alerta"><Icone nome="alert" />{reais(real - plan)} acima do limite</p>}
               {perto && <p className="aviso alerta"><Icone nome="alert" />{real === plan ? 'no limite' : 'perto do limite'}</p>}
-              {plan === 0 && <p className="aviso over"><Icone nome="alert" />fora do plano</p>}
             </div>
           )
         })}
-      </section>
 
-      {(lancados.length > 0 || pendentes.length > 0 || marcasRemovidas.length > 0) && (
-        <>
-          <h2>Fixos do mês</h2>
-          <section className="card" style={{ padding: '4px 16px' }}>
+        {(lancados.length > 0 || pendentes.length > 0 || marcasRemovidas.length > 0) && (
+          <>
+            <h3>Contas fixas do mês</h3>
             {lancados.length > 0 && <GrupoFixos titulo="Já lançados" qtd={lancados.length} total={lancados.reduce((s, e) => s + e.amount_cents, 0)} />}
             {lancados.map((e) => {
               const item = bolso.itens.find((it) => it.id === itemDoFixo(e.id))
@@ -468,17 +501,17 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
                 <span className="nm mut">{bolso.itens.find((it) => it.id === m.item_id)?.nome ?? m.item_id}<br /><small>removido só deste mês</small></span>
               </div>
             ))}
-          </section>
-        </>
-      )}
+          </>
+        )}
 
-      <section className="card" style={{ marginTop: 24, borderStyle: 'dashed' }}>
-        <b>Referência (não sai do seu bolso)</b>
+        <h3>Referência (não sai do seu bolso)</h3>
         <div className="row" style={{ marginTop: 8 }}><span className="sp mut">Custo de vida total estimado</span><b className="num">{reais(r.totalEstimado)}</b></div>
         <div className="row" style={{ marginTop: 4 }}><span className="sp mut">Morando sozinho</span><b className="num">{reais(r.morandoSozinho)}</b></div>
         <p className="help">Soma os itens ativos de qualquer pagador; morando sozinho inclui também a moradia que hoje está inativa. Não entra no gasto real nem na sobra.</p>
-      </section>
+      </details>
 
+      <SecaoEntradas ctx={ctx} bolso={bolso} r={r} />
+      <SecaoMeDevem ctx={ctx} bolso={bolso} />
       </div>
       </div>
 
@@ -487,7 +520,9 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
           : dlg?.tipo === 'guardar' ? `Guardar em ${dlg.meta.nome}`
             : dlg?.tipo === 'aportes' ? (dlg.desfazer ? 'Desfazer este valor guardado?' : `O que já guardei em ${dlg.nome}`)
               : dlg?.tipo === 'meta' ? (dlg.meta ? 'Editar meta' : 'Nova meta')
-                : dlg?.tipo === 'sobra' ? 'De onde vem' : ''
+                : dlg?.tipo === 'sobra' ? 'De onde vem'
+                  : dlg?.tipo === 'livre' ? 'Como chego nesse número'
+                    : dlg?.tipo === 'origens' ? `Guardado em ${nomeDoMes}` : ''
       }>
         {dlg?.tipo === 'fixo' && <FormFixo key={`${dlg.gasto.id}:${dlg.remover}`} ctx={ctx} gasto={dlg.gasto} remover={dlg.remover} nomeDoMes={nomeDoMes}
           aoRemover={() => setDlg({ ...dlg, remover: true })} fechar={fechar} />}
@@ -498,6 +533,17 @@ function ComOrcamento({ ctx, bolso }: { ctx: Ctx; bolso: BolsoCfg }) {
         {dlg?.tipo === 'sobra' && <DeOndeVem ctx={ctx} bolso={bolso} conta={contas[dlg.aba]} ver={dlg.ver} pendentes={pendentes} repetidos={pares.length}
           mudar={(aba, ver) => setDlg({ tipo: 'sobra', aba, ver })} filtrar={filtrar} irParaAvisos={irParaAvisos}
           verNaMeta={(metaId, nome) => setDlg({ tipo: 'aportes', metaId, nome, desfazer: null })} fechar={fechar} />}
+        {dlg?.tipo === 'livre' && <ComoChego l={l} r={r} fimDoMes={fimDoMes} fechar={fechar} />}
+        {dlg?.tipo === 'origens' && (
+          <>
+            <p className="help" style={{ marginTop: 0 }}>Marque o que já estava guardado antes deste mês. Ele continua contando na meta, mas não sai do que você tem para gastar.</p>
+            {doMes.length === 0 && <p className="mut">Nada guardado neste mês.</p>}
+            {[...doMes].sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at)).map((a) => (
+              <LinhaAporte key={a.id} ctx={ctx} a={a} nome={bolso.metas.find((m) => m.id === a.meta_id)?.nome ?? a.meta_id} />
+            ))}
+            <div className="acoes"><button type="button" className="btn2" onClick={fechar}>Fechar</button></div>
+          </>
+        )}
       </Dialogo>
     </>
   )
@@ -511,7 +557,7 @@ function GrupoFixos({ titulo, qtd, total }: { titulo: string; qtd: number; total
 }
 
 const ABAS: { tipo: TipoSobra; nome: string }[] = [{ tipo: 'prevista', nome: 'Prevista' }, { tipo: 'real', nome: 'Real' }, { tipo: 'planejada', nome: 'Planejada' }]
-const TOTAL_DA_ABA: Record<TipoSobra, string> = { prevista: 'Sobra prevista no fim do mês', real: 'Sobra real', planejada: 'Sobra planejada' }
+const TOTAL_DA_ABA: Record<TipoSobra, string> = { prevista: 'Se cumprir todo o plano', real: 'Sobra real', planejada: 'Sobra planejada' }
 const MENOS = '\u2212'
 
 /**
@@ -579,13 +625,13 @@ function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtra
         ))}
         <li className="conta-tot">
           <span className="nm"><span className="sr">igual a </span>{TOTAL_DA_ABA[aba]}</span>
-          <span className={`num ${negativa ? 'over' : ''}`}>
-            <span className="row" style={{ gap: 6 }}>{negativa && <Icone nome="alert" />}<b>= {reais(conta.total)}</b></span>
-            {negativa && <small>faltou {reais(-conta.total)}</small>}
+          <span className="num">
+            <span className="row" style={{ gap: 6 }}>{negativa && <Icone nome="alert" />}<b>= {negativa ? `${MENOS} ${reais(-conta.total)}` : reais(conta.total)}</b></span>
+            {negativa && <small>faltam {reais(-conta.total)}</small>}
           </span>
         </li>
       </ol>
-      {aba === 'prevista' && <p className="help num">Já saiu {reais(conta.jaSaiu)} · Ainda vai sair {reais(conta.aindaVaiSair)}</p>}
+      {aba === 'prevista' && <p className="help num">Já saiu {reais(conta.jaSaiu)} · O plano ainda prevê {reais(conta.aindaVaiSair)}, contando os limites de categoria</p>}
       {conta.outrosMeses && <p className="help">{conta.outrosMeses}</p>}
 
       {negativa && (
@@ -627,7 +673,7 @@ function PorTrasDaLinha({ ctx, bolso, ver, voltar, verNaMeta, fechar }: {
       : 'A renda vem do arquivo de orçamento. Para mudar, toque em "Editar orçamento" em Ajustes ou importe o arquivo de novo.'}</p>
   } else if (ver === 'aportes') {
     titulo = 'Guardado nas metas neste mês'
-    const lista = dados.savings_deposits.filter((a) => a.day.startsWith(mes)).sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at))
+    const lista = dados.savings_deposits.filter((a) => a.day.startsWith(mes) && veioDoMes(a)).sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at))
     corpo = lista.map((a) => {
       const meta = bolso.metas.find((m) => m.id === a.meta_id)
       return (
@@ -767,6 +813,7 @@ function FormAporte({ ctx, meta, fechar }: { ctx: Ctx; meta: MetaPoupanca; fecha
   const { hoje } = ctx
   const [valor, setValor] = useState(paraCampo(meta.aporte_mensal_cents))
   const [data, setData] = useState(hoje)
+  const [jaGuardado, setJaGuardado] = useState(false)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
   const lido = lerReais(valor)
@@ -780,7 +827,7 @@ function FormAporte({ ctx, meta, fechar }: { ctx: Ctx; meta: MetaPoupanca; fecha
     const mes = hoje.slice(0, 7)
     const jaConcluida = estadoMeta(meta, ctx.dados.savings_deposits, mes).concluida
     try {
-      await registrarAporte(ctx.db, { meta_id: meta.id, amount_cents: r.cents, day: r.day, registered_day: hoje })
+      await registrarAporte(ctx.db, { meta_id: meta.id, amount_cents: r.cents, day: r.day, registered_day: hoje, from_savings: jaGuardado })
       const novo = await ctx.recarregar()
       fechar()
       const concluiu = !jaConcluida && estadoMeta(meta, novo.savings_deposits, mes).concluida
@@ -804,6 +851,13 @@ function FormAporte({ ctx, meta, fechar }: { ctx: Ctx; meta: MetaPoupanca; fecha
         <span className="lb">Data</span>
         <input className="fld num" type="date" value={data} min={somarDias(hoje, -31)} max={hoje} onChange={(e) => { setData(e.target.value); setErro('') }} />
       </label>
+      <fieldset className="origem">
+        <legend className="lb">De onde veio esse dinheiro?</legend>
+        <label><input type="radio" name="origem" checked={!jaGuardado} onChange={() => setJaGuardado(false)} />
+          <span>Do dinheiro deste mês<small>Sai do que você tem para gastar até o fim do mês.</small></span></label>
+        <label><input type="radio" name="origem" checked={jaGuardado} onChange={() => setJaGuardado(true)} />
+          <span>Já estava guardado<small>Conta na meta, mas não mexe no livre para gastar.</small></span></label>
+      </fieldset>
       {erro && <p className="err" role="alert">{erro}</p>}
       <div className="acoes">
         <button type="button" className="cta" disabled={salvando} onClick={salvar}>
@@ -849,11 +903,68 @@ function ListaAportes({ ctx, dlg, mudar, fechar }: { ctx: Ctx; dlg: Extract<Dlg,
   return (
     <>
       {lista.length === 0 ? <p className="mut">Nada guardado nesta meta ainda.</p> : lista.map((a) => (
-        <div key={a.id} className="leg">
-          <span className="nm num">{reais(a.amount_cents)}<br /><small className="mut">{dataLonga(a.day)}</small></span>
+        <LinhaAporte key={a.id} ctx={ctx} a={a} nome={null}>
           <button type="button" className="ghost" aria-label={`Desfazer os ${reais(a.amount_cents)} guardados em ${diaCurto(a.day)}`} onClick={() => mudar({ ...dlg, desfazer: a })}>Desfazer</button>
-        </div>
+        </LinhaAporte>
       ))}
+      <div className="acoes"><button type="button" className="btn2" onClick={fechar}>Fechar</button></div>
+    </>
+  )
+}
+
+/** Um valor guardado com a origem dele e o botão de trocar: "deste mês" ou "já estava guardado". `nome` é a meta, quando a lista mistura metas. */
+function LinhaAporte({ ctx, a, nome, children }: { ctx: Ctx; a: SavingsDeposit; nome: string | null; children?: ReactNode }) {
+  const [salvando, setSalvando] = useState(false)
+  const ja = !veioDoMes(a)
+  async function trocar() {
+    if (salvando) return
+    setSalvando(true)
+    try {
+      const ok = await mudarOrigemDoAporte(ctx.db, a.id, !ja)
+      await ctx.recarregar()
+      ctx.avisar(ok ? (ja ? 'Marcado como dinheiro deste mês.' : 'Marcado como já guardado.') : 'Este valor não existe mais.', ok ? undefined : 'erro')
+    } catch {
+      ctx.avisar('Não consegui salvar. Tente de novo.', 'erro')
+    }
+    setSalvando(false)
+  }
+  return (
+    <div className="leg aporte-lin">
+      <span className="nm num">{nome && <>{nome}<br /></>}{reais(a.amount_cents)}<br /><small className="mut">{dataLonga(a.day)} · {ja ? 'já estava guardado' : 'deste mês'}</small></span>
+      <span className="aporte-acoes">
+        <button type="button" className="ghost" disabled={salvando} onClick={() => void trocar()}
+          aria-label={`${reais(a.amount_cents)} de ${dataLonga(a.day)}: ${ja ? 'marcar como dinheiro deste mês' : 'marcar como já estava guardado'}`}>
+          {ja ? 'Era deste mês' : 'Já estava guardado'}
+        </button>
+        {children}
+      </span>
+    </div>
+  )
+}
+
+/** "Como chego nesse número": do que entrou até o livre para gastar, linha a linha, com as mesmas contas do cartão. */
+function ComoChego({ l, r, fimDoMes, fechar }: { l: LivreDoMes; r: ResumoBolso; fimDoMes: string; fechar: () => void }) {
+  const menos = (cents: number) => `${MENOS} ${reais(cents)}`
+  return (
+    <>
+      <ol className="conta" aria-label="Conta do livre para gastar">
+        <li className="conta-lin"><span className="nm">Renda</span><b className="num">+ {reais(r.renda)}</b></li>
+        {r.extras.real !== 0 && <li className="conta-lin"><span className="nm">Entradas extras que já entraram<small>sem o que elas já pagaram</small></span><b className="num">+ {reais(r.extras.real)}</b></li>}
+        <li className="conta-lin"><span className="nm">Gastos do mês</span><b className="num">{menos(l.gastos)}</b></li>
+        {l.guardadoNoMes > 0 && <li className="conta-lin"><span className="nm">Guardado nas metas com dinheiro deste mês</span><b className="num">{menos(l.guardadoNoMes)}</b></li>}
+        <li className="conta-tot"><span className="nm">No bolso agora</span><span className="num"><b>= {l.noBolso < 0 ? menos(-l.noBolso) : reais(l.noBolso)}</b></span></li>
+        <li className="conta-lin"><span className="nm">Contas fixas que ainda vencem
+          <small>{l.contas.length ? l.contas.map((f) => `${f.item.nome} dia ${+f.dia.slice(8)}`).join(', ') : 'nenhuma até o fim do mês'}</small></span>
+          <b className="num">{menos(l.contasQueVencem)}</b></li>
+        <li className="conta-lin"><span className="nm">Para guardar nas metas
+          <small>{l.metas.length ? l.metas.map((m) => `${m.meta.nome} ${reais(m.valor)}`).join(', ') : 'nada a guardar neste mês'}</small></span>
+          <b className="num">{menos(l.paraGuardar)}</b></li>
+        <li className="conta-tot"><span className="nm">Livre para gastar até {fimDoMes}</span><span className="num"><b>= {reais(l.livre)}</b>
+          {l.faltamParaMetas > 0 && <small>faltam {reais(l.faltamParaMetas)} para as metas</small>}</span></li>
+      </ol>
+      {l.livre > 0 && <p className="help">Dá cerca de {porDiaTexto(l.porDia)} por dia {l.dias > 1 ? `nos ${l.dias} dias que faltam, contando hoje` : 'hoje'}.</p>}
+      <p className="help">Os limites de categoria (lazer, outros e afins) não entram: são teto, não conta certa. Veja quanto já usou em Ver detalhes do mês.</p>
+      <p className="help">Valor marcado como "já estava guardado" conta na meta, mas não sai deste mês.</p>
       <div className="acoes"><button type="button" className="btn2" onClick={fechar}>Fechar</button></div>
     </>
   )

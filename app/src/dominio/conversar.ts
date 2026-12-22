@@ -4,7 +4,7 @@
 import { blocosDeHoje, fimDe, minutosDe, ocorrencias, textoRepeticao, type Ocorrencia } from './agenda'
 import { metaAguaBatida, totalAgua } from './agua'
 import {
-  CHAVES, CHAVES_ORCAMENTO, ehDoExtrato, ehFixo, entradasDe, estadoMeDevem, estadoMeta, gastoEditavel, jaSaiuEAinda, janelaDeGastos, MAX_METAS, meDevemDe, resumoDoMes,
+  CHAVES, CHAVES_ORCAMENTO, ehDoExtrato, ehFixo, entradasDe, estadoMeDevem, estadoMeta, gastoEditavel, jaSaiuEAinda, janelaDeGastos, livreParaGastar, MAX_METAS, meDevemDe, resumoDoMes,
   sobraPrevista, TIPOS_ENTRADA, type Bolso, type EntradaExtra, type MetaPoupanca, type ResumoBolso,
 } from './bolso'
 import { CATEGORIAS_GASTO, CONFIG } from './config'
@@ -16,7 +16,7 @@ import { limitesDaSemana, resumoDaSemana, type QualSemana } from './semana'
 import { calcularSequencia, ehFolga } from './sequencia'
 import { metaSono } from './sono'
 import { areasDisponiveis, nomeDaArea, type AreaPropria } from './areas'
-import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type DayGoal, type Expense, type TabelasApp, type WaterLog, type WeightEntry } from './tipos'
+import { MAX_METAS_DIA, type AgendaEvent, type AreaId, type AreaPronta, type DayGoal, type Expense, type FixedRemoval, type TabelasApp, type WaterLog, type WeightEntry } from './tipos'
 
 export const VERSAO_PROMPT_CONVERSA = 1
 /** Constante própria: hoje é o mesmo modelo do Falar, mas pode divergir sem mexer nele. */
@@ -106,6 +106,8 @@ export interface EntradaConversa extends Pick<TabelasApp, 'checkins' | 'goals' |
   areas: Record<AreaPronta, string>
   areas_proprias?: AreaPropria[] // sem a lista, área própria sai como "Área não encontrada"
   bolso: Bolso | null
+  /** Fixos removidos do mês (RN44): sem a lista, nenhum fixo conta como removido e o resumo pode divergir da tela. */
+  fixed_removals?: FixedRemoval[]
   hoje: string
   agora: Date
 }
@@ -470,7 +472,8 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
   const passados = doAnterior.slice(0, LIMITES_CONVERSA.lancamentosAnterior)
   let cortadosTotal = doMes.slice(LIMITES_CONVERSA.lancamentos).reduce((s, x) => s + x.amount_cents, 0)
   const b = e.bolso
-  const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes, e.hoje) : null
+  const r = b ? resumoDoMes(b, e.expenses, e.savings_deposits, mes, e.hoje, e.fixed_removals ?? []) : null
+  const livre = b && r ? livreParaGastar(r, b, e.expenses, e.savings_deposits, mes, e.hoje) : null
   const ativas = b ? b.metas.filter((m) => m.ativa).slice(0, LIMITES_CONVERSA.metasPoupanca) : []
   const mapa: MapaRefs = { gastos: new Map(), metas: new Map(), hoje: e.hoje, janelaDe: janela.min, totalMetas: b?.metas.length ?? 0 }
   ativas.forEach((m, i) => mapa.metas.set(`m${i + 1}`, { ...m }))
@@ -489,7 +492,11 @@ function montarBolso(e: EntradaConversa, propostas: readonly PropostaDaConversa[
     return {
       mes, dia_do_mes: diaDoMes, dias_no_mes: diasNoMes, dias_restantes: diasNoMes - diaDoMes,
       // só o que é do bolso do usuário: itens pagos por outra pessoa e as estimativas de referência ficam de fora, e os itens não vão pelo nome
-      ...(b && r ? {
+      ...(b && r && livre ? {
+        // o mesmo número do topo da tela do Bolso
+        livre_para_gastar: emReais(livre.livre), livre_por_dia: emReais(livre.porDia), no_bolso_agora: emReais(livre.noBolso),
+        contas_que_ainda_vencem: emReais(livre.contasQueVencem), para_guardar_nas_metas: emReais(livre.paraGuardar),
+        faltam_para_as_metas: emReais(livre.faltamParaMetas), gastos_passaram_da_renda: emReais(livre.passouDaRenda),
         renda: emReais(r.renda), planejado: emReais(r.planejado), gasto: emReais(r.real),
         aportes_planejados: emReais(r.aportesPlanejados), aportes_no_mes: emReais(r.aportesNoMes),
         sobra_planejada: emReais(r.sobraPlanejada), sobra_real: emReais(r.sobraReal), sobra_prevista: emReais(sobraPrevista(r)),

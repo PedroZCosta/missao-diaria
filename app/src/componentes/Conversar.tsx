@@ -41,7 +41,7 @@ function entradaDe({ dados }: Ctx): EntradaConversa {
   const agora = new Date()
   return {
     checkins: dados.checkins, goals: dados.goals, water_logs: dados.water_logs, rest_days: dados.rest_days, expenses: dados.expenses,
-    savings_deposits: dados.savings_deposits, events: dados.events, pesos: pesosPorDia(dados), weights: dados.weights, areas: dados.config.areas, areas_proprias: dados.config.areas_proprias, bolso: dados.config.bolso,
+    savings_deposits: dados.savings_deposits, events: dados.events, pesos: pesosPorDia(dados), weights: dados.weights, areas: dados.config.areas, areas_proprias: dados.config.areas_proprias, bolso: dados.config.bolso, fixed_removals: dados.fixed_removals,
     hoje: diaLogico(agora), agora,
   }
 }
