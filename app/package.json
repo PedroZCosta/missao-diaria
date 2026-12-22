@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run",
-    "icons": "node scripts/gerar-icones.mjs"
+    "icons": "npx -y -p playwright@1.66.1 node scripts/gerar-icones.mjs"
   },
   "dependencies": {
     "idb": "^8.0.4",
