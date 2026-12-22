@@ -47,7 +47,8 @@ const VALIDADORES: Record<keyof TabelasApp, (r: Reg) => boolean> = {
   xp_events: (r) => str(r.id) && ehDiaValido(r.day) && num(r.points) && str(r.reason),
   rest_days: (r) => ehDiaValido(r.day),
   savings_deposits: (r) => str(r.id) && str(r.meta_id) && Number.isInteger(r.amount_cents) && (r.amount_cents as number) > 0 &&
-    (r.amount_cents as number) <= CONFIG.expenseMaxCents && ehDiaValido(r.day) && ehDiaValido(r.registered_day) && str(r.created_at),
+    (r.amount_cents as number) <= CONFIG.expenseMaxCents && ehDiaValido(r.day) && ehDiaValido(r.registered_day) && str(r.created_at) &&
+    (r.from_savings === undefined || typeof r.from_savings === 'boolean'),
   fixed_removals: (r) => typeof r.mes === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.mes) && str(r.item_id) && str(r.removed_at),
   // a única validação de evento é `lerEvento`, a mesma do recebimento da sincronização (seção 6.2 da spec da agenda)
   events: (r) => lerEvento(r) !== null,

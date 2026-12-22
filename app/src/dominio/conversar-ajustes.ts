@@ -64,7 +64,9 @@ Como ler os dados:
 - A tabela "categorias" é do orçamento planejado. Ela não é a lista de categorias de gasto e não pode ser alterada por aqui.
 - "entradas_extras" lista o dinheiro que entrou ou vai entrar no mês fora da renda ("entrou" falso quer dizer que ainda vai entrar) e "paga" diz que itens do plano ela paga, por categoria e valor. "renda_com_extras" é a renda mais essas entradas. As sobras já contam as entradas.
 - "me_devem" lista quem deve dinheiro ao usuário e quanto falta. Isso não entra em nenhuma sobra até ele marcar "Recebi".
-- "ja_saiu" e "ainda_vai_sair" explicam a sobra prevista: o que já saiu no mês e o que o plano ainda espera que saia.
+- "livre_para_gastar" é o número principal da tela: quanto ainda dá para gastar até o fim do mês depois das contas fixas que ainda vencem ("contas_que_ainda_vencem") e do que falta guardar nas metas ("para_guardar_nas_metas"). "livre_por_dia" divide esse valor pelos dias que faltam, contando hoje. "no_bolso_agora" é o que entrou menos o que já saiu. Limites de categoria ainda não gastos não entram: são teto, não conta certa. Quando perguntarem quanto ainda podem gastar, use "livre_para_gastar".
+- "faltam_para_as_metas" maior que zero quer dizer que o plano de metas do mês não cabe; não é dívida. Só "gastos_passaram_da_renda" maior que zero quer dizer que os gastos passaram do que entrou.
+- As sobras (planejada, real e prevista) são a visão do plano completo, que a tela mostra em "Ver detalhes". "ja_saiu" e "ainda_vai_sair" explicam a sobra prevista: o que já saiu no mês e o que o plano ainda prevê, contando os limites de categoria. Dinheiro guardado que "já estava guardado" não entra em nenhuma sobra.
 - "propostas_da_conversa" diz o que aconteceu com propostas anteriores: pendente, confirmada, descartada ou expirada.
 - "cortados" maior que zero quer dizer que a lista está incompleta. Avise quando isso afetar a resposta.
 

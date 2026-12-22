@@ -54,6 +54,8 @@ export function criarServidorFalso(op: OpcoesFalso = {}) {
     limiteDeLogin: false,
     /** Motivo de recusa extra por item, para simular um registro que o servidor não aceita. */
     recusar: null as ((item: Record<string, unknown>) => string | null) | null,
+    /** Tabelas aceitas agora: `push('events')` no meio do teste simula aplicar a migração 002. */
+    tabelas: TABELAS,
     /** Atraso de cada resposta, em ms (só no `fetch`). */
     atrasoMs: 0,
     pedidos: [] as { caminho: string; autorizado: boolean }[],

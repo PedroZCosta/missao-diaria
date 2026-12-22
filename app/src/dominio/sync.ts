@@ -84,7 +84,7 @@ const CAMPOS: Record<TabelaSync, Record<string, Campo>> = {
   expenses: { id: txt, day: txt, category: txt, amount_cents: numero, note: txtOuNulo, checkin_id: txtOuNulo, updated_at: txt },
   water_logs: { day: txt, bottle1: logico, bottle2: logico, half_cups: numero, total_ml: numero, xp_granted: logico, updated_at: txt },
   rest_days: { day: txt, updated_at: txt },
-  savings_deposits: { id: txt, meta_id: txt, amount_cents: numero, day: txt, registered_day: txt, created_at: txt, updated_at: txt },
+  savings_deposits: { id: txt, meta_id: txt, amount_cents: numero, day: txt, registered_day: txt, created_at: txt, updated_at: txt, from_savings: logico },
   fixed_removals: { mes: txt, item_id: txt, removed_at: txt, updated_at: txt },
   events: {
     id: txt, title: txt, area_slug: txt, day: txt, start: txt, duration_min: numero, note: txtOuNulo, weekdays: lista, until: txtOuNulo, exceptions: objeto,

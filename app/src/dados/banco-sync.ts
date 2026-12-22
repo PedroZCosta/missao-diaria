@@ -112,6 +112,35 @@ export async function confirmarEnviados(db: Banco, enviados: Mudanca[], resultad
   return { confirmados, recusados }
 }
 
+/**
+ * Recusa por tabela desconhecida vem de servidor sem a migração da tabela, e deixa de valer quando ela é aplicada.
+ * Cada ciclo recoloca esses itens na fila com o carimbo do próprio registro, sem alterá-lo; se o servidor recusar de novo,
+ * `confirmarEnviados` anota outra vez. Registro que não existe mais no aparelho sai da lista. Os outros motivos ficam como estão.
+ */
+export async function reenfileirarRecusados(db: Banco): Promise<number> {
+  const tx = abrirTx(db)
+  const fila = tx.objectStore('sync_pendentes')
+  const lista = lerJson<Recusado[]>(await valor(tx, META_SYNC.recusados), [])
+  const fica: Recusado[] = []
+  let voltaram = 0
+  for (const x of lista) {
+    if (x.motivo !== 'tabela_desconhecida' || x.tabela === TABELA_CONFIG) {
+      fica.push(x)
+      continue
+    }
+    const reg = (await tx.objectStore(x.tabela).get(chaveLocal(x.tabela, x.id) as never)) as Conteudo | undefined
+    if (!reg) continue
+    fica.push(x)
+    // editado depois da recusa: a pendência que já existe leva a versão nova
+    if (await fila.get([x.tabela, x.id])) continue
+    await fila.put({ tabela: x.tabela, id: x.id, alterado_em: String(reg.updated_at ?? CARIMBO_MINIMO), excluido: false })
+    voltaram++
+  }
+  if (fica.length !== lista.length) await por(tx, META_SYNC.recusados, JSON.stringify(fica))
+  await tx.done
+  return voltaram
+}
+
 // ---------- recebimento ----------
 
 export interface OpcoesAplicar {

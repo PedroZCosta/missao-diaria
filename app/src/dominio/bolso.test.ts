@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ALVO_MAX_CENTS, chaveDoGasto, custoMensal, efeitoNaMeta, estadoMeta, fixosDoMes, gastoEditavel, idDeMeta, janelaDeGastos, lerBolso, listaDeGastos, mensagemDaEdicao,
-  metasConcluidasNoDia, provaveisRepetidos, resumoDoMes, sobraPrevista, validarAporte, validarGasto, validarMeta,
+  ALVO_MAX_CENTS, chaveDoGasto, contaDaSobra, custoMensal, efeitoNaMeta, estadoMeta, fixosDoMes, gastoEditavel, idDeMeta, janelaDeGastos, lerBolso, listaDeGastos, mensagemDaEdicao,
+  jaSaiuEAinda, metasConcluidasNoDia, provaveisRepetidos, resumoDoMes, sobraPrevista, validarAporte, validarGasto, validarMeta,
   type Bolso, type Calculo, type CamposGasto, type CamposMeta, type ItemBolso, type MetaPoupanca,
 } from './bolso'
 import { diaLogico } from './datas'
@@ -137,6 +137,28 @@ describe('visão do mês (RN33 a RN39)', () => {
     expect(provaveisRepetidos(lista, ler(bolsoBruto), '2026-12').map((p) => [p.fixo.id, p.manual.id])).toEqual([['fixo:2026-12:streaming', 'm']])
     expect(provaveisRepetidos(lista.slice(0, 1), ler(bolsoBruto), '2026-12')).toEqual([])
   })
+  it('fixo removido do mês sai do planejado, do "ainda vai sair" e da sobra prevista só naquele mês (RN44)', () => {
+    const b: Bolso = { renda_mensal_cents: 300000, metas: [], itens: [item('aluguel', 'moradia', 'eu', true, 100000), item('psi', 'saude', 'eu', true, 17000)] }
+    const remocoes = [{ mes: '2026-12', item_id: 'psi', removed_at: '2026-12-03T12:00:00.000Z' }]
+    const r = resumoDoMes(b, [], [], '2026-12', '2026-12-22', remocoes)
+    expect(r.planejado).toBe(100000)
+    expect(r.planejadoPorChave.saude).toBe(0)
+    expect(jaSaiuEAinda(r).aindaVaiSair).toBe(100000)
+    expect(sobraPrevista(r)).toBe(200000)
+    expect(r.sobraPlanejada).toBe(200000)
+    expect(contaDaSobra('planejada', r, b, [], [], '2026-12').linhas.map((l) => l.id)).toEqual(['moradia'])
+    // os outros meses não mudam
+    expect(resumoDoMes(b, [], [], '2027-01', '2027-01-05', remocoes).planejado).toBe(117000)
+  })
+  it('fixo pago antes de ser removido continua no gasto real', () => {
+    const b: Bolso = { renda_mensal_cents: 300000, metas: [], itens: [item('psi', 'saude', 'eu', true, 17000)] }
+    const remocoes = [{ mes: '2026-12', item_id: 'psi', removed_at: '2026-12-10T12:00:00.000Z' }]
+    const r = resumoDoMes(b, [gasto('consulta', '2026-12-02', 'Saúde', 17000)], [], '2026-12', '2026-12-22', remocoes)
+    expect(r.planejado).toBe(0)
+    expect(r.real).toBe(17000)
+    expect(jaSaiuEAinda(r)).toEqual({ jaSaiu: 17000, aindaVaiSair: 0 })
+    expect(sobraPrevista(r)).toBe(283000)
+  })
 })
 
 describe('fixos do mês (RN41, RN42)', () => {
@@ -167,6 +189,16 @@ describe('metas (RN51 a RN53)', () => {
     expect(e.aporteQueConcluiu?.day).toBe('2026-12-05')
     const b: Bolso = { renda_mensal_cents: 300000, itens: [], metas: [m] }
     expect(resumoDoMes(b, [], [aporte('a', '2026-12-05', 8000)], '2026-12').aportesPlanejados).toBe(0)
+  })
+  it('mês anterior não enxerga o que foi guardado no mês seguinte', () => {
+    const m = { ...meta, guardado_inicial_cents: 95000 }
+    const b: Bolso = { renda_mensal_cents: 300000, itens: [], metas: [m] }
+    const aportes = [aporte('a', '2026-12-05', 8000)]
+    const nov = resumoDoMes(b, [], aportes, '2026-11')
+    expect(nov.aportesPlanejados).toBe(15000)
+    expect(nov.sobraPlanejada).toBe(285000)
+    expect(contaDaSobra('planejada', nov, b, [], aportes, '2026-11').linhas.find((l) => l.id === 'metas')?.quantidade).toBe(1)
+    expect(resumoDoMes(b, [], aportes, '2026-12').aportesPlanejados).toBe(0)
   })
   it('configuração com inicial maior ou igual ao alvo nasce concluída e sem bônus (CA76)', () => {
     const m = { ...meta, guardado_inicial_cents: 100000 }

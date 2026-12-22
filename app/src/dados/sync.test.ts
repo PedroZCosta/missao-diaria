@@ -1177,6 +1177,50 @@ describe('eventos da agenda na sincronização', () => {
     expect((await carregarTudo(b.db)).checkins).toHaveLength(1)
     expect(await eventos(b)).toEqual([])
   })
+  it('recusado por tabela desconhecida sobe sozinho depois que a migração 002 é aplicada, sem editar nada', async () => {
+    await ligarOsDois(false)
+    await salvarEvento(a.db, 'e1', { ...SERIE, weekdays: [], until: null })
+    await sync(a)
+    const enviosAntes = servidor.controle.pedidos.filter((p) => p.caminho.endsWith('sync_enviar')).length
+    // sem a migração, cada ciclo tenta uma vez, é recusado de novo e continua listado
+    expect(await sync(a)).toMatchObject({ estado: 'ok', enviados: 0 })
+    expect(servidor.controle.pedidos.filter((p) => p.caminho.endsWith('sync_enviar')).length - enviosAntes).toBe(1)
+    expect((await carregarTudo(a.db)).sync).toMatchObject({ recusados: [{ tabela: 'events', id: 'e1', motivo: 'tabela_desconhecida' }], pendentes: 0 })
+    const carimbo = (await eventos(a))[0].updated_at
+    servidor.controle.tabelas.push('events')
+    passar(MIN)
+    expect(await sync(a)).toMatchObject({ estado: 'ok', enviados: 1 })
+    const d = await carregarTudo(a.db)
+    expect(d.sync.recusados).toEqual([])
+    expect(d.sync.pendentes).toBe(0)
+    expect(d.events[0].updated_at).toBe(carimbo)
+    expect(servidor.vivos(EMAIL).filter((l) => l.tabela === 'events').map((l) => [l.id, l.alterado_em])).toEqual([['e1', carimbo]])
+    await sync(b)
+    expect((await eventos(b)).map((e) => e.id)).toEqual(['e1'])
+  })
+  it('recusado por tabela desconhecida e apagado aqui não é reenviado e sai do aviso', async () => {
+    await ligarOsDois(false)
+    await salvarEvento(a.db, 'e1', { ...SERIE, weekdays: [], until: null })
+    await sync(a)
+    passar(MIN)
+    await apagarEvento(a.db, 'e1')
+    servidor.controle.tabelas.push('events')
+    expect(await sync(a)).toMatchObject({ estado: 'ok' })
+    expect((await carregarTudo(a.db)).sync).toMatchObject({ recusados: [], pendentes: 0 })
+    expect(servidor.vivos(EMAIL).some((l) => l.tabela === 'events')).toBe(false)
+    await sync(b)
+    expect(await eventos(b)).toEqual([])
+  })
+  it('recusado por outro motivo não volta para a fila sozinho', async () => {
+    await ligarOsDois(true)
+    servidor.controle.recusar = (item) => (item.tabela === 'events' ? 'dados_invalidos' : null)
+    await salvarEvento(a.db, 'e1', { ...SERIE, weekdays: [], until: null })
+    await sync(a)
+    servidor.controle.recusar = null
+    expect(await sync(a)).toMatchObject({ estado: 'ok', enviados: 0 })
+    expect((await carregarTudo(a.db)).sync).toMatchObject({ recusados: [{ tabela: 'events', motivo: 'dados_invalidos' }], pendentes: 0 })
+    expect(servidor.linhas(EMAIL).some((l) => l.tabela === 'events')).toBe(false)
+  })
 })
 
 describe('entradas extras e me devem entre dois aparelhos (Adendo 3, revisão de segurança)', () => {

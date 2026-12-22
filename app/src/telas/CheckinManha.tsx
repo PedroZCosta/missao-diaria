@@ -5,6 +5,7 @@ import { segundosDecorridos } from '../componentes/cronometro-estado'
 import { Falar, SeloFala } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
 import { BotaoArea, SeletorArea } from '../componentes/SeletorArea'
+import { BlocoFotos } from './Fotos'
 import { salvarManha } from '../dados/banco'
 import type { Ctx } from '../dados/contexto'
 import { metasDoDia, pesosPorDia, xpDoDia } from '../dados/derivados'
@@ -209,6 +210,9 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
         )}
         {erroPeso && <p className="err" role="alert">{erroPeso}</p>}
       </div>
+
+      {/* opcional e fora do rascunho: a foto grava na hora, sem esperar o Salvar */}
+      <BlocoFotos ctx={ctx} />
 
       <div className="field">
         <div className="lbrow" id="sono-rot">

@@ -33,6 +33,7 @@ const CAMINHOS = {
   download: duo('<path d="M4 15v2.5A2.5 2.5 0 006.5 20h11a2.5 2.5 0 002.5-2.5V15"/>', '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5"/>'),
   upload: duo('<path d="M4 15v2.5A2.5 2.5 0 006.5 20h11a2.5 2.5 0 002.5-2.5V15"/>', '<path d="M12 14.5v-11M7.5 8L12 3.5 16.5 8"/>'),
   chat: duo('<path d="M12 20.2a8.2 8.2 0 10-7.3-4.45L3.8 20.2l4.45-.9A8.2 8.2 0 0012 20.2z"/>', '<path d="M8.7 10.5h6.6M8.7 13.7h4"/>'),
+  camera: duo('<path d="M3.5 9a2.5 2.5 0 012.5-2.5h1.9l1.4-2.2h5.4l1.4 2.2H18A2.5 2.5 0 0120.5 9v8.5A2.5 2.5 0 0118 20H6a2.5 2.5 0 01-2.5-2.5z"/>', '<circle cx="12" cy="13.2" r="3.6"/>'),
   mic: duo('<rect x="9" y="3" width="6" height="11.5" rx="3"/>', '<path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/>'),
   // estados da sincronização: a forma muda em cada um, não só a cor (RN173)
   nuvem_ok: duo(NUVEM, '<path d="M9 13.4l2.2 2.2 4-4.2"/>'),
