@@ -1,10 +1,10 @@
-// Gera os ícones PNG do app (sem dependências): fundo escuro, anel de progresso e um raio.
+// Gera os ícones PNG do app (sem dependências): fundo porcelana, anel de progresso e um raio.
 import { deflateSync } from 'node:zlib'
 import { writeFileSync } from 'node:fs'
 
-const BG = [15, 17, 21]
-const TEAL = [94, 234, 212]
-const TRACK = [45, 50, 64]
+const BG = [248, 246, 242]
+const TEAL = [15, 118, 110]
+const TRACK = [226, 221, 212]
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
@@ -79,6 +79,6 @@ writeFileSync('public/pwa-512.png', png(512))
 writeFileSync('public/apple-touch-icon.png', png(180))
 writeFileSync(
   'public/favicon.svg',
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0f1115"/><circle cx="50" cy="50" r="30" fill="none" stroke="#5eead4" stroke-width="7" stroke-dasharray="147 200" transform="rotate(-90 50 50)"/><path d="M56 30L40 54h10l-6 18 18-27H52z" fill="#5eead4"/></svg>\n`,
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#f8f6f2"/><circle cx="50" cy="50" r="30" fill="none" stroke="#0f766e" stroke-width="7" stroke-dasharray="147 200" transform="rotate(-90 50 50)"/><path d="M56 30L40 54h10l-6 18 18-27H52z" fill="#0f766e"/></svg>\n`,
 )
 console.log('Ícones gerados em public/')

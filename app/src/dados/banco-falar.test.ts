@@ -139,7 +139,7 @@ describe('chave do Falar (RN64 a RN68, RN72)', () => {
   })
   it('versões atuais do banco e do arquivo de backup (a 4 veio com o formato da sincronização e a 5 com a agenda, não com o Falar)', () => {
     expect(VERSAO_BANCO).toBe(5)
-    expect(CONFIG.schemaVersion).toBe(6)
+    expect(CONFIG.schemaVersion).toBe(7)
   })
 })
 
@@ -186,7 +186,7 @@ describe('gastos lançados pelo Bolso (RN100 a RN103)', () => {
     const d = await carregarTudo(db)
     const r = validarBackup(JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))))
     if (!r.ok) throw new Error(r.erro)
-    expect(r.backup.schema_version).toBe(6)
+    expect(r.backup.schema_version).toBe(7)
     const outro = await abrirBanco(`teste-falar-restaura-${n++}`)
     await importarTabelas(outro, r.tabelas, r.configuracao, DIA)
     const lido = await carregarTudo(outro)

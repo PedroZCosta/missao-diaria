@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   abrirBanco, ajustarFixo, alternarFolga, carregarTudo, desfazerAporte, gerarFixos, importarConfiguracao, importarTabelas, registrarAporte,
-  apagarEvento, apagarOcorrencia, registrarGastos, removerFixo, removerGastoAvulso, salvarAgua, salvarChaveIa, salvarEvento, salvarManha, salvarNoite, tabelasDe, type Banco,
+  apagarEntrada, apagarEvento, apagarOcorrencia, registrarGastos, salvarEntrada, salvarMeDevem, removerFixo, removerGastoAvulso, salvarAgua, salvarChaveIa, salvarEvento, salvarManha, salvarNoite, tabelasDe, type Banco,
 } from './banco'
 import { usarVersao } from './banco-sync'
 import { entrar, lerSessao, reautenticar, sair, tokenValido } from './sessao'
@@ -964,12 +964,12 @@ describe('validação do que chega do servidor', () => {
     expect((await carregarTudo(a.db)).goals.find((g) => g.position === 6)).toMatchObject({ title: 'Meta 6 editada', area_slug: 'minha-zz99zz99' })
   })
   it('tudo o que o app novo envia sai no formato 6, que o app antigo (formato 5) recusa antes de aplicar (CA374, RN350)', async () => {
-    expect(FORMATO).toBe(6)
+    expect(FORMATO).toBe(7)
     await manha(a, 7)
     await sync(a)
     const enviadas = servidor.linhas(EMAIL)
     expect(enviadas.length).toBeGreaterThan(0)
-    expect(enviadas.every((l) => l.formato === 6)).toBe(true)
+    expect(enviadas.every((l) => l.formato === 7)).toBe(true)
     // a mesma regra do ciclo (`formato > FORMATO`) vista por um aparelho de formato 5
     expect(enviadas.some((l) => l.formato > 5)).toBe(true)
   })
@@ -1176,5 +1176,70 @@ describe('eventos da agenda na sincronização', () => {
     await sync(b)
     expect((await carregarTudo(b.db)).checkins).toHaveLength(1)
     expect(await eventos(b)).toEqual([])
+  })
+})
+
+describe('entradas extras e me devem entre dois aparelhos (Adendo 3, revisão de segurança)', () => {
+  let a: Aparelho
+  let b: Aparelho
+  const bolsoDe = async (x: Aparelho) => (await carregarTudo(x.db)).config.bolso!
+  const entrada = (x: Aparelho, descricao: string) => salvarEntrada(x.db, { valor: '100,00', descricao, tipo: 'venda', dia: DIA }, null, DIA)
+  beforeEach(async () => {
+    a = await aparelho('iPhone')
+    b = await aparelho('Mac')
+    await importarConfiguracao(a.db, config('Ana'), DIA)
+    await ligar(a, { modo: 'enviar' })
+    await ligar(b, { modo: 'baixar' })
+    passar(MIN)
+  })
+
+  it('cada aparelho cria a sua sem ver o outro: as duas ficam nos dois, sem conflito, nos dois sentidos', async () => {
+    await entrada(a, 'Venda da bicicleta')
+    passar(MIN)
+    await entrada(b, 'Venda do sofá')
+    await salvarMeDevem(b.db, { quem: 'Irmão', valor: '50,00', desde: DIA, nota: '' }, null, DIA)
+    await sync(a)
+    // o Mac gravou depois e vence o documento, mas traz a entrada do iPhone junto
+    const rb = await sync(b)
+    await sync(a)
+    for (const x of [a, b]) {
+      const bolso = await bolsoDe(x)
+      expect(bolso.entradas_extras?.map((e) => e.descricao).sort()).toEqual(['Venda da bicicleta', 'Venda do sofá'])
+      expect(bolso.me_devem?.map((m) => m.quem)).toEqual(['Irmão'])
+    }
+    expect(rb.conflitos).toBe(0)
+    expect((await substituidas(b)).filter((v) => v.tabela === 'config')).toHaveLength(0)
+    expect(await retrato(a)).toEqual(await retrato(b))
+    expect(await pendentes(a)).toBe(0)
+    expect(await pendentes(b)).toBe(0)
+  })
+  it('o aparelho que perde o documento também não perde a sua entrada', async () => {
+    await entrada(b, 'Venda do sofá')
+    passar(MIN)
+    await entrada(a, 'Venda da bicicleta')
+    await sync(b)
+    // o iPhone gravou depois e vence; o Mac, sem pendência, recebe a junção
+    await sync(a)
+    await sync(b)
+    expect((await bolsoDe(b)).entradas_extras?.map((e) => e.descricao).sort()).toEqual(['Venda da bicicleta', 'Venda do sofá'])
+    expect(await retrato(a)).toEqual(await retrato(b))
+  })
+  it('apagado num aparelho não volta pelo outro, desatualizado, que gravou a configuração depois', async () => {
+    const r = await entrada(a, 'Venda da bicicleta')
+    if (r.estado !== 'ok' || !r.depois) throw new Error(r.estado)
+    await sync(a)
+    await sync(b)
+    passar(MIN)
+    const noMac = (await bolsoDe(b)).entradas_extras![0]
+    expect((await apagarEntrada(b.db, noMac)).estado).toBe('ok')
+    await sync(b)
+    // o iPhone ainda tinha a entrada e grava outra coisa na configuração antes de receber
+    passar(MIN)
+    await entrada(a, 'Venda do sofá')
+    await sync(a)
+    await sync(b)
+    for (const x of [a, b]) expect((await bolsoDe(x)).entradas_extras?.map((e) => e.descricao)).toEqual(['Venda do sofá'])
+    expect((await bolsoDe(a)).apagados).toEqual([{ lista: 'entradas', id: r.depois.id, em: expect.any(String) }])
+    expect(await retrato(a)).toEqual(await retrato(b))
   })
 })

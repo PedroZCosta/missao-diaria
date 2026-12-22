@@ -64,7 +64,7 @@ export function Agua({ estado, aoMudar, compacto = false }: { estado: EstadoAgua
           Desfazer
         </button>
         <span className="sp" />
-        <small className="mu2 num" style={{ fontSize: 12 }}>{estado.half_cups ? `${estado.half_cups} × meio copo` : 'Sem copos extras'}</small>
+        <small className="mu2 num" style={{ fontSize: 'calc(12 * var(--pt))' }}>{estado.half_cups ? `${estado.half_cups} × meio copo` : 'Sem copos extras'}</small>
       </div>
     </section>
   )

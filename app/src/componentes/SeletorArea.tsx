@@ -147,19 +147,22 @@ function ConteudoSeletor({ ctx, atual, aoEscolher, aoFechar }: { ctx: Ctx; atual
         )
       )}
       {erro && <p className="err" role="alert">{erro}</p>}
-      {atualFora && <div className="selgrupo">{opcao(atualFora, atualFora.apagada ? `${atualFora.nome} (apagada)` : atualFora.nome)}</div>}
-      {usadas.length > 0 && (
-        <div className="selgrupo" role="group" aria-labelledby="sel-usadas">
-          <p className="sellb" id="sel-usadas">Mais usadas</p>
-          {usadas.map((a) => opcao(a))}
-        </div>
-      )}
-      {todas.length > 0 ? (
-        <div className="selgrupo" role="group" aria-labelledby="sel-todas">
-          <p className="sellb" id="sel-todas">Todas</p>
-          {todas.map((a) => opcao(a))}
-        </div>
-      ) : <p className="help" role="status">Nenhuma área com esse nome.</p>}
+      {/* só a lista rola: a busca fica no topo e "Gerenciar áreas" embaixo, mesmo com muitas áreas */}
+      <div className="sellista">
+        {atualFora && <div className="selgrupo">{opcao(atualFora, atualFora.apagada ? `${atualFora.nome} (apagada)` : atualFora.nome)}</div>}
+        {usadas.length > 0 && (
+          <div className="selgrupo" role="group" aria-labelledby="sel-usadas">
+            <p className="sellb" id="sel-usadas">Mais usadas</p>
+            {usadas.map((a) => opcao(a))}
+          </div>
+        )}
+        {todas.length > 0 ? (
+          <div className="selgrupo" role="group" aria-labelledby="sel-todas">
+            <p className="sellb" id="sel-todas">Todas</p>
+            {todas.map((a) => opcao(a))}
+          </div>
+        ) : <p className="help" role="status">Nenhuma área com esse nome.</p>}
+      </div>
       <button type="button" className="ghost selgerir" onClick={() => { aoFechar(); ctx.irPara('ajustes') }}><Icone nome="gear" />Gerenciar áreas</button>
     </div>
   )

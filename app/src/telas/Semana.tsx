@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Icone } from '../componentes/Icone'
+import { Dialogo } from '../componentes/Dialogo'
 import type { Ctx } from '../dados/contexto'
 import { diasAtivos, pesosPorDia, sequenciaDe } from '../dados/derivados'
 import { diasEntre, diaCurto, nomeMes, somarDias } from '../dominio/datas'
@@ -71,6 +72,7 @@ export function Semana({ ctx }: { ctx: Ctx }) {
   const xpSemana = Object.values(daSemana).reduce((a, b) => a + b, 0)
   // RN348: só áreas com XP no total, pela semana e depois pelo total; até 8 linhas e "Ver todas", com "Geral" sempre no fim
   const [verTodas, setVerTodas] = useState(false)
+  const [sobreEscudos, setSobreEscudos] = useState(false)
   const comXp = Object.keys(total).filter((k) => k !== 'geral' && total[k] > 0)
     .sort((a, b) => (daSemana[b] ?? 0) - (daSemana[a] ?? 0) || total[b] - total[a] || a.localeCompare(b))
   const linhasArea = verTodas ? comXp : comXp.slice(0, MAX_LINHAS_AREA)
@@ -91,13 +93,12 @@ export function Semana({ ctx }: { ctx: Ctx }) {
 
   return (
     <>
-      <header className="top" style={{ flexWrap: 'wrap', alignItems: 'center', rowGap: 0 }}>
-        <h1 className="sp">Semana</h1>
+      <header className="top semtop">
+        <div className="sp"><h1>Semana</h1><p className="sub">{periodo}</p></div>
         <div className="segctl" role="group" aria-label="Qual semana">
           <button type="button" aria-pressed={qual === 'esta'} onClick={() => setQual('esta')}>Esta semana</button>
           <button type="button" aria-pressed={qual === 'passada'} onClick={() => setQual('passada')}>Semana passada</button>
         </div>
-        <p className="sub" style={{ width: '100%' }}>{periodo}</p>
       </header>
 
       <div className="grade tres">
@@ -121,6 +122,12 @@ export function Semana({ ctx }: { ctx: Ctx }) {
             )
           })}
         </div>
+        {/* legenda sempre visível: cada estado tem forma própria, não só cor */}
+        <ul className="legsem" aria-hidden="true">
+          <li><i className="on"><Icone nome="check" /></i>feito</li>
+          <li><i className="perdido" />perdido</li>
+          <li><i className="folga" />folga</li>
+        </ul>
         {ativos.size === 0 ? (
           <p className="help">Faça o primeiro check-in para ver sua semana aqui.</p>
         ) : (
@@ -135,10 +142,19 @@ export function Semana({ ctx }: { ctx: Ctx }) {
           </div>
         )}
       </section>
-      <p className="row help" style={{ gap: 6 }}>
+      <button type="button" className="row help seqbtn" aria-haspopup="dialog" onClick={() => setSobreEscudos(true)}>
         <span style={{ color: 'var(--fogo)', display: 'inline-flex' }}><Icone nome="flame" /></span>
-        <span>Sequência <b className="num">{vezes(seq.atual, 'dia', 'dias')}</b> · recorde <span className="num">{seq.recorde}</span> · escudos <span className="num">{seq.escudos} de {CONFIG.shieldMax}</span></span>
-      </p>
+        <span>Sequência <b className="num">{vezes(seq.atual, 'dia', 'dias')}</b> · recorde <span className="num">{seq.recorde}</span> · <span className="esc">escudos <span className="num">{seq.escudos} de {CONFIG.shieldMax}</span></span></span>
+      </button>
+      <Dialogo aberto={sobreEscudos} aoFechar={() => setSobreEscudos(false)} titulo="Escudos">
+        {/* regra de calcularSequencia (RN11 a RN14), com os números de CONFIG */}
+        <p className="row legesc"><Icone nome="shield" /><span>O escudo protege a sua sequência em um dia perdido.</span></p>
+        <p className="help">A cada {CONFIG.shieldEvery} dias seguidos com check-in, você ganha um escudo. Dá para guardar até {CONFIG.shieldMax}.</p>
+        <p className="help">Se passar um dia sem check-in, um escudo é gasto e a sequência continua. Sem escudo, ela volta a zero. Domingo e folgas não contam como dia perdido, e o dia de hoje só conta quando acabar.</p>
+        <p className="help">O recorde e o XP nunca são perdidos.</p>
+        <p className="help"><b className="num">Você tem {seq.escudos} de {CONFIG.shieldMax}.</b></p>
+        <div className="acoes"><button type="button" className="btn2" onClick={() => setSobreEscudos(false)}>Entendi</button></div>
+      </Dialogo>
 
       </div>
       <div className="coluna">
@@ -146,9 +162,9 @@ export function Semana({ ctx }: { ctx: Ctx }) {
       {ultimo ? (
         <section className="card">
           <div className="row">
-            <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 16, fontWeight: 500, fontFamily: 'var(--font)' }}> kg</small></span>
+            <span className="kpi num">{formatarKg(mediaAtual.kg)}<small className="mut" style={{ fontSize: 'calc(16 * var(--pt))', fontWeight: 500, fontFamily: 'var(--font)' }}> kg</small></span>
             <span className="sp" />
-            {variacao !== null && base14 && <span className="pill num" style={{ fontSize: 13 }}>{Math.abs(variacao) < 0.05 ? 'Estável' : `${variacao < 0 ? '▼' : '▲'} ${formatarKg(Math.abs(variacao))} kg`} desde {diaCurto(base14.dia)}</span>}
+            {variacao !== null && base14 && <span className="pill num" style={{ fontSize: 'calc(13 * var(--pt))' }}>{Math.abs(variacao) < 0.05 ? 'Estável' : `${variacao < 0 ? '▼' : '▲'} ${formatarKg(Math.abs(variacao))} kg`} desde {diaCurto(base14.dia)}</span>}
           </div>
           <p className="help" style={{ marginTop: 2 }}>Média de 7 dias (linha). Último: {formatarKg(ultimo.kg)} kg em {diaCurto(ultimo.dia)} (pontos).</p>
           <GraficoPeso pontos={pesos} hoje={hoje} />

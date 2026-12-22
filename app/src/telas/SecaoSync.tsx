@@ -275,7 +275,7 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
         {s.nota === 'revogacao_pendente' && (
           <p className="err" role="status">Você saiu sem rede: a sessão deste aparelho não foi encerrada no servidor e vale até expirar. A revogação fica pendente: se precisar, encerre as sessões da conta pelo painel do servidor.</p>
         )}
-        <p className="mut" style={{ fontSize: 14 }}>Veja no Mac o que você registrou no iPhone, sem exportar arquivo. É opcional: sem ligar, tudo fica só neste aparelho.</p>
+        <p className="mut" style={{ fontSize: 'calc(14 * var(--pt))' }}>Veja no Mac o que você registrou no iPhone, sem exportar arquivo. É opcional: sem ligar, tudo fica só neste aparelho.</p>
         <button type="button" className="cta" style={{ marginTop: 12 }} onClick={ligar}>Ligar sincronização</button>
       </>
     )
@@ -283,7 +283,7 @@ export function SecaoSync({ ctx }: { ctx: Ctx }) {
     corpo = (
       <>
         <div className="kv"><span>Conta</span><b>{s.conta}</b></div>
-        <p className="mut" style={{ fontSize: 14, marginTop: 8 }}>Falta escolher o que fazer com os dados deste aparelho e da conta. Nada foi enviado nem baixado ainda.</p>
+        <p className="mut" style={{ fontSize: 'calc(14 * var(--pt))', marginTop: 8 }}>Falta escolher o que fazer com os dados deste aparelho e da conta. Nada foi enviado nem baixado ainda.</p>
         <button type="button" className="cta" style={{ marginTop: 12 }} disabled={ocupado} onClick={() => void continuarPrimeira()}>
           {ocupado ? <><span className="gira" />Comparando...</> : 'Continuar'}
         </button>

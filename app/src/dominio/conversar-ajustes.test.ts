@@ -158,8 +158,10 @@ describe('pedido (RN309, RN311)', () => {
     expect(itens.items.anyOf[0].properties.categoria?.enum).toEqual([...CATEGORIAS_GASTO])
     expect(JSON.stringify(ESQUEMA_AJUSTES)).not.toMatch(/"const"|"pattern"/)
   })
-  it('TRAVA: em Hoje e Semana o pedido é idêntico ao de antes dos ajustes: mesma instrução, mesma configuração, sem esquema (a Agenda tem o próprio, em conversar-agenda)', () => {
-    for (const assunto of ['hoje', 'semana'] as const) {
+  it('TRAVA: na Semana o pedido é idêntico ao de antes dos ajustes: mesma instrução, mesma configuração, sem esquema (Agenda e Hoje têm o próprio)', () => {
+    // o contexto do Hoje não leva nada do Bolso: nem gasto, nem descrição, nem ação de gasto
+    expect(textoDoContexto('hoje', entrada())).not.toMatch(/lancar_gasto|Almoço|Uber|Feira|lancamentos/)
+    for (const assunto of ['semana'] as const) {
       const contexto = textoDoContexto(assunto, entrada())
       const p = montarPedidoConversa(contexto, 'muda o almoço de ontem para 28', historico)
       expect(Object.keys(p)).toEqual(['systemInstruction', 'contents', 'generationConfig'])

@@ -16,6 +16,13 @@ export function alternarGarrafa(w: EstadoAgua, n: 1 | 2): EstadoAgua {
   return totalAgua(prox) > CONFIG.waterMaxMl ? w : prox
 }
 export const addMeioCopo = (w: EstadoAgua): EstadoAgua => (podeAddMeioCopo(w) ? { ...w, half_cups: w.half_cups + 1 } : w)
+/** RN95: total do dia no múltiplo de 250 ml mais próximo, primeiro em garrafas de 1,5 L e depois em meios copos. */
+export function aguaDoTotal(ml: number): EstadoAgua {
+  const total = Math.round(ml / CONFIG.halfCupMl) * CONFIG.halfCupMl
+  const garrafas = Math.min(2, Math.floor(total / CONFIG.bottleMl))
+  return { bottle1: garrafas >= 1, bottle2: garrafas >= 2, half_cups: (total - garrafas * CONFIG.bottleMl) / CONFIG.halfCupMl }
+}
+
 export const desfazerMeioCopo = (w: EstadoAgua): EstadoAgua => (podeDesfazer(w) ? { ...w, half_cups: w.half_cups - 1 } : w)
 
 /** 20 XP uma única vez no dia, ao chegar a 3 L (RN28). Recalculado a cada gravação, nunca duplica. */

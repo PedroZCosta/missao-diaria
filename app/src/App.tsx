@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BotaoFalar } from './componentes/BotaoFalar'
+import { Ceu } from './componentes/Ceu'
 import { Conversar } from './componentes/Conversar'
 import { cronometro } from './componentes/cronometro-estado'
 import { MicHoje } from './componentes/Falar'
@@ -12,7 +13,7 @@ import { META_SYNC } from './dados/sync-estado'
 import { configDoBuild, criarCliente } from './dados/sync-http'
 import type { Assunto } from './dominio/conversar'
 import { diaLogico, horaLocal } from './dominio/datas'
-import { checkinPendente } from './dominio/sugestoes'
+import { checkinPendente, microfoneFlutuante, rolarMicrofone, type RolagemMicrofone } from './dominio/sugestoes'
 import { Agenda } from './telas/Agenda'
 import { Ajustes } from './telas/Ajustes'
 import { Bolso } from './telas/Bolso'
@@ -62,6 +63,13 @@ export default function App() {
   const fecharPerguntar = useCallback(() => { setPerguntando(null); setFalada(null) }, [])
   const timer = useRef<number>(0)
   const telaRef = useRef<HTMLDivElement>(null)
+  // microfone flutuante: sai ao rolar para baixo e volta ao rolar para cima (E.1)
+  const rolagem = useRef<RolagemMicrofone>({ recolhido: false, ancora: 0 })
+  const [micRecolhido, setMicRecolhido] = useState(false)
+  const aoRolar = useCallback((e: React.UIEvent<HTMLElement>) => {
+    rolagem.current = rolarMicrofone(rolagem.current, e.currentTarget.scrollTop)
+    setMicRecolhido(rolagem.current.recolhido)
+  }, [])
   const diaDosFixos = useRef('') // último dia lógico em que os fixos do mês foram conferidos
   const hoje = diaLogico(agora)
   const mostrar = useCallback((a: Aviso) => {
@@ -135,6 +143,8 @@ export default function App() {
     formMexido.current = false
     setFormMudouFora(false)
     setTela(t)
+    rolagem.current = { recolhido: false, ancora: 0 }
+    setMicRecolhido(false)
     telaRef.current?.scrollTo(0, 0)
   }, [])
 
@@ -239,12 +249,17 @@ export default function App() {
   }
   const checkin = tela === 'manha' || tela === 'noite'
   const abrirPerguntar = () => setPerguntando(ASSUNTO_DA_TELA[tela] ?? 'hoje')
-  // botão de falar: só nas quatro abas de registros, fora do check-in
-  const assuntoFalar = tela === 'hoje' || tela === 'semana' || tela === 'agenda' || tela === 'gastos' ? ASSUNTO_DA_TELA[tela]! : null
   // M1: a ação mais frequente fica fixa acima da navegação, sem rolar
   const pendente = tela === 'hoje'
     ? checkinPendente(dados.checkins.some((c) => c.id === `${hoje}:morning`), dados.checkins.some((c) => c.id === `${hoje}:night`), horaLocal(agora))
     : null
+  // um microfone só por tela (H4.1): no Hoje com check-in pendente ele abre o check-in; no resto, pergunta à IA
+  const mic = microfoneFlutuante(tela, pendente, dados.falar.estado, online)
+  const assuntoFalar = mic ? ASSUNTO_DA_TELA[tela]! : null
+  const irParaMenu = (e: React.MouseEvent) => {
+    e.preventDefault()
+    document.querySelector<HTMLElement>('#menu button[aria-current=page]')?.focus()
+  }
   // selo de XP separado do texto; leitores de tela ouvem a frase inteira
   const selos = aviso?.texto.match(/\+\d+ XP/g) ?? []
   const textoSemXp = aviso ? aviso.texto.replace(/\.?\s*\+\d+ XP/g, '') : ''
@@ -258,7 +273,11 @@ export default function App() {
   }
 
   return (
-    <div className="phone">
+    <div className={`phone${micRecolhido ? ' micrecolhido' : ''}`}>
+      {/* teclado: o primeiro Tab leva direto ao menu, que no computador vem depois do conteúdo (A.5) */}
+      {!checkin && <a className="pularmenu" href="#menu" onClick={irParaMenu}>Ir para o menu</a>}
+      {/* céu de ambiente atrás de tudo; mais presente no Hoje */}
+      <Ceu forte={tela === 'hoje'} />
       <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite" onFocus={segurarAviso} onBlur={soltarAviso}>
         {aviso && (
           <>
@@ -270,11 +289,11 @@ export default function App() {
           </>
         )}
       </div>
-      <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}${assuntoFalar ? ` comfala${tela === 'agenda' ? ' comfab' : ''}` : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu}>
+      <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}${assuntoFalar ? ` comfala${tela === 'agenda' ? ' comfab' : ''}` : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu} onScroll={assuntoFalar ? aoRolar : undefined}>
         {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
         {/* celular: o botão fica no fim do cabeçalho de cada aba e rola junto com ele (RN266); no computador ele é um item do menu */}
         {!checkin && (
-          <div className="pergtopo"><button type="button" className="pergbtn" aria-label="Perguntar" onClick={abrirPerguntar}><Icone nome="chat" /></button></div>
+          <div className="pergtopo"><button type="button" className="pergbtn comrot" onClick={abrirPerguntar}><Icone nome="chat" /><span className="pergrot">Perguntar</span></button></div>
         )}
         {corpo}
       </main>
@@ -283,11 +302,10 @@ export default function App() {
           <button type="button" className="cta" onClick={() => irPara(pendente)}>
             <Icone nome={pendente === 'manha' ? 'sun' : 'moon'} />{pendente === 'manha' ? 'Fazer check-in da manhã' : 'Fazer check-in da noite'}
           </button>
-          <MicHoje ctx={ctx} pendente={pendente} />
         </div>
       )}
       {!checkin && (
-        <nav className="nav" aria-label="Navegação principal">
+        <nav className="nav" id="menu" aria-label="Navegação principal">
           <div className="marca" aria-hidden="true"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="32" height="32" />Missão Diária</div>
           {ABAS.map((a) => (
             <button key={a.tela} type="button" aria-current={tela === a.tela ? 'page' : undefined} onClick={() => irPara(a.tela)}>
@@ -297,7 +315,8 @@ export default function App() {
           <button type="button" className="navperg" onClick={abrirPerguntar}><span className="ni"><Icone nome="chat" /></span>Perguntar</button>
         </nav>
       )}
-      {assuntoFalar && (
+      {mic?.modo === 'checkin' && <MicHoje ctx={ctx} mic={mic} posicao={pendente ? 'sobrebarra' : ''} />}
+      {mic?.modo === 'perguntar' && assuntoFalar && (
         <BotaoFalar key={`falar-${tela}`} ctx={ctx} assunto={assuntoFalar} posicao={tela === 'agenda' ? 'sobrefab' : pendente ? 'sobrebarra' : ''}
           aoFalado={(texto) => { setFalada(texto); setPerguntando(assuntoFalar) }} aoAbrirPerguntar={() => setPerguntando(assuntoFalar)} />
       )}

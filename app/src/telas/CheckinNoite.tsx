@@ -14,10 +14,12 @@ import { aplicarNoite, itensDoUsuario, type FormNoite, type GastoPendente, type 
 import { lerReais, reais } from '../dominio/dinheiro'
 import { categoriaProvavel, categoriasPorFrequencia, gastosRepetidos } from '../dominio/sugestoes'
 import { infoArea } from '../dominio/areas'
+import { guardarRascunho, lerRascunho, limparRascunho } from '../dominio/rascunho-checkin'
 import type { WorkoutStatus } from '../dominio/tipos'
 
 type Gasto = GastoTela
 type Foto = FormNoite & { marcas: MarcasNoite }
+type FormTela = Foto & { outro: string }
 
 const TREINO: { v: WorkoutStatus; nome: string; nota: string }[] = [
   { v: 'done', nome: 'Treinei', nota: `+${CONFIG.xp.workout} XP` },
@@ -40,24 +42,38 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
     if (!document.activeElement?.closest('.falar')) titulo.current?.focus()
   }, [])
 
-  const [feitas, setFeitas] = useState<Record<string, boolean>>(() => Object.fromEntries(metas.map((g) => [g.id, g.done])))
-  const [treino, setTreino] = useState<WorkoutStatus | null>(existente?.workout_status ?? null)
-  const [dieta, setDieta] = useState<1 | 2 | 3 | null>(existente?.diet_score ?? null)
-  const [agua, setAgua] = useState(() => aguaDe(dados, hoje)) // já vem com o total do painel (RN29)
-  const [gastos, setGastos] = useState<Gasto[]>(() =>
-    dados.expenses.filter((e) => e.checkin_id === `${hoje}:night`).map((e) => ({ category: e.category, amount_cents: e.amount_cents })))
+  // estado salvo do dia: ponto de partida e destino do Descartar
+  const [inicial] = useState<FormTela>(() => ({
+    feitas: Object.fromEntries(metas.map((g) => [g.id, g.done])),
+    treino: existente?.workout_status ?? null,
+    dieta: existente?.diet_score ?? null,
+    agua: aguaDe(dados, hoje), // já vem com o total do painel (RN29)
+    gastos: dados.expenses.filter((e) => e.checkin_id === `${hoje}:night`).map((e) => ({ category: e.category, amount_cents: e.amount_cents })),
+    pendentes: [],
+    marcas: { metas: {} },
+    outro: '',
+  }))
+  // o que foi preenchido e não salvo volta ao reabrir no mesmo dia (H5.1)
+  const [partida] = useState(() => lerRascunho<FormTela>('noite', hoje) ?? inicial)
+  const [recuperado, setRecuperado] = useState(partida !== inicial)
+
+  const [feitas, setFeitas] = useState<Record<string, boolean>>(partida.feitas)
+  const [treino, setTreino] = useState<WorkoutStatus | null>(partida.treino)
+  const [dieta, setDieta] = useState<1 | 2 | 3 | null>(partida.dieta)
+  const [agua, setAgua] = useState(partida.agua)
+  const [gastos, setGastos] = useState<Gasto[]>(partida.gastos)
   // M3: categoria e valores derivados dos gastos dos últimos 30 dias (nada novo é gravado)
   const [ordem] = useState(() => categoriasPorFrequencia(dados.expenses, hoje))
   const [repetidos] = useState(() => gastosRepetidos(dados.expenses, hoje))
   const [cat, setCat] = useState(() => categoriaProvavel(dados.expenses, hoje))
   const [todasCats, setTodasCats] = useState(false)
-  const [outro, setOutro] = useState('')
+  const [outro, setOutro] = useState(partida.outro)
   const [erroValor, setErroValor] = useState('')
   const [salvando, setSalvando] = useState(false)
 
   // Falar: marcas "pela fala", gastos falados por completar e o estado de antes da última fala (RN81, RN82, RN97, RN98)
-  const [marcas, setMarcas] = useState<MarcasNoite>({ metas: {} })
-  const [pendentes, setPendentes] = useState<GastoPendente[]>([])
+  const [marcas, setMarcas] = useState<MarcasNoite>(partida.marcas)
+  const [pendentes, setPendentes] = useState<GastoPendente[]>(partida.pendentes)
   const [erroPendente, setErroPendente] = useState<{ id: number; texto: string } | null>(null)
   const [confirmarPendentes, setConfirmarPendentes] = useState(false)
   const aoTocar = useRef<Foto | null>(null)
@@ -80,6 +96,18 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
       restaurar({ ...r.form, marcas: { ...marcas, ...r.marcas, metas: { ...marcas.metas, ...r.marcas.metas } } })
     }
     return r
+  }
+  // cada mudança atualiza o rascunho; sem mudança em relação ao salvo, não há rascunho
+  useEffect(() => {
+    guardarRascunho('noite', hoje, inicial, { feitas, treino, dieta, agua, gastos, pendentes, marcas, outro })
+  }, [hoje, inicial, feitas, treino, dieta, agua, gastos, pendentes, marcas, outro])
+  function descartar() {
+    restaurar(inicial)
+    setOutro(inicial.outro)
+    setErroValor('')
+    antesDaFala.current = null
+    setRecuperado(false)
+    titulo.current?.focus() // o botão some; o foco vai para o título
   }
   const mudarPendente = (id: number, parte: Partial<GastoPendente>) => {
     setPendentes((l) => l.map((p) => (p.id === id ? { ...p, ...parte } : p)))
@@ -122,6 +150,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
       }
       const lista = extra?.ok ? [...gastos, { category: cat, amount_cents: extra.cents }] : gastos
       await salvarNoite(db, { day: hoje, workout: treino, diet: dieta, water: agua, goalsDone: feitas, expenses: lista })
+      limparRascunho('noite')
       const novo = await ctx.recarregar()
       ctx.irPara('hoje')
       const ganho = xpDoDia(novo, hoje) - antes
@@ -146,6 +175,14 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
         <div className="sp"><h1 ref={titulo} tabIndex={-1} className="t2">Check-in da noite</h1></div>
         <Cronometro />
       </div>
+
+      {recuperado && (
+        <div className="banner neutro" role="status">
+          <Icone nome="repeat" />
+          <span className="sp">Recuperamos o que você tinha preenchido.</span>
+          <button type="button" className="ghost" onClick={descartar}>Descartar</button>
+        </div>
+      )}
 
       <Falar ctx={ctx} tela="noite" contexto={{ hoje, metas: metas.map((g) => ({ position: g.position, title: g.title })) }} aoEntender={aoEntender}
         aoIniciar={() => { aoTocar.current = { feitas, treino, dieta, agua, gastos, pendentes, marcas } }}
@@ -260,7 +297,7 @@ export function CheckinNoite({ ctx }: { ctx: Ctx }) {
             ))}
             <p className="help">Total de hoje: <b className="num">{reais(total)}</b></p>
           </>
-        ) : <div className="empty" style={{ marginTop: 12, padding: 16 }}><b style={{ fontSize: 15 }}>Sem gastos lançados</b>Sem gastos? Tudo bem, salve assim.</div>}
+        ) : <div className="empty" style={{ marginTop: 12, padding: 16 }}><b style={{ fontSize: 'calc(15 * var(--pt))' }}>Sem gastos lançados</b>Sem gastos? Tudo bem, salve assim.</div>}
         {fixosDoMes > 0 && <p className="help">Fixos já lançados este mês: <b className="num">{reais(fixosDoMes)}</b></p>}
         {doBolsoHoje > 0 && <p className="help">Lançados pelo Bolso hoje: <b className="num">{reais(doBolsoHoje)}</b></p>}
       </div>

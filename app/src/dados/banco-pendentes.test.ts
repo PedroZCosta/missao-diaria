@@ -497,7 +497,7 @@ describe('backup versão 4 e arquivos das versões 1, 2 e 3', () => {
     await salvarManha(origem, { day: DIA, pesoKg: 80, sleepHours: 8, energy: 4, goals: [{ title: 'Treinar', area_slug: 'treino' }] })
     const d = await carregarTudo(origem)
     const arquivo = JSON.parse(JSON.stringify(montarBackup(tabelasDe(d), new Date('2026-12-07T15:00:00Z'), d.config)))
-    expect(arquivo.schema_version).toBe(6)
+    expect(arquivo.schema_version).toBe(7)
     expect(Object.keys(arquivo).sort()).toEqual(['app', 'configuracao', 'exported_at', 'schema_version', 'tabelas'])
     expect(Object.keys(arquivo.tabelas).sort()).toEqual([...STORES_V3, 'events'].sort())
     for (const s of TABELAS_SYNC) for (const reg of arquivo.tabelas[s]) expect(ehIso(reg.updated_at)).toBe(true)

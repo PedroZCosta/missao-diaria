@@ -75,6 +75,7 @@ export function FolhaEvento({ modo, inicial, ctx, aoSalvar, aoCancelar }: {
   const [principal, setPrincipal] = useState(inicial.featured === true)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [tentou, setTentou] = useState(false) // tocou em "Salvar" com algo faltando: o motivo vira erro
   const campoTitulo = useRef<HTMLInputElement>(null)
   // a folha pode trocar de conteúdo com o diálogo já aberto (do detalhe para a edição): o foco vai para o título do mesmo jeito
   useEffect(() => campoTitulo.current?.focus(), [])
@@ -89,6 +90,13 @@ export function FolhaEvento({ modo, inicial, ctx, aoSalvar, aoCancelar }: {
   const problema = erroDosCampos(campos)
   const faltaDia = comRepeticao && repete === 'dias' && dias.length === 0
   const fim = fimDe(inicio, duracao)
+  // o que impede salvar, em palavras; a data final errada já tem o próprio aviso em "Repete"
+  const motivo = faltaDia ? 'Marque ao menos um dia da semana.'
+    : problema === null ? null
+    : problema ? 'Confira a data final em Repete.'
+    : !titulo.trim() ? 'Dê um nome ao evento.'
+    : !ehDiaValido(dia) ? 'Escolha o dia do evento.'
+    : 'Confira o horário do evento.'
 
   function escolherRepeticao(tipo: TipoRepeticao) {
     setRepete(tipo)
@@ -97,7 +105,13 @@ export function FolhaEvento({ modo, inicial, ctx, aoSalvar, aoCancelar }: {
   }
   async function enviar(e: React.FormEvent) {
     e.preventDefault()
-    if (salvando || problema !== null || faltaDia) return
+    if (salvando) return
+    // o botão fica ativo: o toque explica o que falta e leva ao campo do título quando é ele
+    if (motivo !== null) {
+      setTentou(true)
+      if (!titulo.trim()) campoTitulo.current?.focus()
+      return
+    }
     // o botão desabilita no primeiro toque: clique duplo não grava duas vezes (B18)
     setSalvando(true)
     setErro('')
@@ -206,10 +220,15 @@ export function FolhaEvento({ modo, inicial, ctx, aoSalvar, aoCancelar }: {
 
       <div className="agbarra">
         {erro && <p className="err" role="alert">{erro}</p>}
-        <button type="button" className="btn2" disabled={salvando} onClick={aoCancelar}>Cancelar</button>
-        <button type="submit" className="cta" disabled={salvando || problema !== null || faltaDia}>
+        {/* com o mesmo id nos dois estados, o "Salvar" sempre anuncia o motivo */}
+        {motivo !== null && (tentou
+          ? <p className="err agmotivo" id="ag-motivo" role="alert">{motivo}</p>
+          : <p className="help agmotivo" id="ag-motivo">{motivo}</p>)}
+        {/* ação principal primeiro e "Cancelar" por último, como nas outras folhas */}
+        <button type="submit" className="cta" disabled={salvando} aria-describedby={motivo !== null ? 'ag-motivo' : undefined}>
           {salvando ? <><span className="gira" />Salvando...</> : 'Salvar'}
         </button>
+        <button type="button" className="btn2" disabled={salvando} onClick={aoCancelar}>Cancelar</button>
       </div>
     </form>
   )

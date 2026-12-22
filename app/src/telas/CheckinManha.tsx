@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { ConfirmarPeso } from '../componentes/ConfirmarPeso'
 import { Cronometro, mmss } from '../componentes/Cronometro'
 import { segundosDecorridos } from '../componentes/cronometro-estado'
-import { Dialogo } from '../componentes/Dialogo'
 import { Falar, SeloFala } from '../componentes/Falar'
 import { Icone } from '../componentes/Icone'
 import { BotaoArea, SeletorArea } from '../componentes/SeletorArea'
@@ -14,8 +14,11 @@ import { linhasVisiveis, metasDeOntem, preencherVazias, sonoInicial, type MetaRa
 import { formatarKg, lerPeso, precisaConfirmarPeso } from '../dominio/peso'
 import type { Sugestao } from '../dominio/personalizacao'
 import { MAX_METAS_DIA } from '../dominio/tipos'
+import { guardarRascunho, lerRascunho, limparRascunho } from '../dominio/rascunho-checkin'
 
 const ENERGIA = ['Baixa', 'Fraca', 'Ok', 'Boa', 'Alta']
+
+type FormTela = FormManha & { marcas: MarcasManha }
 
 export function CheckinManha({ ctx }: { ctx: Ctx }) {
   const { dados, hoje, db } = ctx
@@ -26,22 +29,34 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
   const ultimo = [...pesos].reverse().find((p) => p.dia < hoje) ?? null
   const titulo = useRef<HTMLHeadingElement>(null)
 
-  const [peso, setPeso] = useState(pesoHoje ? formatarKg(pesoHoje.kg) : '')
-  const [erroPeso, setErroPeso] = useState('')
-  // O sono começa vazio: registrar pede um toque, para o valor ser sempre conferido.
-  // O habitual do mesmo tipo de dia serve só de ponto de partida dos botões de meia hora.
-  const [sono, setSono] = useState<number | null>(existente ? existente.sleep_hours : null)
-  const habitual = sonoInicial(dados.checkins, hoje) ?? meta
-  const [energia, setEnergia] = useState<number | null>(existente?.energy ?? null)
   const atuais = metasDoDia(dados, hoje)
-  // uma linha por vaga (posição 1 a 6): 3 de início, ou até a última preenchida (RN330, RN331)
-  const [metas, setMetas] = useState<MetaRascunho[]>(() => {
+  // estado salvo do dia: ponto de partida e destino do Descartar
+  const [inicial] = useState<FormTela>(() => {
+    // uma linha por vaga (posição 1 a 6): 3 de início, ou até a última preenchida (RN330, RN331)
     const vagas = Array.from({ length: MAX_METAS_DIA }, (_, i) => {
       const g = atuais.find((x) => x.position === i + 1)
       return { title: g?.title ?? '', area_slug: g?.area_slug ?? 'trabalho' }
     })
-    return vagas.slice(0, linhasVisiveis(vagas))
+    return {
+      peso: pesoHoje ? formatarKg(pesoHoje.kg) : '',
+      // O sono começa vazio: registrar pede um toque, para o valor ser sempre conferido.
+      sono: existente ? existente.sleep_hours : null,
+      energia: existente?.energy ?? null,
+      metas: vagas.slice(0, linhasVisiveis(vagas)),
+      marcas: { metas: {} },
+    }
   })
+  // o que foi preenchido e não salvo volta ao reabrir no mesmo dia (H5.1)
+  const [partida] = useState(() => lerRascunho<FormTela>('manha', hoje) ?? inicial)
+  const [recuperado, setRecuperado] = useState(partida !== inicial)
+
+  const [peso, setPeso] = useState(partida.peso)
+  const [erroPeso, setErroPeso] = useState('')
+  const [sono, setSono] = useState<number | null>(partida.sono)
+  // O habitual do mesmo tipo de dia serve só de ponto de partida dos botões de meia hora.
+  const habitual = sonoInicial(dados.checkins, hoje) ?? meta
+  const [energia, setEnergia] = useState<number | null>(partida.energia)
+  const [metas, setMetas] = useState<MetaRascunho[]>(partida.metas)
   const [areaDe, setAreaDe] = useState<number | null>(null) // linha com a folha "Área" aberta
   const focarMeta = useRef<number | null>(null)
   const ontem = metasDeOntem(dados.goals, hoje)
@@ -49,7 +64,7 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
   const [salvando, setSalvando] = useState(false)
 
   // Falar: marcas "pela fala" por campo e o estado de antes da última fala, para o Desfazer (RN81, RN82)
-  const [marcas, setMarcas] = useState<MarcasManha>({ metas: {} })
+  const [marcas, setMarcas] = useState<MarcasManha>(partida.marcas)
   const aoTocar = useRef<(FormManha & { marcas: MarcasManha }) | null>(null)
   const antesDaFala = useRef<(FormManha & { marcas: MarcasManha }) | null>(null)
   const semMarca = (campo: 'peso' | 'sono' | 'energia') => setMarcas((m) => (m[campo] ? { ...m, [campo]: undefined } : m))
@@ -68,6 +83,17 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
       restaurar({ ...r.form, marcas: { ...marcas, ...r.marcas, metas: { ...marcas.metas, ...r.marcas.metas } } })
     }
     return r
+  }
+
+  // cada mudança atualiza o rascunho; sem mudança em relação ao salvo, não há rascunho
+  useEffect(() => {
+    guardarRascunho('manha', hoje, inicial, { peso, sono, energia, metas, marcas })
+  }, [hoje, inicial, peso, sono, energia, metas, marcas])
+  function descartar() {
+    restaurar(inicial)
+    antesDaFala.current = null
+    setRecuperado(false)
+    titulo.current?.focus() // o botão some; o foco vai para o título
   }
 
   // aberto pelo microfone do Hoje, o foco já está no campo do Falar e fica lá (RN259)
@@ -96,6 +122,7 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
     const seg = segundosDecorridos()
     try {
       await salvarManha(db, { day: hoje, pesoKg, sleepHours: sono, energy: energia, goals: metas })
+      limparRascunho('manha')
       const novo = await ctx.recarregar()
       ctx.irPara('hoje')
       const ganho = xpDoDia(novo, hoje) - antes
@@ -150,6 +177,14 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
         <div className="sp"><h1 ref={titulo} tabIndex={-1} className="t2">Check-in da manhã</h1></div>
         <Cronometro />
       </div>
+
+      {recuperado && (
+        <div className="banner neutro" role="status">
+          <Icone nome="repeat" />
+          <span className="sp">Recuperamos o que você tinha preenchido.</span>
+          <button type="button" className="ghost" onClick={descartar}>Descartar</button>
+        </div>
+      )}
 
       <Falar ctx={ctx} tela="manha" contexto={{ hoje, areas: dados.config.areas }} aoEntender={aoEntender}
         aoIniciar={() => { aoTocar.current = { peso, sono, energia, metas, marcas } }}
@@ -234,13 +269,9 @@ export function CheckinManha({ ctx }: { ctx: Ctx }) {
 
       <div className="savebar"><button type="button" className="cta" disabled={salvando} onClick={salvar}>{salvando ? <><span className="gira" />Salvando...</> : <><Icone nome="check" />Salvar check-in da manhã</>}</button></div>
 
-      <Dialogo aberto={confirmar !== null} aoFechar={() => setConfirmar(null)} titulo={confirmar !== null ? `Confirma ${formatarKg(confirmar)} kg?` : ''}>
-        <p className="mut">Peso fora do esperado, confere? A diferença para o último registro ({ultimo ? formatarKg(ultimo.kg) : '-'} kg) é de mais de 3 kg.</p>
-        <div className="acoes">
-          <button type="button" className="cta" onClick={() => { const k = confirmar; setConfirmar(null); if (k !== null) void gravar(k) }}>Confirmar peso</button>
-          <button type="button" className="btn2" onClick={() => { setConfirmar(null); document.getElementById('peso')?.focus() }}>Corrigir</button>
-        </div>
-      </Dialogo>
+      <ConfirmarPeso kg={confirmar} ultimoKg={ultimo?.kg ?? null} aoFechar={() => setConfirmar(null)}
+        aoConfirmar={() => { const k = confirmar; setConfirmar(null); if (k !== null) void gravar(k) }}
+        aoCorrigir={() => { setConfirmar(null); document.getElementById('peso')?.focus() }} />
     </>
   )
 }
