@@ -1,0 +1,13 @@
+/* Lote 3: legenda das bolinhas da semana (H2.1) e linha da sequência que explica os escudos (H10.1) */
+.legsem{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp2) var(--sp4);margin:var(--sp3) 0 0;padding:0;list-style:none;font-size:12px;color:var(--mu)}
+.legsem li{display:flex;align-items:center;gap:6px}
+.legsem i{display:grid;place-items:center;width:14px;height:14px;border-radius:50%;font-style:normal}
+.legsem i .ico{width:9px;height:9px;stroke-width:3.5}
+.legsem i.on{background:var(--fogo);color:var(--fogo-tx)}
+.legsem i.perdido{border:1.5px solid var(--mu2);color:var(--mu2)}
+.legsem i.perdido::after{content:"";width:6px;height:1.5px;border-radius:1px;background:currentColor}
+.legsem i.folga{border:1.5px dashed var(--mu)}
+.seqbtn{gap:6px;width:calc(100% + 2 * var(--sp2));min-height:44px;text-align:left;border-radius:var(--r-sm);padding:0 var(--sp2);margin-left:calc(-1 * var(--sp2));margin-right:calc(-1 * var(--sp2))}
+.seqbtn .esc{color:var(--ac);font-weight:650;text-decoration:underline dotted;text-underline-offset:3px}
+.legesc{gap:var(--sp2);font-weight:650}
+.legesc .ico{flex:none;color:var(--ac)}

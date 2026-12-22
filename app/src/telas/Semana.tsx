@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Icone } from '../componentes/Icone'
+import { Dialogo } from '../componentes/Dialogo'
 import type { Ctx } from '../dados/contexto'
 import { diasAtivos, pesosPorDia, sequenciaDe } from '../dados/derivados'
 import { diasEntre, diaCurto, nomeMes, somarDias } from '../dominio/datas'
@@ -10,6 +11,7 @@ import { CONFIG } from '../dominio/config'
 import { ehFolga } from '../dominio/sequencia'
 import { nivelDoXp, xpPorArea } from '../dominio/xp'
 import { infoArea } from '../dominio/areas'
+import '../estilos-lotes/lote3.css'
 
 const MAX_LINHAS_AREA = 8
 
@@ -71,6 +73,7 @@ export function Semana({ ctx }: { ctx: Ctx }) {
   const xpSemana = Object.values(daSemana).reduce((a, b) => a + b, 0)
   // RN348: só áreas com XP no total, pela semana e depois pelo total; até 8 linhas e "Ver todas", com "Geral" sempre no fim
   const [verTodas, setVerTodas] = useState(false)
+  const [sobreEscudos, setSobreEscudos] = useState(false)
   const comXp = Object.keys(total).filter((k) => k !== 'geral' && total[k] > 0)
     .sort((a, b) => (daSemana[b] ?? 0) - (daSemana[a] ?? 0) || total[b] - total[a] || a.localeCompare(b))
   const linhasArea = verTodas ? comXp : comXp.slice(0, MAX_LINHAS_AREA)
@@ -120,6 +123,12 @@ export function Semana({ ctx }: { ctx: Ctx }) {
             )
           })}
         </div>
+        {/* legenda sempre visível: cada estado tem forma própria, não só cor */}
+        <ul className="legsem" aria-hidden="true">
+          <li><i className="on"><Icone nome="check" /></i>feito</li>
+          <li><i className="perdido" />perdido</li>
+          <li><i className="folga" />folga</li>
+        </ul>
         {ativos.size === 0 ? (
           <p className="help">Faça o primeiro check-in para ver sua semana aqui.</p>
         ) : (
@@ -134,10 +143,19 @@ export function Semana({ ctx }: { ctx: Ctx }) {
           </div>
         )}
       </section>
-      <p className="row help" style={{ gap: 6 }}>
+      <button type="button" className="row help seqbtn" aria-haspopup="dialog" onClick={() => setSobreEscudos(true)}>
         <span style={{ color: 'var(--fogo)', display: 'inline-flex' }}><Icone nome="flame" /></span>
-        <span>Sequência <b className="num">{vezes(seq.atual, 'dia', 'dias')}</b> · recorde <span className="num">{seq.recorde}</span> · escudos <span className="num">{seq.escudos} de {CONFIG.shieldMax}</span></span>
-      </p>
+        <span>Sequência <b className="num">{vezes(seq.atual, 'dia', 'dias')}</b> · recorde <span className="num">{seq.recorde}</span> · <span className="esc">escudos <span className="num">{seq.escudos} de {CONFIG.shieldMax}</span></span></span>
+      </button>
+      <Dialogo aberto={sobreEscudos} aoFechar={() => setSobreEscudos(false)} titulo="Escudos">
+        {/* regra de calcularSequencia (RN11 a RN14), com os números de CONFIG */}
+        <p className="row legesc"><Icone nome="shield" /><span>O escudo protege a sua sequência em um dia perdido.</span></p>
+        <p className="help">A cada {CONFIG.shieldEvery} dias seguidos com check-in, você ganha um escudo. Dá para guardar até {CONFIG.shieldMax}.</p>
+        <p className="help">Se passar um dia sem check-in, um escudo é gasto e a sequência continua. Sem escudo, ela volta a zero. Domingo e folgas não contam como dia perdido, e o dia de hoje só conta quando acabar.</p>
+        <p className="help">O recorde e o XP nunca são perdidos.</p>
+        <p className="help"><b className="num">Você tem {seq.escudos} de {CONFIG.shieldMax}.</b></p>
+        <div className="acoes"><button type="button" className="btn2" onClick={() => setSobreEscudos(false)}>Entendi</button></div>
+      </Dialogo>
 
       </div>
       <div className="coluna">
