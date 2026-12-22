@@ -231,6 +231,7 @@ describe('origem da renda (RN363, CA391, CA396)', () => {
   })
   it('texto da linha Renda, com e sem origem', () => {
     expect(textoDaOrigem({ arquivo: 'configuracao.json', importado_em: '2026-12-03T15:00:00.000Z' })).toMatch(/^do arquivo configuracao\.json, importado em 03\/12\/2026$/)
-    expect(textoDaOrigem(null)).toBe('do arquivo de orçamento (data da importação não registrada)')
+    expect(textoDaOrigem(undefined)).toBe('do arquivo de orçamento (data da importação não registrada)')
+    expect(textoDaOrigem(null)).toBe('definida no app')
   })
 })

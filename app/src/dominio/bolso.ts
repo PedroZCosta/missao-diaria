@@ -458,6 +458,8 @@ export function origemDoArquivo(nome: string, importadoEm: string): OrigemBolso 
 
 /** Texto da linha "Renda" (B7): o dia da importação no fuso do aparelho. */
 export function textoDaOrigem(o: OrigemBolso | null | undefined): string {
+  // nulo: criado ou editado no app, que zera a origem (H7.1); ausente: importado antes de a origem existir
+  if (o === null) return 'definida no app'
   if (!o) return 'do arquivo de orçamento (data da importação não registrada)'
   return `do arquivo ${o.arquivo}, importado em ${dataCompleta(localDe(new Date(o.importado_em)).dia)}`
 }
@@ -1090,4 +1092,66 @@ export function itensQueVoltaram(b: Bolso, hoje: string): string[] {
     }
   }
   return nomes
+}
+
+// ---------- criar e editar o orçamento na tela (avaliação heurística, H7.1) ----------
+// Pela tela só nasce item de cálculo fixo, uma vez por mês. Itens com outro cálculo (vindos do arquivo) ficam só para leitura.
+
+export const MAX_ITENS = MAX.itens
+export const ERRO_LIMITE_ITENS = `Você já tem ${MAX.itens} itens no orçamento. Remova um para criar outro.`
+
+/** O que a tela de item informa: textos como digitados, a categoria do passo e se o gasto entra sozinho no dia. */
+export interface CamposItem { nome: string; valor: string; dia: string; automatico: boolean; categoria: ChaveOrcamento }
+export type ErrosItem = Partial<Record<'nome' | 'valor' | 'dia', string>>
+export type ResultadoItem = { ok: true; item: ItemBolso } | { ok: false; erros: ErrosItem }
+
+/** Item que a tela sabe editar: cálculo fixo, uma vez por mês. */
+export const itemEditavel = (it: ItemBolso) => it.calculo.tipo === 'fixo' && it.calculo.quantidade_mes === 1
+
+/** Renda mensal: de zero ao teto de um gasto. Vazio não vale, para zero ser uma escolha. */
+export function validarRenda(texto: string): { ok: true; cents: number } | { ok: false; erro: string } {
+  const cents = texto.trim() ? lerCentavos(texto) : null
+  if (cents === null) return { ok: false, erro: texto.trim() ? ERRO_VALOR : 'Digite quanto entra por mês. Pode ser 0,00.' }
+  if (cents > CONFIG.expenseMaxCents) return { ok: false, erro: 'O valor máximo é R$ 99.999,99.' }
+  return { ok: true, cents }
+}
+
+/** id no formato do arquivo (`[a-z0-9-]`, até 40), feito do nome; repetido ganha "-2", "-3" e assim por diante. */
+export function novoIdItem(nome: string, itens: Pick<ItemBolso, 'id'>[]): string {
+  const base = nomeSemAcento(nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36).replace(/-+$/, '') || 'item'
+  const usados = new Set(itens.map((it) => it.id))
+  if (!usados.has(base)) return base
+  let n = 2
+  while (usados.has(`${base}-${n}`)) n++
+  return `${base}-${n}`
+}
+
+/**
+ * Mesmos limites do arquivo (RN31): nome de 1 a 60 letras, único entre os `itens` (sem diferenciar maiúsculas nem acentos),
+ * valor de R$ 0,01 ao teto e dia de 1 a 31. `idAtual` é o próprio item, na edição: ele mantém id e o que a tela não mostra
+ * (pago por, ativo, categoria do gasto, observação). Item novo nasce pago por mim, ativo, com id de `novoIdItem`.
+ */
+export function validarItem(c: CamposItem, itens: ItemBolso[], idAtual?: string): ResultadoItem {
+  const erros: ErrosItem = {}
+  const nome = c.nome.replace(/\s+/g, ' ').trim()
+  if (!nomeValido(nome)) erros.nome = `O nome precisa ter de 1 a ${MAX.nome} caracteres.`
+  else if (itens.some((it) => it.id !== idAtual && nomeSemAcento(it.nome) === nomeSemAcento(nome))) erros.nome = 'Já existe um item com este nome.'
+  const valor = lerCentavos(c.valor)
+  if (valor === null) erros.valor = ERRO_VALOR
+  else if (valor <= 0) erros.valor = 'O valor precisa ser maior que zero.'
+  else if (valor > CONFIG.expenseMaxCents) erros.valor = 'O valor máximo é R$ 99.999,99.'
+  const dia = /^\d{1,2}$/.test(c.dia.trim()) ? +c.dia.trim() : NaN
+  if (!(dia >= 1 && dia <= 31)) erros.dia = 'Escolha um dia entre 1 e 31.'
+  if (valor === null || Object.keys(erros).length) return { ok: false, erros }
+  const antes = idAtual !== undefined ? itens.find((it) => it.id === idAtual) : undefined
+  // a categoria do gasto só fica se continuar dentro da categoria do orçamento
+  const gasto = antes?.categoria_gasto && CHAVES_ORCAMENTO[c.categoria].gastos.includes(antes.categoria_gasto) ? { categoria_gasto: antes.categoria_gasto } : {}
+  return {
+    ok: true,
+    item: {
+      id: antes?.id ?? novoIdItem(nome, itens), nome, categoria: c.categoria, pago_por: antes?.pago_por ?? 'eu', ativo: antes?.ativo ?? true,
+      lancamento: c.automatico ? 'automatico' : 'manual', dia, ...gasto, ...(antes?.observacao !== undefined ? { observacao: antes.observacao } : {}),
+      calculo: { tipo: 'fixo', valor_cents: valor, quantidade_mes: 1 },
+    },
+  }
 }

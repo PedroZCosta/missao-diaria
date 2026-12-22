@@ -19,6 +19,7 @@ import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 import { TABELAS_SYNC } from '../dominio/sync'
 import { BotaoImportar } from './BolsoImportar'
+import { BotaoOrcamento } from './BolsoOrcamento'
 import { SecaoAreas } from './SecaoAreas'
 import { SecaoSync } from './SecaoSync'
 import { MENSAGEM_COTA, MENSAGEM_NAO_LIBERADA, milhar, quando, ROTULOS } from './sync-textos'
@@ -191,13 +192,17 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <section className="card" style={{ paddingTop: 4 }}>
         <div className="kv"><span>Nome</span><b>{dados.config.nome || 'não definido'}</b></div>
         <div className="kv"><span>Agenda do arquivo</span><b>{agendaEstaVazia(dados.config.agenda) ? 'vazia' : dados.events.length ? 'carregada, sem uso' : 'carregada'}</b></div>
-        <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas${dados.config.bolso.origem ? ` · importado em ${dataCompleta(localDe(new Date(dados.config.bolso.origem.importado_em)).dia)}` : ''}` : 'não importado'}</b></div>
-        <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
-        <BotaoImportar ctx={ctx} classe="btn2" />
+        <div className="kv"><span>Orçamento</span><b className="num">{dados.config.bolso ? `${dados.config.bolso.itens.length} itens, ${dados.config.bolso.metas.length} metas${dados.config.bolso.origem ? ` · importado em ${dataCompleta(localDe(new Date(dados.config.bolso.origem.importado_em)).dia)}` : dados.config.bolso.origem === null ? ' · feito no app' : ''}` : 'não criado'}</b></div>
+        <div className="acoes-orc">
+          <BotaoOrcamento ctx={ctx} />
+          <button type="button" className="btn2" onClick={() => arquivoConfig.current?.click()}><Icone nome="upload" />Importar configuração</button>
+          <BotaoImportar ctx={ctx} classe="btn2" />
+        </div>
         <input ref={arquivoConfig} type="file" accept="application/json,.json" hidden onChange={escolherConfig} aria-label="Arquivo de configuração" />
         {erroConfig && <p className="err" role="alert">{erroConfig}</p>}
         {dados.events.length > 0 && <p className="help">Com eventos na aba Agenda, a agenda do arquivo deixa de aparecer em Hoje.</p>}
         <p className="help">Arquivo com seu nome, áreas, metas sugeridas, agenda e orçamento. {conta ? 'Vai junto no backup e na sincronização.' : 'Fica só neste aparelho e vai junto no backup.'}</p>
+        {dados.config.bolso && <p className="help">Importar um arquivo com orçamento troca a renda e as contas feitas no app. Metas, entradas extras e quem te deve ficam.</p>}
       </section>
 
       <SecaoAreas ctx={ctx} />

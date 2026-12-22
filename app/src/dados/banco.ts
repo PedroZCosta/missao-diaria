@@ -8,9 +8,9 @@ import { ehDiaValido } from '../dominio/datas'
 import { carimboDoDia, idSync, ID_CONFIG, proximoCarimbo, TABELA_CONFIG, TABELAS_SYNC, type Pendente, type TabelaSync } from '../dominio/sync'
 import {
   carimbarExtras, comExtrasDe, comVinculo, descricaoDoRecebi, efeitoNaMeta, ehDoExtrato, ehFixo, entradasDe, fixosDoMes, gastoEditavelNaTela, idDeMeta, ignorarPar, itemDoFixo,
-  janelaDoGasto, LIMITES_EXTRAS, MAX_METAS, meDevemDe, mesmaMeta, metasConcluidasNoDia, origemDoArquivo, validarEntrada, validarGasto, validarMeDevem, validarMeta,
+  janelaDoGasto, lerBolso, LIMITES_EXTRAS, MAX_METAS, meDevemDe, mesmaMeta, metasConcluidasNoDia, origemDoArquivo, validarEntrada, validarGasto, validarMeDevem, validarMeta,
   type Bolso, type CamposEntrada, type CamposGasto, type CamposMeDevem, type CamposMeta, type DadosExtrato, type DobroIgnorado, type EfeitoMeta, type EntradaExtra,
-  type ErrosEntrada, type ErrosGasto, type ErrosMeDevem, type ErrosMeta, type MeDevem, type MetaPoupanca,
+  type ErrosEntrada, type ErrosGasto, type ErrosMeDevem, type ErrosMeta, type ItemBolso, type MeDevem, type MetaPoupanca, type OrigemBolso,
 } from '../dominio/bolso'
 import { juntarIgnorados, type PlanoImportacao } from '../dominio/extrato'
 import { personalizacaoPadrao, validarPersonalizacao, type Personalizacao } from '../dominio/personalizacao'
@@ -784,6 +784,81 @@ export async function importarConfiguracao(db: Banco, c: Personalizacao, hoje: s
   const bolso = await gravarConfig(tx, novo && atual ? { ...comAreas, bolso: { ...novo, metas: atual.metas } } : { ...comAreas, bolso: novo })
   await gerarFixosTx(tx, bolso, hoje)
   await tx.done
+}
+
+// ---------- criar e editar o orçamento na tela (avaliação heurística, H7.1) ----------
+// O orçamento inteiro mora em `bolso`, dentro da configuração: salvar troca só renda e itens (e soma as metas novas da tela),
+// e metas, entradas extras, me devem, extrato e apagados ficam como estão.
+
+/** Renda e itens como a tela os abriu, para conferir se mudaram em outro aparelho. */
+const planoDo = (b: Bolso | null | undefined) => (b ? JSON.stringify([b.renda_mensal_cents, b.itens]) : null)
+
+/** O bastante para o "Desfazer": renda, itens e origem de antes (nulo quando não havia orçamento), o que foi gravado, as metas e os fixos criados. */
+export interface DesfazerOrcamento {
+  antes: { renda_mensal_cents: number; itens: ItemBolso[]; origem: OrigemBolso | null } | null
+  depois: string
+  metas: string[]
+  fixos: string[]
+}
+/** `mudou`: renda ou itens mudaram desde que a tela abriu (traz o orçamento atual). `invalido`: a mensagem do primeiro erro. */
+export type ResultadoOrcamento =
+  | { estado: 'ok'; bolso: Bolso; fixos: number; desfazer: DesfazerOrcamento }
+  | { estado: 'mudou'; atual: Bolso | null }
+  | { estado: 'invalido'; erro: string }
+
+/**
+ * Cria ou edita o orçamento pela tela. Relê a configuração na transação e, se renda ou itens não são mais os do `original`,
+ * devolve `mudou` sem gravar. Troca renda e itens, põe as `metasNovas` no fim da lista, zera a origem (não veio de arquivo),
+ * valida tudo como no arquivo, grava com a pendência de sincronização e lança os fixos devidos do mês.
+ */
+export function salvarOrcamento(db: Banco, renda: number, itens: ItemBolso[], original: Bolso | null, hoje: string, metasNovas: CamposMeta[] = []): Promise<ResultadoOrcamento> {
+  return naTx(db, async (tx) => {
+    const c = await configDaTx(tx)
+    const atual = c.bolso
+    if (planoDo(atual) !== planoDo(original)) return { estado: 'mudou', atual }
+    const metas = [...(atual?.metas ?? [])]
+    const usados = new Set([...metas.map((m) => m.id), ...(await tx.objectStore('savings_deposits').getAll()).map((a) => a.meta_id)])
+    for (const campos of metasNovas) {
+      if (metas.length >= MAX_METAS) return { estado: 'invalido', erro: `Você já tem ${MAX_METAS} metas. Tire uma meta nova para salvar.` }
+      const v = validarMeta(campos, metas)
+      if (!v.ok) return { estado: 'invalido', erro: `Meta ${campos.nome.trim() || 'sem nome'}: ${Object.values(v.erros)[0]}` }
+      let id = idDeMeta(v.meta.nome, crypto.randomUUID())
+      while (usados.has(id)) id = idDeMeta(v.meta.nome, crypto.randomUUID())
+      usados.add(id)
+      metas.push({ id, ...v.meta, ativa: true })
+    }
+    const lido = lerBolso(JSON.parse(JSON.stringify({ ...(atual ?? {}), renda_mensal_cents: renda, itens, metas, origem: null })))
+    if (typeof lido === 'string') return { estado: 'invalido', erro: lido }
+    await tx.objectStore('meta').put({ key: ID_CONFIG, value: JSON.stringify({ ...c, bolso: lido }) })
+    await pendenciaDaConfig(tx)
+    const devidos = fixosDoMes(lido, hoje).filter((f) => f.devido).map((f) => f.id)
+    const jaHavia = new Set((await Promise.all(devidos.map((id) => tx.objectStore('expenses').get(id)))).flatMap((e) => (e ? [e.id] : [])))
+    const fixos = await gerarFixosTx(tx, lido, hoje)
+    const criados = (await Promise.all(devidos.filter((id) => !jaHavia.has(id)).map((id) => tx.objectStore('expenses').get(id)))).flatMap((e) => (e ? [e.id] : []))
+    const antes = atual ? { renda_mensal_cents: atual.renda_mensal_cents, itens: atual.itens, origem: atual.origem ?? null } : null
+    return { estado: 'ok', bolso: lido, fixos, desfazer: { antes, depois: planoDo(lido)!, metas: metasNovas.length ? metas.slice(-metasNovas.length).map((m) => m.id) : [], fixos: criados } }
+  })
+}
+
+/**
+ * Volta renda, itens e origem ao que eram, tira as metas novas e os fixos lançados pelo salvar. Não mexe se renda ou itens
+ * mudaram depois, se uma meta nova já tem valor guardado ou se o orçamento criado agora já ganhou outros registros. Devolve se desfez.
+ */
+export function desfazerOrcamento(db: Banco, d: DesfazerOrcamento): Promise<boolean> {
+  return naTx(db, async (tx) => {
+    const c = await configDaTx(tx)
+    const b = c.bolso
+    if (!b || planoDo(b) !== d.depois || !d.metas.every((id) => b.metas.some((m) => m.id === id))) return false
+    const aportes = await Promise.all(d.metas.map((id) => tx.objectStore('savings_deposits').index('por_meta').count(id)))
+    if (aportes.some((n) => n > 0)) return false
+    const metas = b.metas.filter((m) => !d.metas.includes(m.id))
+    if (!d.antes && (metas.length || entradasDe(b).length || meDevemDe(b).length)) return false
+    const bolso: Bolso | null = d.antes ? { ...b, ...d.antes, metas } : null
+    await tx.objectStore('meta').put({ key: ID_CONFIG, value: JSON.stringify({ ...c, bolso }) })
+    await pendenciaDaConfig(tx)
+    for (const id of d.fixos) await apagar(tx, 'expenses', id)
+    return true
+  })
 }
 
 // ---------- áreas: criar, renomear, cor, apagar e trazer de volta (Adendo 1, RN337 a RN346) ----------

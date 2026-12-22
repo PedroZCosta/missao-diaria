@@ -18,6 +18,7 @@ import type { Expense, SavingsDeposit } from '../dominio/tipos'
 import { FormPagar, SecaoEntradas, SecaoMeDevem } from './BolsoExtras'
 import { GastosDoMes } from './BolsoGastos'
 import { AVISO_META_MUDOU, FormMeta, reabrirNoCartao } from './BolsoMeta'
+import { BotaoOrcamento } from './BolsoOrcamento'
 
 const CORES = ['#0284c7', '#db2777', '#9333ea', '#b45309', '#047857', '#e11d48', '#64748b', '#c2410c', '#4d7c0f']
 const dataLonga = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -77,8 +78,11 @@ function SemOrcamento({ ctx }: { ctx: Ctx }) {
       <h2 className="so-pc">Resumo do mês</h2>
       <section className="card" style={{ marginBottom: 16 }}>
         <b>Orçamento, metas e entradas extras</b>
-        <p className="help">Importe sua configuração em Ajustes para ver orçamento, metas, entradas extras e quem te deve.</p>
-        <button type="button" className="btn2" style={{ marginTop: 12 }} onClick={() => ctx.irPara('ajustes')}><Icone nome="gear" />Importar configuração</button>
+        <p className="help">Crie seu orçamento aqui, uma pergunta por vez, ou importe um arquivo de configuração em Ajustes. Só a renda já libera entradas extras e quem te deve.</p>
+        <div className="acoes-orc">
+          <BotaoOrcamento ctx={ctx} classe="cta" />
+          <button type="button" className="btn2" onClick={() => ctx.irPara('ajustes')}><Icone nome="gear" />Importar configuração</button>
+        </div>
       </section>
       {atual.total > 0 && (
         <>
@@ -523,7 +527,7 @@ function DeOndeVem({ ctx, bolso, conta, ver, pendentes, repetidos, mudar, filtra
   const aba = conta.tipo
   if (ver) return <PorTrasDaLinha ctx={ctx} bolso={bolso} ver={ver} voltar={() => mudar(aba, null)} verNaMeta={verNaMeta} fechar={fechar} />
 
-  const origem = conta.renda === 0 ? `${reais(0)}, confira o arquivo` : textoDaOrigem(bolso.origem)
+  const origem = conta.renda === 0 ? `${reais(0)}, ${bolso.origem === null ? 'confira em Ajustes' : 'confira o arquivo'}` : textoDaOrigem(bolso.origem)
   const tocar = (l: LinhaSobra) => {
     if (l.id === 'metas') return mudar(aba, aba === 'planejada' ? 'metas' : 'aportes')
     // F23: na prevista, a linha também abre os itens do plano, com "Pagar com uma entrada"
@@ -618,7 +622,9 @@ function PorTrasDaLinha({ ctx, bolso, ver, voltar, verNaMeta, fechar }: {
   let corpo: ReactNode
   if (ver === 'renda') {
     titulo = `Renda: ${reais(bolso.renda_mensal_cents)}`
-    corpo = <p>A renda vem do arquivo de orçamento. Para mudar, edite o arquivo e importe de novo em Ajustes.</p>
+    corpo = <p>{bolso.origem === null
+      ? 'A renda foi definida aqui no app. Para mudar, toque em "Editar orçamento" em Ajustes.'
+      : 'A renda vem do arquivo de orçamento. Para mudar, toque em "Editar orçamento" em Ajustes ou importe o arquivo de novo.'}</p>
   } else if (ver === 'aportes') {
     titulo = 'Guardado nas metas neste mês'
     const lista = dados.savings_deposits.filter((a) => a.day.startsWith(mes)).sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at))

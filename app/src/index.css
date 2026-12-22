@@ -976,6 +976,37 @@ dialog:has(.previa)>h3{flex:none}
 .previa-abas button{min-height:44px}
 .previa-recusados{margin:0 0 var(--sp2);padding-left:18px}
 .previa-mes summary h4{font-size:calc(15 * var(--pt));font-weight:700;margin:0}
+/* Criar e editar o orçamento (H7.1): tela cheia, uma pergunta por vez, Voltar e Continuar no rodapé, na zona do polegar */
+.acoes-orc{display:grid;gap:var(--sp2);margin-top:12px}
+dialog:has(.orc)>h3,.previa.orc{max-width:560px;width:100%;margin-inline:auto}
+.orc-progresso{flex:none;display:grid;gap:6px;margin-bottom:var(--sp3)}
+.orc-progresso p{font-size:var(--t-sm)}
+.orc-perg{font-size:calc(22 * var(--pt));font-weight:750;line-height:1.25;margin-top:var(--sp2);outline:none}
+.orc-lista{list-style:none;margin:var(--sp3) 0 0;padding:0}
+.orc-item{display:flex;align-items:center;gap:var(--sp2);min-height:56px;padding:6px 0;border-bottom:1px solid var(--line)}
+.orc-item b{display:block;font-weight:700;overflow-wrap:anywhere}
+.orc-item small{font-size:calc(13 * var(--pt))}
+.orc-item .sp small{display:block}
+.orc-acoes{display:flex;flex:none;gap:2px}
+.orc-acoes .ghost{padding:0 10px;font-size:calc(14 * var(--pt))}
+.orc .ghost.danger{color:var(--er)}
+.orc-form{margin-top:var(--sp3);padding:var(--sp3) var(--sp4) var(--sp4);border:1.5px solid var(--line-strong);border-radius:var(--r-md);background:var(--bg)}
+.orc-form .fld{background:var(--s1)}
+.orc-form-tit{font-weight:750;font-size:calc(16 * var(--pt))}
+.orc-form .duo{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp2) var(--sp3);align-items:end}
+.orc-marca{display:flex;align-items:center;gap:var(--sp3);min-height:44px;margin-top:var(--sp3);font-weight:650;cursor:pointer}
+.orc-form .orc-nav{margin-top:var(--sp3)}
+.orc-nav{display:grid;grid-template-columns:1fr 1.6fr;gap:var(--sp2);margin-top:var(--sp2)}
+.orc-nav .cta,.orc-nav .btn2{min-height:52px}
+.orc-ok{border-color:var(--ac);color:var(--tx)}
+.orc-so{min-height:44px;margin-top:var(--sp2)}
+.orc-add{margin-top:var(--sp3)}
+.orc-linha{width:100%;display:flex;align-items:center;gap:var(--sp3);min-height:56px;padding:6px 0;border-bottom:1px solid var(--line);text-align:left;font-size:calc(15 * var(--pt))}
+.orc-linha small{display:block;font-size:calc(13 * var(--pt))}
+.orc-linha>b{font-weight:700;white-space:nowrap}
+.orc-alt{flex:none;color:var(--ac);font-weight:650;font-size:calc(14 * var(--pt))}
+.orc-linha:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:var(--r-sm)}
+.orc .kv:first-of-type{margin-top:var(--sp3)}
 .pv-linha{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
 .pv-linha:last-child{border:0}
 .pv-topo{display:flex;align-items:center;gap:var(--sp3);min-height:44px}
