@@ -19,6 +19,7 @@ import { Ajustes } from './telas/Ajustes'
 import { Bolso } from './telas/Bolso'
 import { CheckinManha } from './telas/CheckinManha'
 import { CheckinNoite } from './telas/CheckinNoite'
+import { Fotos } from './telas/Fotos'
 import { Hoje } from './telas/Hoje'
 import { Semana } from './telas/Semana'
 import { avisoDeConflito, avisoDeRestauracao, MENSAGEM_CONTA_APAGADA } from './telas/sync-textos'
@@ -248,6 +249,8 @@ export default function App() {
     sync: { deps, online, ocupado, progresso, sincronizar: sincronizarAgora, abrirVersoes, fecharVersoes },
   }
   const checkin = tela === 'manha' || tela === 'noite'
+  // as fotos, como os check-ins, abrem sem menu e sem Perguntar
+  const semMenu = checkin || tela === 'fotos'
   const abrirPerguntar = () => setPerguntando(ASSUNTO_DA_TELA[tela] ?? 'hoje')
   // M1: a ação mais frequente fica fixa acima da navegação, sem rolar
   const pendente = tela === 'hoje'
@@ -265,7 +268,7 @@ export default function App() {
   const textoSemXp = aviso ? aviso.texto.replace(/\.?\s*\+\d+ XP/g, '') : ''
   const corpo = {
     hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, agenda: <Agenda ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
-    manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />,
+    manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />, fotos: <Fotos ctx={ctx} />,
   }[tela]
   // um campo mexido no check-in: a partir daí, o que chegar de outro aparelho não troca o que está na tela (RN137)
   const mexeu = (e: React.SyntheticEvent) => {
@@ -275,7 +278,7 @@ export default function App() {
   return (
     <div className={`phone${micRecolhido ? ' micrecolhido' : ''}`}>
       {/* teclado: o primeiro Tab leva direto ao menu, que no computador vem depois do conteúdo (A.5) */}
-      {!checkin && <a className="pularmenu" href="#menu" onClick={irParaMenu}>Ir para o menu</a>}
+      {!semMenu && <a className="pularmenu" href="#menu" onClick={irParaMenu}>Ir para o menu</a>}
       {/* céu de ambiente atrás de tudo; mais presente no Hoje */}
       <Ceu forte={tela === 'hoje'} />
       <div className={`toast ${aviso ? 'on' : ''} ${aviso?.tipo === 'erro' ? 'erro' : ''}`} role="status" aria-live="polite" onFocus={segurarAviso} onBlur={soltarAviso}>
@@ -292,7 +295,7 @@ export default function App() {
       <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}${assuntoFalar ? ` comfala${tela === 'agenda' ? ' comfab' : ''}` : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu} onScroll={assuntoFalar ? aoRolar : undefined}>
         {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
         {/* celular: o botão fica no fim do cabeçalho de cada aba e rola junto com ele (RN266); no computador ele é um item do menu */}
-        {!checkin && (
+        {!semMenu && (
           <div className="pergtopo"><button type="button" className="pergbtn comrot" onClick={abrirPerguntar}><Icone nome="chat" /><span className="pergrot">Perguntar</span></button></div>
         )}
         {corpo}
@@ -304,7 +307,7 @@ export default function App() {
           </button>
         </div>
       )}
-      {!checkin && (
+      {!semMenu && (
         <nav className="nav" id="menu" aria-label="Navegação principal">
           <div className="marca" aria-hidden="true"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="32" height="32" />Missão Diária</div>
           {ABAS.map((a) => (
@@ -320,7 +323,7 @@ export default function App() {
         <BotaoFalar key={`falar-${tela}`} ctx={ctx} assunto={assuntoFalar} posicao={tela === 'agenda' ? 'sobrefab' : pendente ? 'sobrebarra' : ''}
           aoFalado={(texto) => { setFalada(texto); setPerguntando(assuntoFalar) }} aoAbrirPerguntar={() => setPerguntando(assuntoFalar)} />
       )}
-      {!checkin && <Conversar ctx={ctx} assunto={perguntando} falada={falada} aoFechar={fecharPerguntar} />}
+      {!semMenu && <Conversar ctx={ctx} assunto={perguntando} falada={falada} aoFechar={fecharPerguntar} />}
     </div>
   )
 }

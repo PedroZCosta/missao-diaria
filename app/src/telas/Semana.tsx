@@ -11,6 +11,7 @@ import { CONFIG } from '../dominio/config'
 import { ehFolga } from '../dominio/sequencia'
 import { nivelDoXp, xpPorArea } from '../dominio/xp'
 import { infoArea } from '../dominio/areas'
+import { CartaoFotos } from './Fotos'
 
 const MAX_LINHAS_AREA = 8
 
@@ -170,6 +171,8 @@ export function Semana({ ctx }: { ctx: Ctx }) {
           <GraficoPeso pontos={pesos} hoje={hoje} />
         </section>
       ) : <div className="empty"><Icone nome="week" /><b>Sem pesos ainda</b>Registre o peso no check-in da manhã e o gráfico aparece aqui.</div>}
+      <h2>Fotos</h2>
+      <CartaoFotos ctx={ctx} />
 
       </div>
       <div className="coluna">
