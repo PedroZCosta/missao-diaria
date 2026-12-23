@@ -1,7 +1,7 @@
 import { opcaoEfetiva, type ContextoDieta } from './contas'
 import { apelidoDe, LIMIAR_CONFIANCA, ligarNome } from './ligar'
 import { chaveMedida, ehMedidaDireta, medidaPadrao } from './medidas'
-import { normalizarTexto } from './texto'
+import { nomeDeExibicao, normalizarTexto } from './texto'
 import type { AjustesDieta, PlanoAlimentar } from './tipos'
 
 // Dúvidas da conferência: o que o app precisou supor ao ler o plano. Uma dúvida por alimento (ou por alimento e
@@ -43,12 +43,17 @@ export interface Duvida {
 }
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',')
-const maiuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+/** "do almoço e do jantar": refeições onde a dúvida aparece, pelo primeiro trecho do nome ("Desjejum / Pós-treino" vira "desjejum"). */
+function deRefeicoes(plano: PlanoAlimentar, ocorrencias: readonly OcorrenciaDuvida[]): string {
+  const nomes = [...new Set(ocorrencias.map((o) => plano.refeicoes.find((r) => r.id === o.refeicaoId)?.nome.split('/')[0].trim().toLowerCase()).filter((n): n is string => !!n))]
+  if (!nomes.length || nomes.length > 2) return ''
+  return nomes.map((n) => `${/a$/.test(n) ? 'da' : 'do'} ${n}`).join(' e ')
+}
 const ORDEM: TipoDuvida[] = ['peso', 'medida-total', 'alimento', 'confirmar']
 /** Abaixo disso, o peso escrito na medida ("Folha (6g)") é claramente de cada uma e não vira pergunta. */
 export const GRAMAS_MEDIDA_AMBIGUA = 20
 
-type Rascunho = Omit<Duvida, 'respostaAtual' | 'estado' | 'vezes'> & { pendenteEstado: 'confira' | 'nao-encontrei' }
+type Rascunho = Omit<Duvida, 'respostaAtual' | 'estado' | 'vezes'> & { pendenteEstado: 'confira' | 'nao-encontrei'; porRefeicao?: boolean }
 
 export function gerarDuvidas(plano: PlanoAlimentar, ctx: ContextoDieta): Duvida[] {
   const grupos = new Map<string, Rascunho>()
@@ -65,7 +70,7 @@ export function gerarDuvidas(plano: PlanoAlimentar, ctx: ContextoDieta): Duvida[
     const texto = normalizarTexto(op.nome)
     const ef = opcaoEfetiva(op, ctx)
     const a = ef.alimento
-    const nome = maiuscula(op.nome)
+    const nome = nomeDeExibicao(op.nome)
     const base = { nome, ocorrencias: [], textos: [], alimentoId: ef.alimentoId, medida: null as string | null }
 
     // peso de medida caseira que o plano não informa
@@ -104,10 +109,10 @@ export function gerarDuvidas(plano: PlanoAlimentar, ctx: ContextoDieta): Duvida[
       const amb = ap.ambiguo
       const padraoA = ctx.tabela.get(ap.alimentoId)
       anotar(`alimento:${texto}`, () => ({
-        ...base, id: `alimento:${texto}`, tipo: 'alimento',
+        ...base, id: `alimento:${texto}`, tipo: 'alimento', nome: amb.titulo ?? base.nome, porRefeicao: amb.porRefeicao,
         pergunta: amb.pergunta,
         motivo: 'O nome do plano serve para mais de um alimento da tabela.',
-        suposicao: `${amb.rotuloPadrao}${padraoA ? ` (${padraoA.nome})` : ''}.`,
+        suposicao: `${amb.rotuloPadrao}${padraoA ? ` (${nomeDeExibicao(padraoA.nome)})` : ''}.`,
         opcoes: [{ rotulo: amb.rotuloPadrao, valor: ap.alimentoId }, ...amb.alternativas.map((x) => ({ rotulo: x.rotulo, valor: x.alimentoId }))],
         padrao: 0,
         pendenteEstado: 'confira',
@@ -120,8 +125,8 @@ export function gerarDuvidas(plano: PlanoAlimentar, ctx: ContextoDieta): Duvida[
         ...base, id: `alimento:${texto}`, tipo: 'alimento',
         pergunta: achou ? `Qual destes é "${op.nome}"?` : `Não encontrei "${op.nome}" na tabela. Qual é o mais parecido?`,
         motivo: achou ? 'Não achei este nome exato na tabela; o mais parecido pode não ser o mesmo alimento.' : 'Nenhum alimento da tabela tem nome parecido. Até você escolher, o item fica fora da conta.',
-        suposicao: achou && cand[0] ? `${cand[0].nome}.` : 'Nenhum alimento: o item fica fora da conta.',
-        opcoes: cand.map((c) => ({ rotulo: c.nome, valor: c.alimentoId })),
+        suposicao: achou && cand[0] ? `${nomeDeExibicao(cand[0].nome)}.` : 'Nenhum alimento: o item fica fora da conta.',
+        opcoes: cand.map((c) => ({ rotulo: nomeDeExibicao(c.nome), valor: c.alimentoId })),
         padrao: achou && cand.length ? 0 : null,
         pendenteEstado: achou ? 'confira' : 'nao-encontrei',
       }), oc, texto)
@@ -156,7 +161,7 @@ export function gerarDuvidas(plano: PlanoAlimentar, ctx: ContextoDieta): Duvida[
         ...base, id: `marca:${a.id}`, tipo: 'confirmar',
         pergunta: 'O plano cita marcas só como sugestão.',
         motivo: `Marcas sugeridas: ${op.descricao!.replace(/^sugest[ãa]o\s*:\s*/i, '')}.`,
-        suposicao: `${a.nome}, com valores de rótulo típico; muda pouco entre marcas.`,
+        suposicao: `${nomeDeExibicao(a.nome)}, com valores de rótulo típico; muda pouco entre marcas.`,
         opcoes: [{ rotulo: 'Usar assim', valor: 'aceitar' }],
         padrao: 0,
         pendenteEstado: 'confira',
@@ -167,9 +172,10 @@ export function gerarDuvidas(plano: PlanoAlimentar, ctx: ContextoDieta): Duvida[
   return ordem
     .map((id) => grupos.get(id)!)
     .sort((x, y) => ORDEM.indexOf(x.tipo) - ORDEM.indexOf(y.tipo))
-    .map(({ pendenteEstado, ...d }) => {
+    .map(({ pendenteEstado, porRefeicao, ...d }) => {
       const respostaAtual = respostaSalva(d, ctx.ajustes)
-      return { ...d, respostaAtual, estado: respostaAtual !== null ? 'respondida' : pendenteEstado, vezes: new Set(d.ocorrencias.map((o) => `${o.refeicaoId}.${o.variante}`)).size }
+      const onde = porRefeicao ? deRefeicoes(plano, d.ocorrencias) : ''
+      return { ...d, nome: onde ? `${d.nome} ${onde}` : d.nome, respostaAtual, estado: respostaAtual !== null ? 'respondida' : pendenteEstado, vezes: new Set(d.ocorrencias.map((o) => `${o.refeicaoId}.${o.variante}`)).size }
     })
 }
 

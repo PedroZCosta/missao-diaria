@@ -10,7 +10,14 @@ export interface Apelido {
   /** Mostrada no detalhe do item (não é dúvida): "A TACO não tem farinha de aveia..." */
   nota?: string
   /** Texto ambíguo: vira dúvida na conferência, com a opção padrão e estas alternativas. */
-  ambiguo?: { pergunta: string; rotuloPadrao: string; alternativas: AlternativaApelido[] }
+  ambiguo?: {
+    pergunta: string
+    rotuloPadrao: string
+    alternativas: AlternativaApelido[]
+    /** Título curto da dúvida quando o nome do plano é longo. Com `porRefeicao`, ganha as refeições: "Peixe do almoço e do jantar". */
+    titulo?: string
+    porRefeicao?: boolean
+  }
 }
 
 const A = (alimentoId: string, nota?: string): Apelido => ({ alimentoId, ...(nota ? { nota } : {}) })
@@ -43,7 +50,7 @@ const APELIDOS_BRUTOS: Record<string, Apelido> = {
   'Carne moída refogada': A('taco-326'),
   'Filé de peixe Tilápia/Merluza/Cação Grelhado/refogado': {
     alimentoId: 'comp-tilapia-grelhada',
-    ambiguo: { pergunta: 'O plano junta tilápia, merluza e cação num item só. Qual você come mais?', rotuloPadrao: 'Tilápia', alternativas: [{ alimentoId: 'taco-301', rotulo: 'Merluza' }, { alimentoId: 'taco-282', rotulo: 'Cação' }] },
+    ambiguo: { titulo: 'Peixe', porRefeicao: true, pergunta: 'O plano junta tilápia, merluza e cação num item só. Qual você come mais?', rotuloPadrao: 'Tilápia', alternativas: [{ alimentoId: 'taco-301', rotulo: 'Merluza' }, { alimentoId: 'taco-282', rotulo: 'Cação' }] },
   },
   'Milho verde': {
     alimentoId: 'taco-45',
@@ -107,6 +114,30 @@ export function buscarAlimentos(texto: string, tabela: TabelaAlimentos, limite =
     if (pontuacao > 0) r.push({ alimentoId: a.id, nome: a.nome, pontuacao: Math.round(pontuacao * 1000) / 1000 })
   }
   return r.sort((x, y) => y.pontuacao - x.pontuacao || x.nome.length - y.nome.length).slice(0, limite)
+}
+
+const PREPARO = /^(assad|cozid|grelhad|frit|refogad|torrad|saute|ensopad|desfiad|braseado)/
+const ehPreparo = (p: string) => PREPARO.test(p)
+const ehCru = (p: string) => p === 'cru' || p === 'crua' || p === 'crus' || p === 'cruas'
+
+/**
+ * Busca para registrar o que a pessoa comeu: quando o texto não diz o preparo, a forma pronta para consumo
+ * (assado, cozido, grelhado...) vem antes da crua do mesmo alimento. "pão de queijo" traz o assado primeiro;
+ * "pão de queijo cru" continua trazendo o cru.
+ */
+export function buscarAlimentosParaRegistrar(texto: string, tabela: TabelaAlimentos, limite = 8): Candidato[] {
+  const q = palavras(texto)
+  const todos = buscarAlimentos(texto, tabela, Math.max(limite * 4, 24))
+  if (q.some((p) => ehCru(p) || ehPreparo(p))) return todos.slice(0, limite)
+  // base do nome sem as palavras de preparo: "pao queijo" serve para o cru e para o assado
+  const base = (nome: string) => palavras(nome).filter((p) => !ehCru(p) && !ehPreparo(p)).join(' ')
+  const comPreparo = new Set(todos.filter((c) => palavras(c.nome).some(ehPreparo)).map((c) => base(c.nome)))
+  const nota = (c: Candidato) => (palavras(c.nome).some(ehCru) && comPreparo.has(base(c.nome)) ? c.pontuacao - 0.05 : c.pontuacao)
+  return todos
+    .map((c, i) => ({ c, i, n: nota(c) }))
+    .sort((x, y) => y.n - x.n || x.i - y.i)
+    .slice(0, limite)
+    .map((x) => x.c)
 }
 
 /** Liga um nome do plano a um alimento. */

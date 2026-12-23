@@ -130,10 +130,19 @@ export function aderenciaSemana(registros: readonly RegistroRefeicao[], dias: re
   }
 }
 
-/** Média de vários dias (para a semana): soma dividida pelo número de dias, com as contagens de "sem dado" somadas. */
+/**
+ * Média de vários dias (para a semana): soma dividida pelo número de dias. As contagens de itens com e sem dado
+ * também viram média por dia, para o aviso de "dado parcial" valer como num dia só (somadas, quase tudo ficaria parcial).
+ */
 export function mediaDeTotais(lista: readonly Totais[]): Totais {
   const s = somar(lista)
-  if (!lista.length) return s
-  for (const k of CHAVES_NUTRIENTES) s.valores[k] /= lista.length
+  const n = lista.length
+  if (!n) return s
+  for (const k of CHAVES_NUTRIENTES) {
+    s.valores[k] /= n
+    s.semDado[k] = Math.round(s.semDado[k] / n)
+    // arredonda para cima: um nutriente que tem dado em algum dia não pode virar "nenhum item com dado"
+    s.comDado[k] = Math.ceil(s.comDado[k] / n)
+  }
   return s
 }

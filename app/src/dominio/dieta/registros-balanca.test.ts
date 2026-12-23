@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { somarDias } from '../datas'
 import { analisarPeso, estimarGasto, marcarSuspeitos, MIN_DIAS_COMPLETOS_GASTO } from './balanca'
-import { escolhasPadrao, totalRefeicao } from './contas'
+import { avaliarMicronutrientes, escolhasPadrao, totaisVazios, totalRefeicao } from './contas'
 import { aderenciaSemana, comidoDaRefeicao, compararComPlano, diasDaSemanaAte, mediaDeTotais, novoRegistro, resumirDia } from './registros'
 import { ctx, PLANO, TABELA } from './teste/contexto'
 import type { RegistroRefeicao } from './tipos'
@@ -54,6 +54,25 @@ describe('registros e plano contra comido', () => {
     expect(compararComPlano(-250.4)).toEqual({ situacao: 'abaixo', kcal: 250 })
     const media = mediaDeTotais([r.comido, r.comido])
     expect(media.valores.kcal).toBeCloseTo(r.comido.valores.kcal, 9)
+  })
+
+  it('média da semana: as contagens de "sem dado" ficam por dia, não somadas', () => {
+    const dia = (sem: number, com: number) => {
+      const t = totaisVazios()
+      t.valores.vitaminaC = 30
+      t.semDado.vitaminaC = sem
+      t.comDado.vitaminaC = com
+      return t
+    }
+    const sete = Array.from({ length: 7 }, () => dia(1, 9))
+    const media = mediaDeTotais(sete)
+    expect(media.valores.vitaminaC).toBeCloseTo(30, 9)
+    expect(media.semDado.vitaminaC).toBe(1)
+    expect(media.comDado.vitaminaC).toBe(9)
+    // um item sem dado por dia não deixa a média "parcial" (somado daria 7)
+    expect(avaliarMicronutrientes(media, ['vitaminaC'])[0].parcial).toBe(false)
+    // nutriente com dado em um dia só continua com dado na média
+    expect(mediaDeTotais([dia(0, 1), dia(2, 0), dia(2, 0)]).comDado.vitaminaC).toBe(1)
   })
 
   it('aderência da semana: N de M refeições registradas ficaram no plano', () => {

@@ -41,6 +41,20 @@ const CAMINHOS = {
   nuvem_off: duo(NUVEM, '<path d="M4.5 4.5l15 16"/>'),
   nuvem_alerta: duo(NUVEM, '<path d="M12 10.8v3"/><circle class="p" cx="12" cy="16.3" r="1"/>'),
   nuvem_cadeado: duo(NUVEM, '<rect x="9.2" y="13" width="5.6" height="4" rx="1"/><path d="M10.3 13v-1.1a1.7 1.7 0 013.4 0V13"/>'),
+  // Dieta
+  fwd: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
+  prato: duo('<circle cx="12" cy="12.5" r="7.5"/>', '<circle cx="12" cy="12.5" r="4"/><path d="M3 4v4.5a1.5 1.5 0 003 0V4M4.5 9v11M21 4c-1.5 1-2 3-2 5v3h2V20"/>'),
+  folha: duo('<path d="M5 19c0-8 5-13.5 14.5-14.5C19 14 13.5 19 5.5 19z"/>', '<path d="M5 19l8-8"/>'),
+  info: duo('<circle cx="12" cy="12" r="8.5"/>', '<path d="M12 11v5.5"/><circle class="p" cx="12" cy="7.9" r="1"/>'),
+  naoachei: duo('<circle cx="10.5" cy="10.5" r="6"/>', '<path d="M15 15l5 5M8.4 8.4l4.2 4.2M12.6 8.4l-4.2 4.2"/>'),
+  balanca: duo('<rect x="3.5" y="4" width="17" height="16.5" rx="4"/>', '<path d="M8 9.5a5 5 0 018 0"/><path d="M12 9.5l1.6-2"/>'),
+  grafico: duo('<rect x="3.5" y="3.5" width="17" height="17" rx="4"/>', '<path d="M7 15.5l3.5-3.5 2.5 2.5 4-5"/>'),
+  doc: duo('<path d="M6.5 3.5h7l4 4v11a2 2 0 01-2 2h-9a2 2 0 01-2-2v-13a2 2 0 012-2z"/>', '<path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5"/>'),
+  mais: '<circle class="p" cx="6" cy="12" r="1.6"/><circle class="p" cx="12" cy="12" r="1.6"/><circle class="p" cx="18" cy="12" r="1.6"/>',
+  lapis: duo('<path d="M4.5 19.5l1-4.2L15.7 5.1a2 2 0 012.8 0l.4.4a2 2 0 010 2.8L8.7 18.5z"/>', '<path d="M13.5 7.3l3.2 3.2"/>'),
+  // estados da refeição: troca de alimento (setas opostas) e saída do caminho (seta que desvia)
+  troca: '<path d="M4.5 9h13l-3.5-3.5M19.5 15h-13l3.5 3.5"/>',
+  desvio: '<path d="M6 20v-6.5a5 5 0 015-5h7.5"/><path d="M15.5 5.5l3 3-3 3"/><circle class="p" cx="6" cy="20" r="1.4"/>',
 }
 export type NomeIcone = keyof typeof CAMINHOS
 

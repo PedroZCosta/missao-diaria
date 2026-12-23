@@ -8,10 +8,10 @@ export { COMPLEMENTOS, type Complemento } from './complementos'
 export { MEDIDAS_PADRAO, medidaPadrao, medidasDoAlimento, gramasPorMedida, gramasDaOpcao, chaveMedida, ehMedidaDireta, type MedidaPadrao, type OrigemPeso } from './medidas'
 export { REFERENCIAS_DIARIAS, FONTE_REFERENCIAS, MICROS_A_VISTA, MICROS_DEMAIS, NOMES_NUTRIENTES, UNIDADES, type ReferenciaDiaria } from './referencias'
 export { CREDITOS_FONTES, TEXTO_CREDITOS, type CreditoFonte } from './creditos'
-export { normalizarTexto } from './texto'
+export { nomeDeExibicao, normalizarTexto } from './texto'
 export { montarLinhasPdf, juntarPaginas, type PedacoTextoPdf } from './pdf-linhas'
 export { interpretarTextoDietbox, normalizarMedida, type ResultadoInterpretacao } from './interpretar'
-export { ligarPlano, ligarNome, buscarAlimentos, similaridade, apelidoDe, LIMIAR_CONFIANCA, LIMIAR_MINIMO, type Candidato, type ResultadoLigacao, type Apelido } from './ligar'
+export { ligarPlano, ligarNome, buscarAlimentos, buscarAlimentosParaRegistrar, similaridade, apelidoDe, LIMIAR_CONFIANCA, LIMIAR_MINIMO, type Candidato, type ResultadoLigacao, type Apelido } from './ligar'
 export { gerarDuvidas, responderDuvida, aceitarSuposicoes, duvidasPendentes, estadoDoItem, GRAMAS_MEDIDA_AMBIGUA, type Duvida, type TipoDuvida, type EstadoDuvida, type OpcaoDuvida, type OcorrenciaDuvida, type ValorResposta } from './duvidas'
 export {
   ajustesVazios, escolhasPadrao, opcaoEfetiva, nutrientesDe, somar, totaisVazios, calcularItens, totalItens, totalRefeicao, totalDiaPlano,

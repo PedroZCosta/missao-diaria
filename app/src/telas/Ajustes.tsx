@@ -19,6 +19,7 @@ import { mascararChave, MENSAGEM_ERRO, validarChave } from '../dominio/falar'
 import { agendaEstaVazia, type Personalizacao } from '../dominio/personalizacao'
 import { TABELAS_SYNC } from '../dominio/sync'
 import { BotaoImportar } from './BolsoImportar'
+import { SecaoDieta } from './SecaoDieta'
 import { BotaoOrcamento } from './BolsoOrcamento'
 import { SecaoAreas } from './SecaoAreas'
 import { SecaoSync } from './SecaoSync'
@@ -208,6 +209,8 @@ export function Ajustes({ ctx }: { ctx: Ctx }) {
       <SecaoAreas ctx={ctx} />
 
       <SecaoFalar ctx={ctx} />
+
+      <SecaoDieta ctx={ctx} />
 
       </div>
       <div className="coluna">

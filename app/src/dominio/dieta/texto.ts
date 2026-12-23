@@ -17,3 +17,18 @@ export const normalizarTexto = (s: string) => palavras(s).join(' ')
 
 /** Radical simples para comparar plural e gênero: "cozidas" e "cozido" dão "cozid". */
 export const radical = (p: string) => (p.length > 3 ? p.replace(/s$/, '').replace(/[aoe]$/, '') : p)
+
+/**
+ * Nome de alimento arrumado para a tela, o mesmo em todas as telas da Dieta. A TACO escreve "Pão, de queijo, assado"
+ * e o plano "Macarrão Cozido(a)"; na tela ficam "Pão de queijo assado" e "Macarrão cozido".
+ */
+export function nomeDeExibicao(nome: string): string {
+  const s = nome
+    .replace(/\((a|o|as|os)\)/gi, '')
+    .replace(/\s*\(([^)]*)\)/g, ' $1')
+    .replace(/\s*,\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}

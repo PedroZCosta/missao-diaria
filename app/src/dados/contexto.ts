@@ -1,7 +1,7 @@
 import type { Banco, Dados } from './banco'
 import type { Deps, Progresso, ResultadoSync } from './sync'
 
-export type Tela = 'hoje' | 'semana' | 'agenda' | 'gastos' | 'ajustes' | 'manha' | 'noite' | 'fotos'
+export type Tela = 'hoje' | 'semana' | 'agenda' | 'gastos' | 'ajustes' | 'manha' | 'noite' | 'fotos' | 'dieta'
 
 /** Sincronização vista pelas telas. `deps` é nulo quando o build não traz o endereço do servidor: aí nada de conta aparece. */
 export interface SyncCtx {

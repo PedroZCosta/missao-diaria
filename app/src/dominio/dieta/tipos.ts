@@ -113,6 +113,8 @@ export interface AjustesDieta {
   metaKg: number | null
   /** Gasto diário pela fórmula do nutricionista ou do usuário, para comparar com a balança. */
   gastoFormulaKcal: number | null
+  /** Peso: contar a pesagem suspeita no ritmo. Opcional (ajustes antigos não têm); ausente vale false. */
+  contarSuspeitos?: boolean
 }
 
 // ---------- escolhas e registros ----------

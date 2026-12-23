@@ -72,6 +72,7 @@ export const alimentoValido = (a: unknown): a is Alimento => ehObj(a) && ehTexto
   && CHAVES_NUTRIENTES.every((k) => ehNumOuNulo((a.por100 as Obj)[k]))
 export const ajustesValidos = (a: unknown): a is AjustesDieta => ehObj(a) && mapaDe(a.pesosMedida, ehNum) && mapaDe(a.alimentoPorTexto, ehTexto)
   && mapaDe(a.medidaNoTotal, (v) => typeof v === 'boolean') && lista(a.confirmadas, ehTexto) && ehNumOuNulo(a.metaKg) && ehNumOuNulo(a.gastoFormulaKcal)
+  && (a.contarSuspeitos === undefined || typeof a.contarSuspeitos === 'boolean')
 
 export type ResultadoArquivoDieta = { ok: true; arquivo: ArquivoDieta } | { ok: false; erro: string }
 

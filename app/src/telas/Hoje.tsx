@@ -16,6 +16,7 @@ import { ehFolga } from '../dominio/sequencia'
 import { checkinPendente } from '../dominio/sugestoes'
 import { agendaDoDia, agendaEstaVazia } from '../dominio/personalizacao'
 import { corDaArea, nomeDaArea } from '../dominio/areas'
+import { CartaoDieta } from './DietaHoje'
 import { ERRO_LONGO_MS, ICONE_ESTADO, indicadorDe, NOME_ESTADO } from './sync-textos'
 
 const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -171,6 +172,7 @@ export function Hoje({ ctx }: { ctx: Ctx }) {
 
       <div className="grade">
       <div className="coluna">
+      <CartaoDieta ctx={ctx} />
       <h2>Água</h2>
       <Agua estado={aguaDe(dados, hoje)} aoMudar={mudarAgua} />
 

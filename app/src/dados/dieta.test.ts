@@ -68,7 +68,7 @@ describe('banco da dieta separado', () => {
     await salvarPlano(db, PLANO, T2, 'p2')
     await salvarRegistro(db, { ...reg('2026-12-20', 'almoco'), estado: 'troquei', desmarcados: [1], extras: [{ tipo: 'livre', descricao: 'Pastel', kcal: 300 }], motivo: 'rua' })
     await salvarAlimentoProprio(db, criarAlimentoProprio({ id: 'proprio-1', nome: 'Barra', por100: { kcal: 350 } }))
-    await salvarAjustes(db, { ...ajustesVazios(), confirmadas: ['marca:comp-iogurte-sabor-zero'] })
+    await salvarAjustes(db, { ...ajustesVazios(), confirmadas: ['marca:comp-iogurte-sabor-zero'], contarSuspeitos: true })
     const arq = await exportarDieta(db, T2)
     expect(arq).toMatchObject({ app: 'missao-diaria-dieta', versao: 1, exportadoEm: T2.toISOString() })
     const texto = serializarArquivoDieta(arq)
@@ -87,6 +87,15 @@ describe('banco da dieta separado', () => {
     expect(b.registros).toEqual(a.registros)
     expect(b.alimentos).toEqual(a.alimentos)
     expect(b.ajustes).toEqual(a.ajustes)
+    expect(b.ajustes.contarSuspeitos).toBe(true)
+  })
+
+  it('ajustes sem "contar a pesagem suspeita" (gravados antes do campo) continuam válidos', async () => {
+    await salvarPlano(db, PLANO, T1, 'p1')
+    const arq = await exportarDieta(db, T2)
+    expect(arq.ajustes.contarSuspeitos).toBeUndefined()
+    expect(validarArquivoDieta(arq).ok).toBe(true)
+    expect(validarArquivoDieta({ ...arq, ajustes: { ...arq.ajustes, contarSuspeitos: 'sim' } }).ok).toBe(false)
   })
 
   it('recusa arquivo de outro app, de versão mais nova, quebrado ou com registro incompleto', async () => {

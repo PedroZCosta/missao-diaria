@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ajustesVazios, totalDiaPlano, totalRefeicao, escolhasPadrao } from './contas'
 import { aceitarSuposicoes, duvidasPendentes, estadoDoItem, gerarDuvidas, responderDuvida } from './duvidas'
-import { buscarAlimentos, ligarNome, ligarPlano } from './ligar'
+import { buscarAlimentos, buscarAlimentosParaRegistrar, ligarNome, ligarPlano } from './ligar'
 import { interpretarTextoDietbox } from './interpretar'
 import { ctx, PLANO, TABELA } from './teste/contexto'
 
@@ -33,6 +33,16 @@ describe('ligar os itens do plano a alimentos', () => {
     expect(ligarNome('Xyzwq kplm', TABELA)).toMatchObject({ alimentoId: null, origem: 'nenhum' })
     expect(ligarNome('queijo MUÇARELA', TABELA)).toMatchObject({ alimentoId: 'taco-463', confianca: 1, origem: 'apelido' })
   })
+  it('busca para registrar: sem o preparo no texto, a forma pronta vem antes da crua', () => {
+    const nomes = (q: string) => buscarAlimentosParaRegistrar(q, TABELA, 6).map((c) => c.nome)
+    expect(nomes('pão de queijo').slice(0, 2)).toEqual(['Pão, de queijo, assado', 'Pão, de queijo, cru'])
+    expect(nomes('pão de queijo cru')[0]).toBe('Pão, de queijo, cru')
+    const mandioca = nomes('mandioca')
+    expect(mandioca.indexOf('Mandioca, crua')).toBeGreaterThan(mandioca.indexOf('Mandioca, cozida'))
+    // fruta crua sem versão preparada não perde lugar
+    expect(nomes('banana prata')[0]).toBe(buscarAlimentos('banana prata', TABELA, 1)[0].nome)
+  })
+
 })
 
 describe('dúvidas da conferência', () => {
@@ -51,6 +61,9 @@ describe('dúvidas da conferência', () => {
     expect(pao.opcoes.map((o) => o.valor)).toEqual([20, 25, 30, 35])
     expect(duv.find((d) => d.id === 'estimado:comp-farinha-chia')!.estado).toBe('nao-encontrei')
     expect(duv.find((d) => d.id === 'alimento:couve flor')!.ocorrencias.map((o) => o.refeicaoId)).toEqual(['almoco', 'jantar'])
+    // título curto e claro, não o texto longo do PDF
+    expect(duv.find((d) => d.id === 'alimento:file peixe tilapia merluza cacao grelhado refogado')!.nome).toBe('Peixe do almoço e do jantar')
+    expect(duv.find((d) => d.id === 'alimento:couve flor')!.nome).toBe('Couve-flor')
   })
 
   it('a resposta de peso vale para todas as ocorrências e muda a conta', () => {
