@@ -735,6 +735,8 @@ export async function registrarExport(db: Banco, iso: string): Promise<void> {
 export async function importarTabelas(db: Banco, t: Partial<TabelasApp>, config?: Personalizacao | null, hoje?: string, naMesmaTx?: (tx: Tx) => Promise<void>): Promise<void> {
   const tx = abrirTx(db)
   if (config) await gravarConfig(tx, config)
+  // depois de restaurar, desfazer a última importação voltaria listas de antes da restauração
+  await tx.objectStore('meta').delete(META_ULTIMA_IMPORTACAO)
   for (const nome of TABELAS) {
     const lista = t[nome]
     if (!lista) continue
@@ -1166,6 +1168,25 @@ export interface DesfazerImportacao {
 }
 export interface ResultadoImportacao { gastos: number; entradas: number; meDevem: number; jaEstavam: number; desfazer: DesfazerImportacao }
 
+/**
+ * A última importação, para o "Desfazer a última importação" sobreviver a fechar a tela e o app. Fica em `meta`, só neste aparelho,
+ * fora de `Dados`, do backup e da sincronização (como os deixados de fora). Só existe a última: importar de novo substitui, desfazer
+ * ou restaurar um backup apaga.
+ */
+const META_ULTIMA_IMPORTACAO = 'extrato_ultima_importacao'
+export interface UltimaImportacao { em: string; gastos: number; entradas: number; meDevem: number; desfazer: DesfazerImportacao }
+
+export async function lerUltimaImportacao(db: Banco): Promise<UltimaImportacao | null> {
+  try {
+    const u = JSON.parse((await db.get('meta', META_ULTIMA_IMPORTACAO))?.value ?? 'null') as UltimaImportacao | null
+    const d = u?.desfazer
+    if (!u || typeof u.em !== 'string' || !d || !Array.isArray(d.gastos) || !Array.isArray(d.entradas) || !Array.isArray(d.meDevem) || !Array.isArray(d.ignoradosAntes)) return null
+    return u
+  } catch {
+    return null
+  }
+}
+
 /** Roda numa transação só; qualquer falha no meio desfaz tudo e segue para quem chamou (RN378: "Nada foi alterado."). */
 async function naTx<R>(db: Banco, acao: (tx: Tx) => Promise<R>): Promise<R> {
   const tx = abrirTx(db)
@@ -1218,17 +1239,27 @@ export function importarExtrato(db: Banco, plano: PlanoImportacao): Promise<Resu
       await gravarBolso(tx, { ...bolso, entradas_extras: [...atuais, ...entradas], me_devem: [...devedores, ...meDevem], extrato: plano.extrato })
     }
     const ignoradosAntes = await mudarIgnorados(tx, plano.ignorar, plano.reativar)
-    return {
+    const r: ResultadoImportacao = {
       gastos: gastos.length, entradas: entradas.length, meDevem: meDevem.length, jaEstavam,
       desfazer: {
         gastos, entradas: entradas.map(({ id, atualizado_em }) => ({ id, atualizado_em })), meDevem: meDevem.map(({ id, atualizado_em }) => ({ id, atualizado_em })),
         extratoAntes, ignoradosAntes,
       },
     }
+    // a nova substitui a anterior; sem nada gravado, não há o que desfazer (e a anterior já não é a última)
+    const meta = tx.objectStore('meta')
+    if (r.gastos + r.entradas + r.meDevem) {
+      const u: UltimaImportacao = { em: agora(), gastos: r.gastos, entradas: r.entradas, meDevem: r.meDevem, desfazer: r.desfazer }
+      await meta.put({ key: META_ULTIMA_IMPORTACAO, value: JSON.stringify(u) })
+    } else await meta.delete(META_ULTIMA_IMPORTACAO)
+    return r
   })
 }
 
-/** RN378: desfaz a importação, numa transação. O que mudou depois fica; devolve quantos gastos voltaram e quantos ficaram. */
+/**
+ * RN378: desfaz a importação, numa transação. O que mudou depois fica; devolve quantos gastos voltaram e quantos ficaram.
+ * Apaga a última importação guardada: o botão "Desfazer a última importação" some.
+ */
 export function desfazerImportacao(db: Banco, d: DesfazerImportacao): Promise<{ desfeitos: number; mudaram: number }> {
   return naTx(db, async (tx) => {
     let mudaram = 0
@@ -1251,6 +1282,7 @@ export function desfazerImportacao(db: Banco, d: DesfazerImportacao): Promise<{ 
       await gravarBolso(tx, novo)
     }
     await tx.objectStore('meta').put({ key: META_EXTRATO_IGNORADOS, value: JSON.stringify(d.ignoradosAntes) })
+    await tx.objectStore('meta').delete(META_ULTIMA_IMPORTACAO)
     return { desfeitos: d.gastos.length - mudaram, mudaram }
   })
 }

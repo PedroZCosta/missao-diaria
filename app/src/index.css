@@ -1033,6 +1033,13 @@ dialog:has(.orc)>h3,.previa.orc{max-width:560px;width:100%;margin-inline:auto}
 .pv-menu{display:flex;flex-wrap:wrap;gap:var(--sp2)}
 .pv-menu .ghost{min-height:44px;padding:0 4px}
 .pv-menu .ghost[aria-pressed=true]{color:var(--tx);font-weight:750}
+/* resumo antes de importar e o alerta de passar da renda */
+.previa-resumo{font-size:calc(14 * var(--pt));margin:0 0 var(--sp1)}
+.banner.previa-alerta{margin:var(--sp2) 0}
+/* "Desfazer a última importação": link de largura livre, quebra em várias linhas sem cortar */
+.desfazer-ultima{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin:var(--sp2) 0}
+.desfazer-ultima .ghost{padding:0;text-align:left;white-space:normal;text-decoration:underline;text-underline-offset:3px}
+.desfazer-ultima small{font-size:calc(12 * var(--pt));color:var(--mu)}
 /* ---------- Fotos do corpo ---------- */
 .fotos-privado{display:flex;gap:var(--sp2);align-items:flex-start}
 .fotos-privado .ico{width:18px;height:18px;flex:none;color:var(--ac);margin-top:1px}

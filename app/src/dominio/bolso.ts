@@ -783,7 +783,8 @@ export function livreParaGastar(
   const livre = Math.max(0, disponivel - paraGuardar)
   const passouDaRenda = Math.max(0, r.real + contasQueVencem - entrou)
   // a parte que é gasto acima da renda aparece em passouDaRenda, não aqui
-  const faltamParaMetas = Math.min(paraGuardar + r.aportesNoMes, Math.max(0, paraGuardar - disponivel))
+  // o que já foi guardado no mês já saiu do bolso (noBolso), então o teto é só o que as metas ainda pedem
+  const faltamParaMetas = Math.min(paraGuardar, Math.max(0, paraGuardar - disponivel))
   const ultimo = ultimoDia(mes)
   const dia = hoje.startsWith(mes) ? +hoje.slice(8, 10) : 1
   const dias = Math.max(1, ultimo - dia + 1)
