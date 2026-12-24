@@ -36,6 +36,16 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        // o leitor de PDF da Dieta (pdf.js, cerca de 1,8 MB com o worker) só é usado ao importar um plano: fica fora do
+        // cache inicial e entra no cache na primeira vez que for usado (os nomes têm hash, então CacheFirst é seguro)
+        globIgnores: ['**/assets/pdf-*.js', '**/assets/pdf.worker*'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => /\/assets\/pdf(-|\.worker)/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: { cacheName: 'leitor-pdf', expiration: { maxEntries: 4 } },
+          },
+        ],
         navigateFallback: `${base}index.html`,
         cleanupOutdatedCaches: true,
       },

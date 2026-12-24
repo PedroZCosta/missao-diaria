@@ -380,6 +380,7 @@ describe('primeira sincronização', () => {
     await confirmarPrimeira(a.db, a.deps, s, { modo: 'enviar' })
     expect(servidor.vivos('bia@exemplo.com').length).toBe(servidor.vivos(EMAIL).length)
   })
+  // sozinho leva menos de 1 s, mas com a suíte inteira em paralelo chega perto dos 5 s padrão; o limite maior evita falha falsa
   it('envio inicial grande interrompido no meio retoma sem repetir pergunta e sem duplicar (RN133)', async () => {
     const a = await aparelho('iPhone')
     const lista = Array.from({ length: 1200 }, (_, i) => ({ category: 'Mercado', amount_cents: 100 + i, note: null }))
@@ -398,7 +399,7 @@ describe('primeira sincronização', () => {
     expect((await sync(a)).estado).toBe('ok')
     expect(servidor.vivos(EMAIL)).toHaveLength(1200)
     expect(new Set(servidor.vivos(EMAIL).map((l) => l.id)).size).toBe(1200)
-  })
+  }, 20_000)
 })
 
 describe('sincronização contínua entre dois aparelhos', () => {

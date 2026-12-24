@@ -17,6 +17,7 @@ import { checkinPendente, microfoneFlutuante, rolarMicrofone, type RolagemMicrof
 import { Agenda } from './telas/Agenda'
 import { Ajustes } from './telas/Ajustes'
 import { Bolso } from './telas/Bolso'
+import { Dieta } from './telas/Dieta'
 import { CheckinManha } from './telas/CheckinManha'
 import { CheckinNoite } from './telas/CheckinNoite'
 import { Fotos } from './telas/Fotos'
@@ -268,7 +269,7 @@ export default function App() {
   const textoSemXp = aviso ? aviso.texto.replace(/\.?\s*\+\d+ XP/g, '') : ''
   const corpo = {
     hoje: <Hoje ctx={ctx} />, semana: <Semana ctx={ctx} />, agenda: <Agenda ctx={ctx} />, gastos: <Bolso ctx={ctx} />, ajustes: <Ajustes key={chaveAjustes} ctx={ctx} />,
-    manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />, fotos: <Fotos ctx={ctx} />,
+    manha: <CheckinManha key={versaoForm} ctx={ctx} />, noite: <CheckinNoite key={versaoForm} ctx={ctx} />, fotos: <Fotos ctx={ctx} />, dieta: <Dieta ctx={ctx} />,
   }[tela]
   // um campo mexido no check-in: a partir daí, o que chegar de outro aparelho não troca o que está na tela (RN137)
   const mexeu = (e: React.SyntheticEvent) => {
@@ -295,7 +296,7 @@ export default function App() {
       <main className={`screen ${checkin ? 'ck' : pendente ? 'combarra' : ''}${assuntoFalar ? ` comfala${tela === 'agenda' ? ' comfab' : ''}` : ''}`} ref={telaRef} key={tela} onChangeCapture={mexeu} onClickCapture={mexeu} onScroll={assuntoFalar ? aoRolar : undefined}>
         {checkin && formMudouFora && <p className="mudou" role="status">Este registro mudou em outro aparelho. Ao salvar, vale o que está aqui.</p>}
         {/* celular: o botão fica no fim do cabeçalho de cada aba e rola junto com ele (RN266); no computador ele é um item do menu */}
-        {!semMenu && (
+        {!semMenu && tela !== 'dieta' && (
           <div className="pergtopo"><button type="button" className="pergbtn comrot" onClick={abrirPerguntar}><Icone nome="chat" /><span className="pergrot">Perguntar</span></button></div>
         )}
         {corpo}
@@ -311,7 +312,7 @@ export default function App() {
         <nav className="nav" id="menu" aria-label="Navegação principal">
           <div className="marca" aria-hidden="true"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="32" height="32" />Missão Diária</div>
           {ABAS.map((a) => (
-            <button key={a.tela} type="button" aria-current={tela === a.tela ? 'page' : undefined} onClick={() => irPara(a.tela)}>
+            <button key={a.tela} type="button" aria-current={tela === a.tela || (tela === 'dieta' && a.tela === 'hoje') ? 'page' : undefined} onClick={() => irPara(a.tela)}>
               <span className="ni"><Icone nome={a.icone} /></span>{a.nome}
             </button>
           ))}
