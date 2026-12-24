@@ -266,6 +266,19 @@ export interface ContextoPrevia {
   /** Chave das impressões (RN372): a do Bolso ou, na primeira importação, uma nova que o plano grava. */
   chave: string
   hoje: string
+  /** Nome do usuário na configuração; só conta com nome e sobrenome (um nome só confundiria com outras pessoas). */
+  nomeUsuario?: string
+}
+
+/** Pix ou transferência enviada a partir deste percentual da renda mensal vem desmarcada. */
+const PCT_PIX_ALTO = 30
+/** Entrada entre estes percentuais da renda mensal (inclusive) parece o salário. */
+const PCT_SALARIO = [90, 110] as const
+
+/** Nome completo comparável: sem acento, minúsculo, espaços simples; nulo com menos de duas palavras. */
+function nomeCompleto(nome: string | null | undefined): string | null {
+  const n = espacos(nomeSemAcento(nome ?? ''))
+  return n.split(' ').length >= 2 ? n : null
 }
 
 export function abaDe(l: LinhaPrevia): Aba {
@@ -292,6 +305,9 @@ export function montarPrevia(arquivos: Extract<ArquivoLido, { ok: true }>[], ctx
   const existentes = new Set([...ctx.expenses.map((e) => e.id), ...(ctx.bolso?.entradas_extras ?? []).map((e) => e.id)])
   const anteriores = categoriasAnteriores(ctx.expenses)
   const minimo = mudarMes(ctx.hoje, -LIMITES_EXTRATO.meses)
+  // sem orçamento (ou com renda zero) as regras que dependem da renda não valem
+  const renda = ctx.bolso?.renda_mensal_cents ?? 0
+  const eu = nomeCompleto(ctx.nomeUsuario)
   let avisoFatura = false
 
   const linhas = brutas.map((b): LinhaPrevia => {
@@ -315,16 +331,28 @@ export function montarPrevia(arquivos: Extract<ArquivoLido, { ok: true }>[], ctx
     else if (d.startsWith('aplicacao rdb') || (saida && d.includes('caixinha'))) desmarcar('aplicação na caixinha')
     else if (d.startsWith('resgate rdb') || d.includes('caixinha')) desmarcar('resgate da caixinha')
     else if (d.startsWith('pagamento de fatura') && saida) {
-      // DC2: sem o CSV do cartão, o pagamento da fatura entra como um gasto só, em Outros
+      // DC2: sem o CSV do cartão, o pagamento da fatura seria um gasto só, em Outros. Vem desmarcado: quem lança as compras do
+      // cartão à mão contaria tudo duas vezes; marcar é uma decisão explícita
       l.categoria = l.sugerida = 'Outros'
       l.fatura = true
       avisoFatura = true
+      desmarcar('fatura do cartão: marque só se você não lançou as compras')
     } else if (d.startsWith('estorno')) desmarcar('estorno: desmarque também a compra, se ela estiver aqui')
     else if (saida && pixNoCredito.has(b.identificador)) { /* Pix no crédito sem a fatura do cartão: gasto comum */ }
     else if (l.impressao && ctx.contasProprias.has(l.impressao)) desmarcar('entre suas contas')
     else if (!saida && l.impressao && ctx.fontesSalario.has(l.impressao)) {
       l.destino = 'salario'
       l.motivo = 'salário: já está na renda'
+    } else if (!saida && renda > 0 && cents * 100 >= renda * PCT_SALARIO[0] && cents * 100 <= renda * PCT_SALARIO[1]) {
+      // entrada perto da renda mensal (90% a 110%) sem fonte conhecida: sugere Salário, que não soma por cima da renda.
+      // Só a escolha feita pelo usuário grava a fonte em `fontes_salario`
+      l.destino = 'salario'
+      l.motivo = 'parece o seu salário: já está na renda'
+    }
+    // Pix ou transferência enviada que pode não ser gasto: vem desmarcada e pede decisão (marcar, "É conta minha" ou "Emprestei")
+    if (saida && l.marcada && limpa.tipo.startsWith('transferencia')) {
+      if (eu && nomeCompleto(limpa.nome) === eu) desmarcar('parece uma conta sua: marque só se for gasto')
+      else if (renda > 0 && cents * 100 >= renda * PCT_PIX_ALTO) desmarcar('valor alto: confirme se é gasto')
     }
     if (!saida && !ctx.bolso && !l.nunca) l.nunca = 'entradas extras precisam do orçamento importado'
     // travas: sempre desmarcam e nunca deixam importar
@@ -353,15 +381,18 @@ export function montarPrevia(arquivos: Extract<ArquivoLido, { ok: true }>[], ctx
 const motivoRepetido = (nome: string, dia: string, cents: number) => `parece o gasto "${nome}" de ${diaCurto(dia)} (${reais(cents)})`
 
 /**
- * RN375: (c) gasto gravado à mão (sem `fixo:` nem `extrato:`) com o mesmo valor e o dia igual ao da linha ou ao anterior; ou o par
- * com um fixo pelos critérios da RN360. Cada gasto gravado pareia com uma linha só (a de data mais próxima; empate, a primeira do arquivo).
+ * RN375: (c) gasto gravado à mão (sem `fixo:` nem `extrato:`) com o mesmo valor e a linha no mesmo dia, no dia anterior ou no seguinte
+ * (o banco pode lançar antes ou depois do dia anotado); ou o par com um fixo pelos critérios da RN360. Cada gasto gravado pareia com uma
+ * linha só e cada linha com um gasto só: dois gastos iguais no mesmo dia casam com duas linhas. A preferida é a do mesmo dia; senão,
+ * a primeira do arquivo.
  */
 function marcarRepetidos(linhas: LinhaPrevia[], ctx: ContextoPrevia) {
   const candidata = (l: LinhaPrevia) => l.saida && l.marcada && !l.ja && !l.nunca
   const usadas = new Set<string>()
   const manuais = ctx.expenses.filter((e) => !ehFixo(e) && !e.id.startsWith('extrato:'))
   for (const g of manuais) {
-    const opcoes = linhas.filter((l) => candidata(l) && !usadas.has(l.id) && l.cents === g.amount_cents && (l.dia === g.day || l.dia === somarDias(g.day, 1)))
+    const opcoes = linhas.filter((l) => candidata(l) && !usadas.has(l.id) && l.cents === g.amount_cents
+      && (l.dia === g.day || l.dia === somarDias(g.day, 1) || l.dia === somarDias(g.day, -1)))
     const l = opcoes.find((x) => x.dia === g.day) ?? opcoes[0]
     if (!l) continue
     usadas.add(l.id)
@@ -415,6 +446,34 @@ export function totaisDaPrevia(linhas: LinhaPrevia[]) {
     saem: gastos.reduce((s, l) => s + l.cents, 0), entram: entradas.reduce((s, l) => s + l.cents, 0),
     semDestino: linhas.filter((l) => abaDe(l) === 'entradas').length,
   }
+}
+
+export interface ResumoDoMesImportado {
+  mes: string // AAAA-MM
+  /** Gastos que vão entrar e os do mês já no app (todos, como o total de "Gastos do mês"). */
+  somaGastos: number
+  gastosHoje: number
+  somaEntradas: number
+  depois: number
+  /** Os gastos do mês depois da importação passam da renda mensal (só com renda maior que zero). */
+  passaDaRenda: boolean
+}
+
+/**
+ * Resumo antes de importar, por mês afetado: quanto soma aos gastos do mês, quanto eles são hoje e as entradas. `renda` é a renda
+ * mensal do orçamento (nula ou zero: sem alerta). Os meses vêm do mais antigo para o mais novo.
+ */
+export function resumoDaImportacao(linhas: LinhaPrevia[], expenses: Pick<Expense, 'day' | 'amount_cents'>[], renda: number | null): ResumoDoMesImportado[] {
+  const aImportar = linhas.filter((l) => abaDe(l) === 'importar')
+  const meses = [...new Set(aImportar.map((l) => l.dia.slice(0, 7)))].sort()
+  return meses.map((mes) => {
+    const doMes = aImportar.filter((l) => l.dia.startsWith(mes))
+    const somaGastos = doMes.filter((l) => l.saida && !l.emprestei).reduce((s, l) => s + l.cents, 0)
+    const somaEntradas = doMes.filter((l) => !l.saida).reduce((s, l) => s + l.cents, 0)
+    const gastosHoje = expenses.filter((e) => e.day.startsWith(mes)).reduce((s, e) => s + e.amount_cents, 0)
+    const depois = gastosHoje + somaGastos
+    return { mes, somaGastos, gastosHoje, somaEntradas, depois, passaDaRenda: !!renda && renda > 0 && somaGastos > 0 && depois > renda }
+  }).filter((m) => m.somaGastos > 0 || m.somaEntradas > 0)
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`

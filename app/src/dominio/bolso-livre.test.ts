@@ -118,8 +118,22 @@ describe('origem do valor guardado', () => {
     expect(l.noBolso).toBe(270000 - 35989 - 280000)
     expect(l.paraGuardar).toBe(180000) // a viagem ficou concluída
     expect(l.livre).toBe(0)
-    expect(l.faltamParaMetas).toBe(180000 + 45989)
+    expect(l.faltamParaMetas).toBe(180000) // nunca passa do que as metas ainda pedem
     expect(l.guardouMaisQueARenda).toBe(true)
+  })
+  it('faltam para as metas nunca passa do que elas pedem, mesmo com muito guardado e gastos acima do que entrou', () => {
+    // a viagem conclui com 2.800,00 guardados; reserva e casa ainda pedem 1.800,00
+    const l = livre({ a: [aporte('a-grande', 'viagem', 280000)], e: [...GASTOS, g('x', '2026-12-20', 'Outros', 300000)] })
+    expect(l.paraGuardar).toBe(180000)
+    expect(l.guardadoNoMes).toBe(280000)
+    expect(l.faltamParaMetas).toBe(180000)
+  })
+  it('metas que cabem no que sobra: nada falta', () => {
+    expect(livre().faltamParaMetas).toBe(0)
+  })
+  it('metas que cabem em parte: falta só a diferença', () => {
+    const b = { ...BOLSO, metas: BOLSO.metas.map((m) => (m.id === 'casa' ? { ...m, aporte_mensal_cents: 250000 } : m)) }
+    expect(livre({ b }).faltamParaMetas).toBe(320000 - 234011)
   })
   it('"já estava guardado" não reduz o livre, some da sobra e conta no progresso da meta', () => {
     const ja = { ...tudo, from_savings: true }

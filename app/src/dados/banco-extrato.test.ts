@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  abrirBanco, apagarGasto, apagarMeDevem, carregarTudo, desfazerImportacao, editarGasto, importarConfiguracao, importarExtrato, lerExtratoIgnorados, receberMeDevem,
+  abrirBanco, apagarGasto, apagarMeDevem, carregarTudo, desfazerImportacao, editarGasto, importarConfiguracao, importarExtrato, lerExtratoIgnorados, lerUltimaImportacao, receberMeDevem,
   salvarEntrada, salvarMeDevem, tabelasDe, type Banco,
 } from './banco'
 import { montarBackup, validarArquivoConfiguracao } from '../dominio/backup'
@@ -36,8 +36,8 @@ beforeEach(async () => {
   await importarConfiguracao(db, cfg(), HOJE)
 })
 
-async function importar() {
-  const a = lerArquivo(NOME, new TextEncoder().encode(CSV)) as Extract<ArquivoLido, { ok: true }>
+async function importar(texto = CSV) {
+  const a = lerArquivo(NOME, new TextEncoder().encode(texto)) as Extract<ArquivoLido, { ok: true }>
   const d = await carregarTudo(db)
   const ignorados = new Set(await lerExtratoIgnorados(db))
   const ctx = { expenses: d.expenses, bolso: d.config.bolso, ignorados, contasProprias: new Set<string>(), fontesSalario: new Set<string>(), chave: CHAVE, hoje: HOJE }
@@ -98,6 +98,47 @@ describe('importar o extrato (RN376, RN378, CA410, CA411, CA414, CA438, CA440)',
     const g = (await carregarTudo(db)).expenses[0]
     expect((await editarGasto(db, g, { valor: '20,00', categoria: 'Lazer', descricao: 'Padaria', dia: '2026-04-01' }, HOJE)).estado).toBe('invalido')
     expect((await editarGasto(db, g, { valor: '20,00', categoria: 'Lazer', descricao: 'Padaria', dia: '2026-03-12' }, HOJE)).estado).toBe('ok')
+  })
+})
+
+describe('desfazer a última importação', () => {
+  it('fica guardada neste aparelho, sobrevive a reabrir o banco e some depois de desfeita', async () => {
+    const r = await importar()
+    db.close()
+    db = await abrirBanco(`extrato-${n}`)
+    const u = await lerUltimaImportacao(db)
+    expect(u).toMatchObject({ gastos: 2, entradas: 0, meDevem: 0 })
+    expect(u?.desfazer).toEqual(r.desfazer)
+    expect(await desfazerImportacao(db, u!.desfazer)).toEqual({ desfeitos: 2, mudaram: 0 })
+    expect((await carregarTudo(db)).expenses).toEqual([])
+    expect(await lerUltimaImportacao(db)).toBeNull()
+    // fora do backup, como os deixados de fora
+    await importar()
+    const d = await carregarTudo(db)
+    expect(JSON.stringify(montarBackup(tabelasDe(d), new Date(), d.config))).not.toContain('extrato_ultima_importacao')
+  })
+  it('uma importação nova substitui a anterior; sem nada novo, não sobra o que desfazer', async () => {
+    await importar()
+    const outro = 'Data,Valor,Identificador,Descrição\n08/12/2026,-12.00,aaaaaaaa-0000-0000-0000-000000000009,Compra no débito - Padaria Exemplo'
+    await importar(outro)
+    const u = await lerUltimaImportacao(db)
+    expect(u?.gastos).toBe(1)
+    expect(u?.desfazer.gastos.map((g) => g.note)).toEqual(['Padaria Exemplo'])
+    await desfazerImportacao(db, u!.desfazer)
+    // só a última sai; a primeira fica
+    expect((await carregarTudo(db)).expenses.map((e) => e.note).sort()).toEqual(['Mercado Exemplo', 'Pix para Fulano de Tal'])
+    await importar(outro)
+    await importar(outro)
+    expect(await lerUltimaImportacao(db)).toBeNull()
+  })
+  it('gasto alterado depois da importação fica e é contado', async () => {
+    await importar()
+    const mercado = (await carregarTudo(db)).expenses.find((e) => e.note === 'Mercado Exemplo')!
+    await editarGasto(db, mercado, { valor: '45,90', categoria: 'Lazer', descricao: 'Mercado Exemplo', dia: mercado.day }, HOJE)
+    const u = await lerUltimaImportacao(db)
+    expect(await desfazerImportacao(db, u!.desfazer)).toEqual({ desfeitos: 1, mudaram: 1 })
+    expect((await carregarTudo(db)).expenses.map((e) => e.category)).toEqual(['Lazer'])
+    expect(await lerUltimaImportacao(db)).toBeNull()
   })
 })
 

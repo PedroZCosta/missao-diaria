@@ -6,7 +6,7 @@ import type { Ctx } from '../dados/contexto'
 import { CHAVES_ORCAMENTO, ehFixo, gastoEditavelNaTela, gastosDaChave, janelaDoGasto, listaDeGastos, validarGasto, type CamposGasto, type ChaveOrcamento } from '../dominio/bolso'
 import { CATEGORIAS_GASTO } from '../dominio/config'
 import { diaCurto, nomeMes } from '../dominio/datas'
-import { BotaoImportar } from './BolsoImportar'
+import { BotaoImportar, DesfazerUltimaImportacao } from './BolsoImportar'
 import { reais, reaisDeCampo } from '../dominio/dinheiro'
 import type { Expense } from '../dominio/tipos'
 
@@ -89,6 +89,7 @@ export function GastosDoMes({ ctx, mes: mesEscolhido, aoAbrirFixo, filtro = null
         <h2>Gastos do mês</h2>
         <BotaoImportar ctx={ctx} />
       </div>
+      <DesfazerUltimaImportacao ctx={ctx} />
       <section className="card gastos">
         {filtro ? (
           <div className="gtotal gfiltro">
