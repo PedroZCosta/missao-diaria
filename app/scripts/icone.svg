@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><!-- Ícone do Missão Diária: check de vidro azul céu sobre céu claro em degradê. Fundo cheio até a borda, sem cantos (o sistema aplica a máscara). -->
+<defs>
+<linearGradient id="iBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7dbcf0"/><stop offset=".5" stop-color="#b9dcf8"/><stop offset="1" stop-color="#eef7fe"/></linearGradient>
+<radialGradient id="iSol" cx=".25" cy=".12" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".65"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="iCorpo" gradientUnits="userSpaceOnUse" x1="0" y1="330" x2="0" y2="760"><stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset=".5" stop-color="#d6ecfd" stop-opacity=".45"/><stop offset="1" stop-color="#5aa2e4" stop-opacity=".7"/></linearGradient>
+<filter id="ivol" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+  <feGaussianBlur in="SourceAlpha" stdDeviation="22" result="b"/>
+  <feDiffuseLighting in="b" surfaceScale="14" diffuseConstant="1" lighting-color="#ffffff" result="d">
+    <feDistantLight azimuth="240" elevation="42"/>
+  </feDiffuseLighting>
+  <feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1="0.7" k2="0.5" k3="0" k4="0" result="lit"/>
+  <feComposite in="lit" in2="SourceAlpha" operator="in" result="litIn"/>
+  <feSpecularLighting in="b" surfaceScale="14" specularConstant="1.15" specularExponent="26" lighting-color="#ffffff" result="s">
+    <feDistantLight azimuth="240" elevation="42"/>
+  </feSpecularLighting>
+  <feComposite in="s" in2="SourceAlpha" operator="in" result="sIn"/>
+  <feGaussianBlur in="SourceAlpha" stdDeviation="4" result="b2"/>
+  <feSpecularLighting in="b2" surfaceScale="6" specularConstant="1.4" specularExponent="12" lighting-color="#ffffff" result="s2">
+    <feDistantLight azimuth="240" elevation="32"/>
+  </feSpecularLighting>
+  <feComposite in="s2" in2="SourceAlpha" operator="in" result="s2In"/>
+  <feMerge><feMergeNode in="litIn"/><feMergeNode in="sIn"/><feMergeNode in="s2In"/></feMerge>
+</filter>
+<filter id="iint" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+  <feComponentTransfer in="SourceAlpha" result="inv"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>
+  <feOffset in="inv" dx="-4" dy="-10" result="o1"/><feGaussianBlur in="o1" stdDeviation="7" result="g1"/>
+  <feComposite in="g1" in2="SourceAlpha" operator="in" result="sh"/>
+  <feFlood flood-color="#1b5a96" flood-opacity="0.6"/><feComposite in2="sh" operator="in" result="shC"/>
+  <feOffset in="inv" dx="4" dy="10" result="o2"/><feGaussianBlur in="o2" stdDeviation="4.8999999999999995" result="g2"/>
+  <feComposite in="g2" in2="SourceAlpha" operator="in" result="hi"/>
+  <feFlood flood-color="#ffffff" flood-opacity="1"/><feComposite in2="hi" operator="in" result="hiC"/>
+  <feMerge><feMergeNode in="shC"/><feMergeNode in="hiC"/></feMerge>
+</filter>
+<filter id="ib8" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2424" height="2424"><feGaussianBlur stdDeviation="8"/></filter><filter id="ib22" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2424" height="2424"><feGaussianBlur stdDeviation="22"/></filter><filter id="ib12" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2424" height="2424"><feGaussianBlur stdDeviation="12"/></filter><filter id="ib4" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2424" height="2424"><feGaussianBlur stdDeviation="4"/></filter>
+<filter id="igrao" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+  <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n"/>
+  <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.035 0"/>
+</filter></defs>
+<rect width="1024" height="1024" fill="url(#iBg)"/>
+<rect width="1024" height="1024" fill="url(#iSol)"/>
+<rect width="1024" height="1024" filter="url(#igrao)"/>
+<!-- Forma do check (sombras, corpo de vidro e brilhos); o gerador reduz este grupo na versão maskable. -->
+<g id="forma">
+<g transform="translate(26 58)"><path d="M 292 528 L 446 680 L 742 372" fill="none" stroke-width="150" stroke-linecap="round" stroke-linejoin="round" stroke="#1e5d99" opacity=".32" filter="url(#ib22)"/></g>
+<g transform="translate(14 30)"><path d="M 292 528 L 446 680 L 742 372" fill="none" stroke-width="140" stroke-linecap="round" stroke-linejoin="round" stroke="#2a6db0" opacity=".28" filter="url(#ib12)"/></g>
+<g transform="translate(30 62)"><path d="M 292 528 L 446 680 L 742 372" fill="none" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" stroke="#ffffff" opacity=".85" filter="url(#ib12)"/></g>
+<g filter="url(#ivol)"><path d="M 292 528 L 446 680 L 742 372" fill="none" stroke-width="150" stroke-linecap="round" stroke-linejoin="round" stroke="url(#iCorpo)"/></g>
+<g filter="url(#iint)"><path d="M 292 528 L 446 680 L 742 372" fill="none" stroke-width="150" stroke-linecap="round" stroke-linejoin="round" stroke="#000"/></g>
+<g transform="translate(-6 -18)" opacity=".9"><path d="M 300 506 L 446 650" fill="none" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" stroke="#fff" filter="url(#ib4)"/></g>
+<g opacity=".75"><path d="M 480 610 L 712 368" fill="none" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" stroke="#fff" filter="url(#ib4)"/></g>
+</g></svg>
