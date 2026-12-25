@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import {
-  ajustesVazios, montarArquivoDieta, nomeArquivoDieta, serializarArquivoDieta,
+  ajustesVazios, comFonteConhecida, montarArquivoDieta, nomeArquivoDieta, serializarArquivoDieta,
   type AjustesDieta, type Alimento, type ArquivoDieta, type ConteudoDieta, type PlanoAlimentar, type PlanoSalvo, type RegistroRefeicao,
 } from '../dominio/dieta'
 
@@ -109,9 +109,9 @@ export const registrosDoDia = (db: BancoDieta, dia: string): Promise<RegistroRef
 export const registrosEntre = (db: BancoDieta, inicio: string, fim: string): Promise<RegistroRefeicao[]> =>
   db.getAllFromIndex('registros', 'por_dia', IDBKeyRange.bound(inicio, fim))
 
-// ---------- alimentos próprios (de rótulo) ----------
+// ---------- alimentos próprios (de rótulo ou estimados por IA) ----------
 
-export const listarAlimentosProprios = (db: BancoDieta): Promise<Alimento[]> => db.getAll('alimentos')
+export const listarAlimentosProprios = async (db: BancoDieta): Promise<Alimento[]> => (await db.getAll('alimentos')).map(comFonteConhecida)
 export async function salvarAlimentoProprio(db: BancoDieta, alimento: Alimento): Promise<void> {
   await db.put('alimentos', alimento)
 }

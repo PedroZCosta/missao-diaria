@@ -5,6 +5,7 @@ import { LIMITES_CONVERSA, limparResposta, MODELO_CONVERSA, montarPedidoConversa
 import { montarPedidoAgenda } from '../dominio/conversar-agenda'
 import { montarPedidoBolso } from '../dominio/conversar-ajustes'
 import { montarPedidoHoje } from '../dominio/conversar-hoje'
+import { lerEstimativa, montarPedidoEstimativa, type Estimativa, type MotivoRecusaEstimativa } from '../dominio/dieta/estimar-ia'
 import { validarChave, type ErroIa } from '../dominio/falar'
 import { LIMITES, MODELO_IA, montarPedido, PEDIDO_DE_TESTE, type ContextoFalar, type TelaFalar } from '../dominio/falar-prompts'
 import { LIMITES_AUDIO, lerTranscricao, montarPedidoTranscricao, type Transcricao } from '../dominio/transcrever'
@@ -155,6 +156,22 @@ export async function transcrever(audioBase64: string, mime: string, chave: stri
   if (!r.ok) return r
   const lido = lerResposta(r.corpo)
   return lido.ok ? lerTranscricao(lido.dados) : lido
+}
+
+/** Estimativa de um alimento: ou os valores já conferidos, ou o erro da chamada, ou a recusa da conferência. */
+export type RespostaEstimativa = { ok: true; estimativa: Estimativa } | { ok: false; erro: ErroIa } | { ok: false; recusa: MotivoRecusaEstimativa }
+
+/**
+ * Dieta, "Estimar com IA": só o texto digitado do alimento sai do aparelho (montarPedidoEstimativa). Uma chamada por toque,
+ * cortada aos 15 s como o Falar. A resposta passa por `lerEstimativa` aqui mesmo; daqui nada grava.
+ */
+export async function estimarAlimento(texto: string, chave: string, op: OpcoesIa = {}): Promise<RespostaEstimativa> {
+  const r = await enviar(montarPedidoEstimativa(texto), chave, op)
+  if (!r.ok) return r
+  const lido = lerResposta(r.corpo)
+  if (!lido.ok) return { ok: false, recusa: 'formato' }
+  const e = lerEstimativa(lido.dados)
+  return e.ok ? e : { ok: false, recusa: e.motivo }
 }
 
 /** Teste da chave (RN65): passou vira "ativa"; o serviço recusou vira "recusada"; sem rede, tempo ou limite fica "não testada". */

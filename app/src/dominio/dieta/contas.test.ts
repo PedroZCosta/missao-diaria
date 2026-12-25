@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { avaliarMicronutrientes, calcularItens, escolhasPadrao, nutrientesDe, percentuaisMacros, somar, totalDiaPlano, totalRefeicao, FATOR_ASSADO } from './contas'
+import { PRATOS_PRONTOS } from './pratos-prontos'
 import { carregarTabela, criarAlimentoProprio, nutrientesVazios } from './tabela'
 import { ctx, PLANO, TABELA } from './teste/contexto'
 import taco from './tabela-taco.json'
@@ -18,10 +19,10 @@ describe('tabela nutricional', () => {
     expect(TABELA.get('comp-leite-desnatado')!.por100).toMatchObject({ kcal: 35, calcio: 134, sodio: 51 })
   })
 
-  it('carrega a TACO sob demanda e junta os alimentos próprios', async () => {
+  it('carrega a TACO e os pratos prontos sob demanda e junta os alimentos próprios', async () => {
     const proprio = criarAlimentoProprio({ id: 'proprio-1', nome: 'Barra', por100: { kcal: 350 } })
     const t = await carregarTabela([proprio])
-    expect(t.size).toBe(TABELA.size + 1)
+    expect(t.size).toBe(TABELA.size + PRATOS_PRONTOS.length + 1)
     expect(t.get('proprio-1')!.por100.kcal).toBe(350)
   })
 

@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { Icone } from '../componentes/Icone'
+import type { Ctx } from '../dados/contexto'
+import type { EstadoDieta } from '../dados/dieta-estado'
 import {
-  buscarAlimentosParaRegistrar, calcularItens, comidoDaRefeicao, escolhasPadrao, medidasDoAlimento, MOTIVOS_DESVIO, nutrientesDoExtra, totalRefeicao,
+  buscarComParecidos, calcularItens, comidoDaRefeicao, escolhasPadrao, medidasDoAlimento, MOTIVOS_DESVIO, nutrientesDoExtra, totalRefeicao,
   type ContextoDieta, type EscolhasRefeicao, type ItemExtra, type MotivoDesvio, type RefeicaoPlano, type RegistroRefeicao,
   nomeDeExibicao,
 } from '../dominio/dieta'
 import { fmt, lerNumero, modoSaida, nomeCurto, NOMES_MOTIVO, quantidadeCurta, sufixosRepetidos, textoDiferenca } from './dieta-dia-contas'
+import { FolhaNovo } from './DietaAlimentos'
+import { FolhaEstimarIa, iaLigada, SaidasBusca, salvarAlimentoComPorcao, SeloIa } from './DietaBuscaSaidas'
 import { DietaFolhaOpcoes } from './DietaFolhaOpcoes'
 
 export interface RascunhoRegistro {
@@ -21,8 +25,11 @@ const igual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b
 /**
  * Folha "Troquei" (a refeição já preenchida: desmarcar, trocar a opção, adicionar alimento ou texto livre) e
  * "Saí do plano" (comi no lugar dela ou além dela, o que comeu e o motivo opcional). Registra do jeito que der.
+ * A busca mostra parecidos e termina sempre nas saídas: estimar com IA, texto livre com kcal e cadastro pelo rótulo.
  */
 export function DietaFolhaRegistro(p: {
+  ctx: Ctx
+  dieta: EstadoDieta
   estado: 'troquei' | 'sai'
   refeicao: RefeicaoPlano
   registro: RegistroRefeicao | undefined
@@ -49,6 +56,7 @@ export function DietaFolhaRegistro(p: {
   const [opcoesDe, setOpcoesDe] = useState<number | null>(null)
   const [aberto, setAberto] = useState(true)
   const [qtdTexto, setQtdTexto] = useState<Record<number, string>>({})
+  const [saida, setSaida] = useState<{ tipo: 'ia' | 'rotulo'; texto: string } | null>(null)
 
   const desm = estado === 'sai' ? (modo === 'lugar' ? itens.map((i) => i.indice) : []) : desmarcados
   const rascunho: RascunhoRegistro = { escolhas, desmarcados: desm, extras, motivo }
@@ -56,7 +64,7 @@ export function DietaFolhaRegistro(p: {
   const comido = comidoDaRefeicao(refeicao, { ...rascunho, estado, id: '', dia: '', refeicaoId: refeicao.id, planoId: '', atualizadoEm: '' }, cd)
   const kPlano = plano.valores.kcal
   const kComido = comido?.valores.kcal ?? 0
-  const resultados = useMemo(() => (busca.trim().length >= 2 ? buscarAlimentosParaRegistrar(busca, cd.tabela, 6) : []), [busca, cd.tabela])
+  const resultados = useMemo(() => (busca.trim().length >= 2 ? buscarComParecidos(busca, cd.tabela, { limite: 6, registrar: true }).resultados : []), [busca, cd.tabela])
   const nomes = itens.map((i) => nomeDeExibicao(i.opcao.opcao.nome))
   const sufixos = sufixosRepetidos(nomes)
 
@@ -67,6 +75,18 @@ export function DietaFolhaRegistro(p: {
     setExtras([...extras, med ? { tipo: 'alimento', alimentoId, quantidade: 1, medida: med.medida } : { tipo: 'alimento', alimentoId, quantidade: 100, medida: a?.unidade ?? 'g' }])
     setBusca('')
     setErro('')
+  }
+  /** Depois de salvar um alimento novo (IA ou rótulo): entra na refeição, na porção quando houver, senão 100 g. */
+  const adicionarNovo = (alimentoId: string, medida: string | null, unidade: 'g' | 'ml' = 'g') => {
+    setExtras((atuais) => [...atuais, medida ? { tipo: 'alimento', alimentoId, quantidade: 1, medida } : { tipo: 'alimento', alimentoId, quantidade: 100, medida: unidade }])
+    setBusca('')
+    setErro('')
+    setSaida(null)
+  }
+  const abrirLivre = () => {
+    setLivreNome(busca.trim())
+    setLivreAberto(true)
+    window.setTimeout(() => document.getElementById('dt-livre-k')?.focus(), 0)
   }
   const mudarExtra = (i: number, e: ItemExtra) => setExtras(extras.map((x, j) => (j === i ? e : x)))
   const tirarExtra = (i: number) => { setExtras(extras.filter((_, j) => j !== i)); setQtdTexto({}) }
@@ -179,16 +199,24 @@ export function DietaFolhaRegistro(p: {
         </div>
         <div className="dt-res" aria-live="polite">
           {busca.trim().length < 2 ? <p className="dt-cap">Digite ao menos 2 letras.</p>
-            : resultados.length === 0 ? <p className="dt-cap">Nada com esse nome. Use o texto livre abaixo.</p>
-            : resultados.map((r) => {
-              const a = cd.tabela.get(r.alimentoId)
-              return (
-                <button key={r.alimentoId} type="button" onClick={() => adicionar(r.alimentoId)}>
-                  <Icone nome="plus" />
-                  <span className="sp"><b>{nomeDeExibicao(r.nome)}</b><small className="num">{a?.por100.kcal == null ? 'sem dado' : `${fmt(a.por100.kcal)} kcal por 100 ${a.unidade}`}</small></span>
-                </button>
-              )
-            })}
+            : (
+              <>
+                {resultados.map((r, i) => {
+                  const a = cd.tabela.get(r.alimentoId)
+                  return (
+                    <div key={r.alimentoId} className="dt-res-i">
+                      {r.parecido && !resultados[i - 1]?.parecido && <p className="dt-cap dt-parecidos">{i === 0 ? 'Nenhum com todas as palavras. Parecidos:' : 'Parecidos:'}</p>}
+                      <button type="button" onClick={() => adicionar(r.alimentoId)}>
+                        <Icone nome="plus" />
+                        <span className="sp"><b>{nomeDeExibicao(r.nome)}</b><small className="num">{a?.fonte === 'estimado por IA' && <SeloIa />}{a?.por100.kcal == null ? 'sem dado' : `${fmt(a.por100.kcal)} kcal por 100 ${a.unidade}`}</small></span>
+                      </button>
+                    </div>
+                  )
+                })}
+                <SaidasBusca termo={busca.trim()} vazio={resultados.length === 0} ia={iaLigada(p.ctx)} aoEstimar={() => setSaida({ tipo: 'ia', texto: busca })}
+                  aoLivre={abrirLivre} aoRotulo={() => setSaida({ tipo: 'rotulo', texto: busca.trim() })} />
+              </>
+            )}
         </div>
 
         <details className="dt-det dt-acima" open={livreAberto} onToggle={(e) => setLivreAberto(e.currentTarget.open)}>
@@ -221,6 +249,22 @@ export function DietaFolhaRegistro(p: {
           {p.aoApagar && <button type="button" className="btn2" onClick={() => { p.aoApagar?.(); fechar() }}>Apagar registro</button>}
         </div>
       </Dialogo>
+      {saida?.tipo === 'ia' && (
+        <FolhaEstimarIa ctx={p.ctx} texto={saida.texto} aoFechar={() => setSaida(null)} aoConfirmar={async (a, porcao) => {
+          await salvarAlimentoComPorcao(p.dieta, a, porcao)
+          adicionarNovo(a.id, porcao?.medida ?? null)
+          p.ctx.avisar(`${nomeDeExibicao(a.nome)} salvo na tabela e adicionado.`)
+        }} />
+      )}
+      {saida?.tipo === 'rotulo' && (
+        <FolhaNovo nomeInicial={saida.texto} aoFechar={() => setSaida(null)} aoSalvar={async (a) => {
+          try {
+            await salvarAlimentoComPorcao(p.dieta, a, null)
+            adicionarNovo(a.id, null, a.unidade)
+            p.ctx.avisar(`${nomeDeExibicao(a.nome)} cadastrado e adicionado.`)
+          } catch { p.ctx.avisar('Não consegui cadastrar. Tente de novo.', 'erro') }
+        }} />
+      )}
       {estado === 'troquei' && (
         <DietaFolhaOpcoes aberto={opcoesDe !== null} aoFechar={() => setOpcoesDe(null)} refeicao={refeicao} escolhas={escolhas} indice={opcoesDe} cd={cd}
           aoMudar={setEscolhas} idTitulo="dt-alt-titulo-reg" />

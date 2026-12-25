@@ -4,7 +4,7 @@ import {
   abrirDieta, apagarAlimentoProprio, apagarRegistro, arquivoDieta, exportarDieta, importarDieta, lerAjustes, lerTudo, listarAlimentosProprios,
   listarPlanos, planoEmUso, registrosDoDia, registrosEntre, salvarAjustes, salvarAlimentoProprio, salvarPlano, salvarRegistro, usarPlano, type BancoDieta,
 } from './dieta'
-import { ajustesVazios, criarAlimentoProprio, lerArquivoDieta, novoRegistro, serializarArquivoDieta, validarArquivoDieta } from '../dominio/dieta'
+import { ajustesVazios, criarAlimentoEstimado, criarAlimentoProprio, lerArquivoDieta, novoRegistro, serializarArquivoDieta, validarArquivoDieta } from '../dominio/dieta'
 import { PLANO } from '../dominio/dieta/teste/contexto'
 
 let db: BancoDieta
@@ -110,5 +110,32 @@ describe('banco da dieta separado', () => {
     ;(semQtd.planos[0].plano.refeicoes[0].variantes[0].itens[0].opcoes[0] as { quantidade: unknown }).quantidade = '200'
     expect(validarArquivoDieta(semQtd).ok).toBe(false)
     expect(validarArquivoDieta(arq).ok).toBe(true)
+  })
+})
+
+describe('alimento estimado por IA', () => {
+  const estimado = criarAlimentoEstimado({ id: 'proprio-ia', nome: 'Pizza de frango', por100: { kcal: 265, proteina: 12, carboidrato: 28, gordura: 11.5 }, textoOriginal: 'pizza de frango', dia: '2026-12-25' })
+
+  it('salva como alimento próprio e volta igual, com a fonte nova', async () => {
+    await salvarAlimentoProprio(db, estimado)
+    expect(await listarAlimentosProprios(db)).toEqual([estimado])
+  })
+
+  it('exporta e importa com a fonte nova', async () => {
+    await salvarAlimentoProprio(db, estimado)
+    const lido = lerArquivoDieta(serializarArquivoDieta(await exportarDieta(db, T2)))
+    expect(lido.ok && lido.arquivo.alimentos).toEqual([estimado])
+    const outro = await abrirDieta(`teste-dieta-${n++}`)
+    await importarDieta(outro, lido.ok ? lido.arquivo : (null as never))
+    expect((await listarAlimentosProprios(outro))[0].fonte).toBe('estimado por IA')
+  })
+
+  it('leitura tolerante: fonte desconhecida no arquivo ou no banco vira rótulo', async () => {
+    const estranho = { ...estimado, id: 'proprio-novo', fonte: 'fonte de versão futura' }
+    const arq = { ...(await exportarDieta(db, T2)), alimentos: [estranho] }
+    const lido = validarArquivoDieta(JSON.parse(JSON.stringify(arq)))
+    expect(lido.ok && lido.arquivo.alimentos[0].fonte).toBe('rótulo')
+    await db.put('alimentos', estranho as never)
+    expect((await listarAlimentosProprios(db))[0].fonte).toBe('rótulo')
   })
 })

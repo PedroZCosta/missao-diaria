@@ -1,6 +1,6 @@
 import {
   gramasPorMedida, medidaPadrao, nutrientesDe, opcaoEfetiva, responderDuvida,
-  type ContextoDieta, type Duvida, type FonteAlimento, type OpcaoPlano, type PlanoAlimentar, type RefeicaoPlano, type RegistroRefeicao, type ValorResposta,
+  type Alimento, type ContextoDieta, type Duvida, type FonteAlimento, type OpcaoPlano, type PlanoAlimentar, type RefeicaoPlano, type RegistroRefeicao, type ValorResposta,
 } from '../dominio/dieta'
 
 // Textos e contas pequenas das telas da Dieta (parte A). Tudo puro, para testar sem banco.
@@ -126,7 +126,12 @@ export const FONTE_EM_PALAVRAS: Record<FonteAlimento, string> = {
   'rótulo típico': 'rótulo típico de marcas comuns',
   estimado: 'estimativa, porque não encontrei nas tabelas',
   'rótulo': 'rótulo do produto, cadastrado por você',
+  'estimado por IA': 'estimativa da IA, conferida e salva por você',
 }
+
+/** Fonte em palavras para um alimento: "rótulo" só é "cadastrado por você" nos próprios; nos pratos prontos é o rótulo do fabricante. */
+export const fonteEmPalavras = (a: Pick<Alimento, 'id' | 'fonte'>): string =>
+  a.fonte === 'rótulo' && !a.id.startsWith('proprio-') ? 'rótulo do fabricante' : FONTE_EM_PALAVRAS[a.fonte] ?? 'cadastro seu'
 
 /**
  * Falha ao ler o PDF: 'rede' quando o leitor de PDF não baixou (primeira vez sem internet) e 'arquivo' quando o

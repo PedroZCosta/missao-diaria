@@ -147,7 +147,7 @@ export function DietaDia({ ctx, dieta, aoIr }: { ctx: Ctx; dieta: EstadoDieta; a
           aoMudar={(e) => void mudarEscolhas(rOpc, e)} />
       )}
       {rFolha && folha && (
-        <DietaFolhaRegistro key={folha.vez} estado={folha.estado} refeicao={rFolha} registro={regDe(rFolha.id)} cd={cd}
+        <DietaFolhaRegistro key={folha.vez} ctx={ctx} dieta={dieta} estado={folha.estado} refeicao={rFolha} registro={regDe(rFolha.id)} cd={cd}
           aoFechar={() => setFolha(null)}
           aoSalvar={(rasc) => void salvarFolha(rFolha, folha.estado, rasc)}
           aoApagar={regDe(rFolha.id)?.estado ? () => void apagarFolha(rFolha) : null} />

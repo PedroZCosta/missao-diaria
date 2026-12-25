@@ -3,12 +3,18 @@
 // → salvar (dados/dieta.ts) → calcularItens/resumirDia → registros → aderenciaSemana, analisarPeso, estimarGasto.
 
 export * from './tipos'
-export { montarTabela, carregarTaco, carregarTabela, criarAlimentoProprio, nutrientesVazios, type TabelaTacoJson } from './tabela'
+export { montarTabela, carregarComplementos, carregarTaco, carregarTabela, criarAlimentoProprio, nutrientesVazios, type TabelaTacoJson } from './tabela'
 export { COMPLEMENTOS, type Complemento } from './complementos'
 export { MEDIDAS_PADRAO, medidaPadrao, medidasDoAlimento, gramasPorMedida, gramasDaOpcao, chaveMedida, ehMedidaDireta, type MedidaPadrao, type OrigemPeso } from './medidas'
 export { REFERENCIAS_DIARIAS, FONTE_REFERENCIAS, MICROS_A_VISTA, MICROS_DEMAIS, NOMES_NUTRIENTES, UNIDADES, type ReferenciaDiaria } from './referencias'
 export { CREDITOS_FONTES, TEXTO_CREDITOS, type CreditoFonte } from './creditos'
 export { nomeDeExibicao, normalizarTexto } from './texto'
+export { buscarComParecidos, termosDaBusca, umaLetraDeDiferenca, SINONIMOS, MINIMO_SEM_PARECIDOS, type Busca, type ResultadoBusca } from './busca'
+export {
+  montarPedidoEstimativa, lerEstimativa, criarAlimentoEstimado, medidaDaPorcao, textoParaEstimar, kcalCoerente, kcalDosMacros, PROMPT_ESTIMATIVA, ESQUEMA_ESTIMATIVA,
+  LIMITES_ESTIMATIVA, NUTRIENTES_ESTIMADOS, CONFIANCAS, MENSAGEM_RECUSA_ESTIMATIVA,
+  type Estimativa, type Confianca, type NutrienteEstimado, type ResultadoEstimativa, type MotivoRecusaEstimativa,
+} from './estimar-ia'
 export { montarLinhasPdf, juntarPaginas, type PedacoTextoPdf } from './pdf-linhas'
 export { interpretarTextoDietbox, normalizarMedida, type ResultadoInterpretacao } from './interpretar'
 export { ligarPlano, ligarNome, buscarAlimentos, buscarAlimentosParaRegistrar, similaridade, apelidoDe, LIMIAR_CONFIANCA, LIMIAR_MINIMO, type Candidato, type ResultadoLigacao, type Apelido } from './ligar'
@@ -27,6 +33,6 @@ export {
   MIN_DIAS_COMPLETOS_GASTO, LIMIAR_CONCLUSAO_KCAL, type PontoPesoAnalisado, type AnalisePeso, type SituacaoMeta, type DiaComido, type GastoEstimado, type ConclusaoGasto,
 } from './balanca'
 export {
-  APP_DIETA, VERSAO_ARQUIVO_DIETA, montarArquivoDieta, serializarArquivoDieta, nomeArquivoDieta, validarArquivoDieta, lerArquivoDieta, planoValido,
+  APP_DIETA, VERSAO_ARQUIVO_DIETA, montarArquivoDieta, serializarArquivoDieta, nomeArquivoDieta, validarArquivoDieta, lerArquivoDieta, planoValido, comFonteConhecida,
   type PlanoSalvo, type ConteudoDieta, type ArquivoDieta, type ResultadoArquivoDieta,
 } from './arquivo'

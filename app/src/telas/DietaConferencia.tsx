@@ -6,14 +6,16 @@ import type { Ctx } from '../dados/contexto'
 import { salvarAjustes, salvarPlano } from '../dados/dieta'
 import type { EstadoDieta } from '../dados/dieta-estado'
 import {
-  aceitarSuposicoes, buscarAlimentos, duvidasPendentes, escolhasPadrao, estadoDoItem, gerarDuvidas, normalizarTexto, nutrientesDe, opcaoEfetiva,
+  aceitarSuposicoes, buscarAlimentos, buscarComParecidos, duvidasPendentes, escolhasPadrao, estadoDoItem, gerarDuvidas, normalizarTexto, nutrientesDe, opcaoEfetiva,
   percentuaisMacros, responderDuvida, totalDiaPlano, totalRefeicao,
   type AjustesDieta, type ContextoDieta, type Duvida, type ItemPlano, type OpcaoPlano, type PlanoAlimentar, type ValorResposta,
   nomeDeExibicao,
 } from '../dominio/dieta'
 import {
-  contarItens, dataBr, efeitoDaResposta, FONTE_EM_PALAVRAS, gramasTxt, num, pesoAtual, quantidadeCurta, rotuloMedida, textoEfeito, textoResposta, tituloDuvida,
+  contarItens, dataBr, efeitoDaResposta, fonteEmPalavras, gramasTxt, num, pesoAtual, quantidadeCurta, rotuloMedida, textoEfeito, textoResposta, tituloDuvida,
 } from './dieta-textos'
+import { FolhaNovo } from './DietaAlimentos'
+import { FolhaEstimarIa, iaLigada, SaidasBusca, salvarAlimentoComPorcao, SeloIa } from './DietaBuscaSaidas'
 import { Topo } from './DietaTopo'
 
 // Conferência do plano: mostra só o que o app precisou supor (uma pergunta por alimento, valendo para todas as vezes
@@ -214,7 +216,7 @@ export function DietaConferencia({ ctx, dieta, refTitulo, plano, novo, avisos, a
         <FolhaPeso d={achar(folha.id)!} plano={plano} c={c} aoFechar={() => setFolha(null)} aoSalvar={(g) => { setFolha(null); void responder(achar(folha.id)!, g) }} />
       )}
       {folha?.tipo === 'trocar' && (
-        <FolhaTrocar d={folha.id ? achar(folha.id) : null} op={folha.op} onde={folha.onde} c={c} aoFechar={() => setFolha(null)}
+        <FolhaTrocar ctx={ctx} dieta={dieta} d={folha.id ? achar(folha.id) : null} op={folha.op} onde={folha.onde} c={c} aoFechar={() => setFolha(null)}
           aoSalvar={(id) => {
             const d = folha.id ? achar(folha.id) : null
             setFolha(null)
@@ -331,18 +333,24 @@ function FolhaPeso({ d, plano, c, aoFechar, aoSalvar }: { d: Duvida; plano: Plan
   )
 }
 
-function FolhaTrocar({ d, op, onde, c, aoFechar, aoSalvar }: { d: Duvida | null; op: OpcaoPlano; onde: string; c: ContextoDieta; aoFechar: () => void; aoSalvar: (id: string) => void }) {
+function FolhaTrocar({ ctx, dieta, d, op, onde, c, aoFechar, aoSalvar }: {
+  ctx: Ctx; dieta: EstadoDieta; d: Duvida | null; op: OpcaoPlano; onde: string; c: ContextoDieta; aoFechar: () => void; aoSalvar: (id: string) => void
+}) {
   const atual = opcaoEfetiva(op, c)
   const [busca, setBusca] = useState('')
   const [escolhido, setEscolhido] = useState<string | null>(atual.alimentoId)
+  const [saida, setSaida] = useState<'ia' | 'rotulo' | null>(null)
+  const buscando = busca.trim().length >= 2
+  const achados = useMemo(() => (buscando ? buscarComParecidos(busca, c.tabela, { limite: 8 }).resultados : []), [buscando, busca, c.tabela])
+  const parecidos = new Set(achados.filter((x) => x.parecido).map((x) => x.alimentoId))
   const candidatos = useMemo(() => {
-    const lista = buscarAlimentos(busca.trim().length >= 2 ? busca : op.nome, c.tabela, 8)
-    const ids = lista.map((x) => x.alimentoId)
+    const ids = buscando ? achados.map((x) => x.alimentoId) : buscarAlimentos(op.nome, c.tabela, 8).map((x) => x.alimentoId)
     // o atual e as opções da dúvida ficam sempre na lista
     const extras = [atual.alimentoId, ...(d?.opcoes.map((o) => (typeof o.valor === 'string' && o.valor !== 'aceitar' ? o.valor : null)) ?? [])]
       .filter((x): x is string => !!x && !ids.includes(x) && c.tabela.has(x))
-    return busca.trim().length >= 2 ? ids : [...new Set([...extras, ...ids])]
-  }, [busca, op.nome, c.tabela, atual.alimentoId, d])
+    return buscando ? ids : [...new Set([...extras, ...ids])]
+  }, [buscando, achados, op.nome, c.tabela, atual.alimentoId, d])
+  const escolherNovo = (id: string) => { setSaida(null); setBusca(''); setEscolhido(id) }
   const alimento = escolhido ? c.tabela.get(escolhido) ?? null : null
   const ajustes = escolhido ? { ...c.ajustes, alimentoPorTexto: { ...c.ajustes.alimentoPorTexto, [normalizarTexto(op.nome)]: escolhido } } : c.ajustes
   const ef = opcaoEfetiva(op, { tabela: c.tabela, ajustes })
@@ -356,22 +364,45 @@ function FolhaTrocar({ d, op, onde, c, aoFechar, aoSalvar }: { d: Duvida | null;
         <input className="fld" type="search" value={busca} placeholder="Ex.: tilápia, iogurte" autoComplete="off" onChange={(e) => setBusca(e.target.value)} />
       </label>
       <div role="radiogroup" aria-label="Alimentos" className="dt-cands">
-        {candidatos.length === 0 && <p className="mut dt-peq">Nada com esse nome.</p>}
-        {candidatos.map((id) => {
-          const a = c.tabela.get(id)!
+        {candidatos.length === 0 && !buscando && <p className="mut dt-peq">Nada com esse nome.</p>}
+        {candidatos.map((id, i) => {
+          const a = c.tabela.get(id)
+          if (!a) return null
           return (
-            <button key={id} type="button" role="radio" className="dt-opc" aria-checked={id === escolhido} onClick={() => setEscolhido(id)}>
-              <span className="rd" aria-hidden="true" />
-              <span className="sp">{nomeDeExibicao(a.nome)}<span className="sub">{a.por100.kcal === null ? 'sem kcal' : `${num(a.por100.kcal)} kcal`} por 100 {a.unidade}</span></span>
-            </button>
+            <div key={id}>
+              {parecidos.has(id) && !parecidos.has(candidatos[i - 1] ?? '') && <p className="dt-cap dt-parecidos">{i === 0 ? 'Nenhum com todas as palavras. Parecidos:' : 'Parecidos:'}</p>}
+              <button type="button" role="radio" className="dt-opc" aria-checked={id === escolhido} onClick={() => setEscolhido(id)}>
+                <span className="rd" aria-hidden="true" />
+                <span className="sp">{nomeDeExibicao(a.nome)}<span className="sub">{a.fonte === 'estimado por IA' && <SeloIa />}{a.por100.kcal === null ? 'sem kcal' : `${num(a.por100.kcal)} kcal`} por 100 {a.unidade}</span></span>
+              </button>
+            </div>
           )
         })}
       </div>
+      {buscando && (
+        <SaidasBusca termo={busca.trim()} vazio={candidatos.length === 0} ia={iaLigada(ctx)} aoEstimar={() => setSaida('ia')} aoRotulo={() => setSaida('rotulo')} />
+      )}
+      {saida === 'ia' && (
+        <FolhaEstimarIa ctx={ctx} texto={busca} aoFechar={() => setSaida(null)} aoConfirmar={async (a, porcao) => {
+          await salvarAlimentoComPorcao(dieta, a, porcao)
+          escolherNovo(a.id)
+          ctx.avisar(`${nomeDeExibicao(a.nome)} salvo na tabela.`)
+        }} />
+      )}
+      {saida === 'rotulo' && (
+        <FolhaNovo nomeInicial={busca.trim()} aoFechar={() => setSaida(null)} aoSalvar={async (a) => {
+          try {
+            await salvarAlimentoComPorcao(dieta, a, null)
+            escolherNovo(a.id)
+            ctx.avisar(`${nomeDeExibicao(a.nome)} cadastrado.`)
+          } catch { ctx.avisar('Não consegui cadastrar. Tente de novo.', 'erro') }
+        }} />
+      )}
       {alimento && (
         <p className="dt-peq dt-efeito" aria-live="polite">
           <b className="num">{ef.gramas === null ? 'sem peso' : `${gramasTxt(ef.gramas)} ${alimento.unidade}`} = {nut.kcal === null ? 'sem kcal' : `${num(nut.kcal)} kcal`}</b>
           <span className="mut"> · Proteína {num(nut.proteina ?? 0, 1)} g · Carboidrato {num(nut.carboidrato ?? 0, 1)} g · Gordura {num(nut.gordura ?? 0, 1)} g</span>
-          <br /><span className="mut">Valores de: {FONTE_EM_PALAVRAS[alimento.fonte]}.</span>
+          <br /><span className="mut">Valores de: {fonteEmPalavras(alimento)}.</span>
         </p>
       )}
       <div className="acoes">
@@ -406,7 +437,7 @@ function FolhaItem({ plano, f, c, duvidas, aoFechar, aoAbrir, aoResponder }: {
             <p className="dt-orig"><span className="sr">No PDF: </span>{op.texto}</p>
             <p><b>{e.alimento ? nomeDeExibicao(e.alimento.nome) : 'Não encontrei este alimento'}</b>{e.alimento && <span className="num"> · {quantidadeCurta(op, e.gramas)} · {nut.kcal === null ? 'sem kcal' : `${num(nut.kcal)} kcal`}</span>}</p>
             {e.alimento && (
-              <p className="mut dt-peq">Proteína {num(nut.proteina ?? 0, 1)} g · Carboidrato {num(nut.carboidrato ?? 0, 1)} g · Gordura {num(nut.gordura ?? 0, 1)} g. Valores de: {FONTE_EM_PALAVRAS[e.alimento.fonte]}{e.alimento.nota ? `, ${e.alimento.nota}` : ''}.{op.notaLigacao ? ` ${op.notaLigacao}` : ''}</p>
+              <p className="mut dt-peq">Proteína {num(nut.proteina ?? 0, 1)} g · Carboidrato {num(nut.carboidrato ?? 0, 1)} g · Gordura {num(nut.gordura ?? 0, 1)} g. Valores de: {fonteEmPalavras(e.alimento)}{e.alimento.nota ? `, ${e.alimento.nota}` : ''}.{op.notaLigacao ? ` ${op.notaLigacao}` : ''}</p>
             )}
             {ds.filter((d) => d.estado !== 'respondida').map((d) => (
               <p key={d.id} className="dt-porque"><Icone nome={d.estado === 'nao-encontrei' ? 'naoachei' : 'alert'} /><span><b>Por que perguntei:</b> {d.pergunta}</span></p>

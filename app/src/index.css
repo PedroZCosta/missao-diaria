@@ -1605,3 +1605,22 @@ table.dt-tabela{border-collapse:collapse;width:100%;font-size:calc(15 * var(--pt
 .banner.dt-info .ico{color:var(--agua)}
 .dt-gasto{font-family:var(--font-num);font-size:var(--t-kpi);font-weight:800;line-height:1.05;margin-top:var(--sp1)}
 .dt-gasto small{font-size:calc(17 * var(--pt));font-weight:650;color:var(--mu);margin-left:4px}
+/* Dieta: busca com parecidos, saídas quando não acha e estimativa por IA */
+.dt-res-i{display:grid;gap:6px}
+.dt-parecidos{margin-top:var(--sp2);font-weight:650}
+.dt-saidas{margin-top:var(--sp3)}
+.dt-naoachei{font-size:calc(15 * var(--pt));font-weight:650;color:var(--tx);overflow-wrap:anywhere}
+.dt-saidas-l{display:grid;gap:6px;margin-top:6px}
+.dt-saida{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px 12px;border-radius:var(--r-sm);border:1.5px dashed var(--line-ctl);background:var(--s1);color:var(--ac);font-weight:700;text-align:left;font-size:calc(15 * var(--pt));line-height:1.25}
+.dt-saida .ico{width:18px;height:18px;flex:none}
+.dt-saida:active{background:var(--ac-soft)}
+.dt-selo-ia{display:inline-block;margin-right:6px;padding:0 8px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--projeto) 10%,var(--s1));color:var(--projeto);font-family:var(--font);font-size:calc(12 * var(--pt));font-weight:700;line-height:1.6;white-space:nowrap;vertical-align:baseline}
+.dt-privado{display:flex;gap:6px;align-items:flex-start;margin-top:var(--sp2)}
+.dt-privado .ico{width:16px;height:16px;flex:none;margin-top:1px}
+.dt-ia-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:0}
+.dt-aviso-ia{margin-top:var(--sp2);padding:8px 12px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--alerta) 10%,var(--s1));color:#6b3a06;font-size:calc(14 * var(--pt));font-weight:650}
+.dt-ia-porcao{margin-top:var(--sp1)}
+.dt-ia-tab td{vertical-align:middle}
+.dt-ia-tab .dt-ia-fld{width:100%;max-width:7.5em;min-height:44px;text-align:right;margin-left:auto;display:block}
+.dt-ia-tab label{font-weight:500}
+.dt-res .dt-saida{border:1.5px dashed var(--line-ctl);color:var(--ac);font-weight:700;min-height:44px}

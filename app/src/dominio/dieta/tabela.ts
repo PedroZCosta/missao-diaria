@@ -35,7 +35,7 @@ function deComplemento(c: Complemento, base: Alimento | undefined): Alimento {
 }
 
 /**
- * Junta a TACO, os complementos e os alimentos próprios do usuário numa tabela só, por id.
+ * Junta a TACO, os complementos (no app, com os pratos prontos: ver `carregarTabela`) e os alimentos próprios do usuário numa tabela só, por id.
  * Um alimento próprio com o mesmo id de outro substitui o original (não deve acontecer: os próprios usam `proprio-`).
  */
 export function montarTabela(taco: TabelaTacoJson, proprios: readonly Alimento[] = [], complementos: readonly Complemento[] = COMPLEMENTOS): TabelaAlimentos {
@@ -56,9 +56,17 @@ export function carregarTaco(): Promise<TabelaTacoJson> {
   return tacoCarregada
 }
 
-/** Atalho: carrega a TACO e monta a tabela com os alimentos próprios do usuário. */
+let pratosCarregados: Promise<readonly Complemento[]> | null = null
+/** Complementos mais os pratos prontos, que vêm sob demanda junto com a TACO (arquivo à parte no build, fora da abertura). */
+export function carregarComplementos(): Promise<readonly Complemento[]> {
+  pratosCarregados ??= import('./pratos-prontos').then((m) => [...COMPLEMENTOS, ...m.PRATOS_PRONTOS]).catch((e) => { pratosCarregados = null; throw e })
+  return pratosCarregados
+}
+
+/** Atalho: carrega a TACO e os pratos prontos e monta a tabela com os alimentos próprios do usuário. */
 export async function carregarTabela(proprios: readonly Alimento[] = []): Promise<TabelaAlimentos> {
-  return montarTabela(await carregarTaco(), proprios)
+  const [taco, complementos] = await Promise.all([carregarTaco(), carregarComplementos()])
+  return montarTabela(taco, proprios, complementos)
 }
 
 /** Cria um alimento próprio a partir do rótulo (valores por 100 g ou 100 ml; o que não for informado fica sem dado). */

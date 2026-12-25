@@ -13,9 +13,11 @@ export type Nutrientes = Record<ChaveNutriente, number | null>
 
 /**
  * De onde vêm os valores: TACO (tabela brasileira), USDA (FoodData Central), média de rótulos de marcas comuns,
- * estimativa (quando nenhuma tabela tem o alimento) ou rótulo de um produto cadastrado pelo próprio usuário.
+ * estimativa (quando nenhuma tabela tem o alimento), rótulo de um produto cadastrado pelo próprio usuário ou
+ * estimativa da IA que o usuário conferiu e salvou ('estimado por IA', também alimento próprio).
  */
-export type FonteAlimento = 'TACO' | 'USDA' | 'rótulo típico' | 'estimado' | 'rótulo'
+export type FonteAlimento = 'TACO' | 'USDA' | 'rótulo típico' | 'estimado' | 'rótulo' | 'estimado por IA'
+export const FONTES_ALIMENTO: readonly FonteAlimento[] = ['TACO', 'USDA', 'rótulo típico', 'estimado', 'rótulo', 'estimado por IA']
 
 export interface Alimento {
   /** Estável entre versões: `taco-<n>` (número da TACO), `comp-<nome>` (complemento) ou `proprio-<uuid>`. */
