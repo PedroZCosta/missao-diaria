@@ -18,6 +18,10 @@ export const CREDITOS_FONTES: readonly CreditoFonte[] = [
     titulo: 'Rótulos e estimativas',
     texto: 'Whey, requeijão light, iogurtes, peito de peru, tapioca e maionese light usam valores típicos de rótulos de marcas comuns, que variam de marca para marca. Alimentos que nenhuma tabela traz aparecem como "estimado". Alimentos cadastrados por você usam o rótulo do produto.',
   },
+  {
+    titulo: 'Pratos prontos',
+    texto: 'Pizzas, lanches, pratos, doces e bebidas que a TACO não tem vêm da USDA FoodData Central (com o número do registro), de rótulos de fabricantes ou de receitas calculadas com ingredientes da TACO, marcadas como "estimado". Alguns rótulos foram lidos no Open Food Facts (openfoodfacts.org), base colaborativa sob a licença Open Database License (ODbL).',
+  },
   { titulo: 'Referências diárias', texto: FONTE_REFERENCIAS },
 ]
 
